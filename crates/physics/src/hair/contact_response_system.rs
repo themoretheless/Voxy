@@ -1,13 +1,13 @@
 //! Physical ownership of one compliance matrix and its contact load columns.
 use super::{HairLinearSystem, direct};
+#[cfg(test)]
+#[path = "contact_five_roundtrip_fixture_tests.rs"]
+mod five_roundtrip_fixture_tests;
 #[path = "contact_square_root_diagnostics.rs"]
 mod square_root_diagnostics;
 #[cfg(test)]
 #[path = "contact_square_root_fixture_tests.rs"]
 mod square_root_fixture_tests;
-#[cfg(test)]
-#[path = "contact_five_roundtrip_fixture_tests.rs"]
-mod five_roundtrip_fixture_tests;
 #[path = "contact_square_root_qr.rs"]
 mod square_root_qr;
 
@@ -41,50 +41,141 @@ mod tests {
         HairResponseSystem { system, loads }
     }
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn expanded_partial_candidates_preserve_sibling_physical_admission() {
         use crate::hair::{HairExpandedCoordinateRequest, HairResponseCoefficient as C};
-        struct Backend { rejected: usize, mode: usize }
+        struct Backend {
+            rejected: usize,
+            mode: usize,
+        }
         impl HairLinearSolver for Backend {
-            fn solve(&mut self, _: &[HairLinearSystem]) -> Result<Vec<Vec<f64>>, &'static str> { panic!("unexpected structural backend") }
-            fn joint_contact_expanded_enabled(&self) -> bool { true }
-            fn solve_joint_expanded_candidates(&mut self, requests: &[HairExpandedCoordinateRequest<'_>]) -> Option<Vec<Option<(Vec<C>, Vec<f64>)>>> {
+            fn solve(&mut self, _: &[HairLinearSystem]) -> Result<Vec<Vec<f64>>, &'static str> {
+                panic!("unexpected structural backend")
+            }
+            fn joint_contact_expanded_enabled(&self) -> bool {
+                self.mode != 4
+            }
+            fn joint_contact_expanded_fallback_enabled(&self) -> bool {
+                self.mode == 4
+            }
+            fn solve_joint_coordinate_candidates(
+                &mut self,
+                requests: &[crate::hair::HairContactCoordinateRequest<'_>],
+            ) -> Option<Vec<Option<(Vec<f64>, Vec<f64>)>>> {
+                assert_eq!(self.mode, 4);
                 assert_eq!(requests.len(), 3);
-                if self.mode == 3 { return Some(Vec::new()); }
-                Some(requests.iter().enumerate().map(|(i, r)| {
-                    if i == self.rejected && self.mode == 0 { return None; }
-                    let mut x = vec![C::from_f64(0.).unwrap(); 18];
-                    x[6] = C::from_f64(r.bounds[0]).unwrap();
-                    let mut reactions = vec![r.bounds[0]];
-                    if i == self.rejected && self.mode == 1 { x.pop(); }
-                    if i == self.rejected && self.mode == 2 { reactions[0] = -1.; }
-                    Some((x, reactions))
-                }).collect())
+                Some(
+                    requests
+                        .iter()
+                        .enumerate()
+                        .map(|(i, r)| {
+                            (i != self.rejected).then(|| {
+                                let mut coordinates = vec![0.; 18];
+                                coordinates[6] = r.bounds[0];
+                                (coordinates, vec![r.bounds[0]])
+                            })
+                        })
+                        .collect(),
+                )
+            }
+            fn solve_joint_expanded_candidates(
+                &mut self,
+                requests: &[HairExpandedCoordinateRequest<'_>],
+            ) -> Option<Vec<Option<(Vec<C>, Vec<f64>)>>> {
+                if self.mode == 4 {
+                    assert_eq!(requests.len(), 1);
+                    assert_eq!(requests[0].bounds, [self.rejected as f64 + 1.]);
+                } else {
+                    assert_eq!(requests.len(), 3);
+                }
+                if self.mode == 3 {
+                    return Some(Vec::new());
+                }
+                Some(
+                    requests
+                        .iter()
+                        .enumerate()
+                        .map(|(i, r)| {
+                            if i == self.rejected && self.mode == 0 {
+                                return None;
+                            }
+                            let mut x = vec![C::from_f64(0.).unwrap(); 18];
+                            x[6] = C::from_f64(r.bounds[0]).unwrap();
+                            let mut reactions = vec![r.bounds[0]];
+                            if i == self.rejected && self.mode == 1 {
+                                x.pop();
+                            }
+                            if i == self.rejected && self.mode == 2 {
+                                reactions[0] = -1.;
+                            }
+                            Some((x, reactions))
+                        })
+                        .collect(),
+                )
             }
         }
         let mut request = fixture();
         request.system.matrix.fill(0.);
-        for i in 0..18 { request.system.matrix[i * direct::BAND] = 1.; }
+        for i in 0..18 {
+            request.system.matrix[i * direct::BAND] = 1.;
+        }
         request.loads = vec![vec![0.; 18]];
         request.loads[0][6] = 1.;
         let requests = [request];
         let bounds = [[1.], [2.], [3.]];
-        let joints = bounds.iter().map(|b| PreparedNativeJoint::new(&requests, b, 1e-14).unwrap()).collect::<Vec<_>>();
+        let joints = bounds
+            .iter()
+            .map(|b| PreparedNativeJoint::new(&requests, b, 1e-14).unwrap())
+            .collect::<Vec<_>>();
         let refs = joints.iter().collect::<Vec<_>>();
-        let loads = bounds.iter().map(|b| b.as_slice()).collect::<Vec<_>>();
+        let loads = bounds.iter().map(<[f64; 1]>::as_slice).collect::<Vec<_>>();
         for rejected in 0..3 {
-            for mode in 0..3 {
+            for mode in [0, 1, 2, 4] {
                 let mut backend = Backend { rejected, mode };
                 let mut seeds = vec![vec![]; 3];
-                let result = PreparedNativeJoint::solve_accelerated_batch(&refs, &loads, 1e-14, &mut seeds, &mut backend).unwrap();
+                let result = PreparedNativeJoint::solve_accelerated_batch(
+                    &refs,
+                    &loads,
+                    1e-14,
+                    &mut seeds,
+                    &mut backend,
+                )
+                .unwrap();
                 for (i, (response, reactions, accelerated)) in result.iter().enumerate() {
-                    assert_eq!(*accelerated, i != rejected, "operator={i} rejected={rejected} mode={mode}");
-                    HairResponseSystem::validate_joint_solution(&requests, &bounds[i], response, reactions, 1e-14).unwrap();
-                    assert_eq!((response.clone(), reactions.clone()), joints[i].solve(&bounds[i], 1e-14).unwrap());
+                    assert_eq!(
+                        *accelerated,
+                        mode == 4 || i != rejected,
+                        "operator={i} rejected={rejected} mode={mode}"
+                    );
+                    HairResponseSystem::validate_joint_solution(
+                        &requests, &bounds[i], response, reactions, 1e-14,
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        (response.clone(), reactions.clone()),
+                        joints[i].solve(&bounds[i], 1e-14).unwrap()
+                    );
                 }
             }
         }
         let mut seeds = vec![vec![]; 3];
-        assert_eq!(PreparedNativeJoint::solve_accelerated_batch(&refs, &loads, 1e-14, &mut seeds, &mut Backend { rejected: 0, mode: 3 }).unwrap_err(), "joint coordinate batch result count mismatch");
+        assert_eq!(
+            PreparedNativeJoint::solve_accelerated_batch(
+                &refs,
+                &loads,
+                1e-14,
+                &mut seeds,
+                &mut Backend {
+                    rejected: 0,
+                    mode: 3
+                }
+            )
+            .unwrap_err(),
+            "joint coordinate batch result count mismatch"
+        );
     }
 
     #[test]
@@ -139,6 +230,10 @@ mod tests {
         std::fs::remove_file(report_path).unwrap();
     }
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn cooperative_whitening_refinement_keeps_original_bounds_and_drops_finished_owners() {
         fn candidate(columns: &[Vec<f64>], bounds: &[f64]) -> (Vec<f64>, Vec<f64>) {
             let c = columns[0][6];
@@ -786,6 +881,17 @@ impl HairResponseSystem {
     ) -> Option<Vec<(Vec<f64>, Vec<f64>)>> {
         square_root_qr::unilateral_batch_with_proposals(requests, &mut equality)
     }
+    /// Preserve independently successful candidates when a sibling fails a cold solve.
+    /// Invalid input or an invalid backend batch still rejects the whole call.
+    pub fn solve_contact_coordinate_candidates_with_proposals(
+        requests: &[HairContactCoordinateRequest<'_>],
+        mut equality: impl FnMut(
+            &[HairContactEqualityRequest<'_>],
+        ) -> Option<Vec<Option<HairContactEqualityProposal>>>,
+    ) -> Option<Vec<Option<(Vec<f64>, Vec<f64>)>>> {
+        square_root_qr::unilateral_batch_candidates(requests, &mut equality, true)
+    }
+
     /// Try an accelerator in whitened coordinates through the original physical
     /// owner, including defect correction. Any rejected candidate falls back to
     /// the canonical native solver from the unchanged operator and bounds.
@@ -800,12 +906,29 @@ impl HairResponseSystem {
         prepared.solve_accelerated(bounds, absolute_tolerance, accelerator)
     }
     /// Explicit expanded GPU route with the unchanged original physical owner.
-    pub fn solve_joint_load_inequalities_expanded(requests: &[Self], bounds: &[f64], tolerance: f64, backend:&mut dyn super::HairLinearSolver) -> Result<(Vec<Vec<f64>>,Vec<f64>,bool), &'static str> {
-        if !backend.joint_contact_expanded_enabled() {return Err("expanded contact backend disabled");}
-        let prepared=PreparedNativeJoint::new(requests,bounds,tolerance)?;
-        let mut seeds=vec![Vec::new()];
-        let mut result=PreparedNativeJoint::solve_accelerated_batch(&[&prepared],&[bounds],tolerance,&mut seeds,backend)?;
-        result.pop().ok_or("missing expanded contact physical result")
+    pub fn solve_joint_load_inequalities_expanded(
+        requests: &[Self],
+        bounds: &[f64],
+        tolerance: f64,
+        backend: &mut dyn super::HairLinearSolver,
+    ) -> Result<(Vec<Vec<f64>>, Vec<f64>, bool), &'static str> {
+        if !backend.joint_contact_expanded_enabled()
+            && !backend.joint_contact_expanded_fallback_enabled()
+        {
+            return Err("expanded contact backend disabled");
+        }
+        let prepared = PreparedNativeJoint::new(requests, bounds, tolerance)?;
+        let mut seeds = vec![Vec::new()];
+        let mut result = PreparedNativeJoint::solve_accelerated_batch(
+            &[&prepared],
+            &[bounds],
+            tolerance,
+            &mut seeds,
+            backend,
+        )?;
+        result
+            .pop()
+            .ok_or("missing expanded contact physical result")
     }
     /// Admit a complete joint accelerator candidate against ORIGINAL physical
     /// loads and bounds. Backend precision never changes admission tolerance.
@@ -881,6 +1004,7 @@ impl HairResponseSystem {
             bounds,
             absolute_tolerance,
             true,
+            #[allow(clippy::redundant_closure_for_method_calls)]
             |prepared, bounds, tolerance| prepared.solve_appended(bounds, tolerance),
         )
     }
@@ -946,7 +1070,7 @@ impl HairResponseSystem {
                     if milliseconds >= 10. {
                         square_root_diagnostics::export_profile_input(
                             requests,
-                            &columns,
+                            columns,
                             bounds,
                             &effective_bounds,
                             absolute_tolerance,
@@ -967,7 +1091,7 @@ impl HairResponseSystem {
                     None => {
                         square_root_diagnostics::export_input(
                             requests,
-                            &columns,
+                            columns,
                             bounds,
                             &effective_bounds,
                             absolute_tolerance,
@@ -993,7 +1117,7 @@ impl HairResponseSystem {
                 if refinement == 7 || effective_bounds.iter().any(|v| !v.is_finite()) {
                     square_root_diagnostics::export(
                         requests,
-                        &columns,
+                        columns,
                         bounds,
                         &coordinates,
                         &reactions,
@@ -1018,6 +1142,11 @@ impl HairResponseSystem {
             Vec::new()
         }
     }
+    #[expect(
+        clippy::too_many_lines,
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn admit_prepared_joint_trial(
         requests: &[Self],
         bounds: &[f64],
@@ -1035,12 +1164,22 @@ impl HairResponseSystem {
         for (request, factor) in requests.iter().zip(factors) {
             let end = offset + request.system.rhs.len();
             let response = if let Some(expanded) = expanded_coordinates {
-                let mut response=expanded[offset..end].to_vec();
-                super::contact_expanded::upper(factor,&mut response,request.system.active.clone())?;
-                response.into_iter().map(|v| {let [hi,lo]=v.parts(); hi+lo}).collect::<Vec<_>>()
+                let mut response = expanded[offset..end].to_vec();
+                super::contact_expanded::upper(
+                    factor,
+                    &mut response,
+                    request.system.active.clone(),
+                )?;
+                response
+                    .into_iter()
+                    .map(|v| {
+                        let [hi, lo] = v.parts();
+                        hi + lo
+                    })
+                    .collect::<Vec<_>>()
             } else {
-                let mut response=coordinates[offset..end].to_vec();
-                direct::solve_upper_factored(factor,&mut response,request.system.active.clone());
+                let mut response = coordinates[offset..end].to_vec();
+                direct::solve_upper_factored(factor, &mut response, request.system.active.clone());
                 response
             };
             let mut force = vec![0.; response.len()];
@@ -1090,21 +1229,22 @@ impl HairResponseSystem {
             // Opt-in proposal safeguard for alternating physical residuals.
             // Keep the same original gate and eight-trial budget; a midpoint
             // is not proof of convergence and must pass the next full trial.
-            if safeguarded && reaction > 0. && gap.is_finite() && gap.abs() > absolute_tolerance {
-                if let Some((prior_bound, prior_gap)) = defect_history[i] {
-                    if prior_gap.is_finite()
-                        && prior_gap.abs() > absolute_tolerance
-                        && (prior_gap > 0.) != (gap > 0.)
-                    {
-                        let midpoint = square_root_qr::accurate_products(
-                            [(previous_effective, 0.5), (prior_bound, 0.5)].into_iter(),
-                        );
-                        if midpoint > previous_effective.min(prior_bound)
-                            && midpoint < previous_effective.max(prior_bound)
-                        {
-                            effective_bounds[i] = midpoint;
-                        }
-                    }
+            if safeguarded
+                && reaction > 0.
+                && gap.is_finite()
+                && gap.abs() > absolute_tolerance
+                && let Some((prior_bound, prior_gap)) = defect_history[i]
+                && prior_gap.is_finite()
+                && prior_gap.abs() > absolute_tolerance
+                && (prior_gap > 0.) != (gap > 0.)
+            {
+                let midpoint = square_root_qr::accurate_products(
+                    [(previous_effective, 0.5), (prior_bound, 0.5)].into_iter(),
+                );
+                if midpoint > previous_effective.min(prior_bound)
+                    && midpoint < previous_effective.max(prior_bound)
+                {
+                    effective_bounds[i] = midpoint;
                 }
             }
             if safeguarded {
@@ -1232,15 +1372,22 @@ impl HairResponseSystem {
             .collect()
     }
     /// Apply the canonical physical inverse transform while retaining both components.
-    pub fn backtransform_expanded(&self, coordinates: &[super::HairResponseCoefficient]) -> Result<Vec<super::HairResponseCoefficient>, &'static str> {
+    pub fn backtransform_expanded(
+        &self,
+        coordinates: &[super::HairResponseCoefficient],
+    ) -> Result<Vec<super::HairResponseCoefficient>, &'static str> {
         self.validate()?;
-        if coordinates.len()!=self.system.rhs.len() {return Err("expanded hair coordinate shape mismatch");}
-        for i in (0..self.system.active.start).chain(self.system.active.end..coordinates.len()) {
-            if coordinates[i].parts().iter().any(|v|*v!=0.) {return Err("expanded hair coordinate acts on fixed DOFs");}
+        if coordinates.len() != self.system.rhs.len() {
+            return Err("expanded hair coordinate shape mismatch");
         }
-        let factor=self.factor_native()?;
-        let mut response=coordinates.to_vec();
-        super::contact_expanded::upper(&factor,&mut response,self.system.active.clone())?;
+        for i in (0..self.system.active.start).chain(self.system.active.end..coordinates.len()) {
+            if coordinates[i].parts().iter().any(|v| *v != 0.) {
+                return Err("expanded hair coordinate acts on fixed DOFs");
+            }
+        }
+        let factor = self.factor_native()?;
+        let mut response = coordinates.to_vec();
+        super::contact_expanded::upper(&factor, &mut response, self.system.active.clone())?;
         Ok(response)
     }
     /// Square-root compliance columns L^-1*load for H=L*L^T. Retaining
@@ -1294,6 +1441,23 @@ impl HairResponseSystem {
 
 // Borrowing requests keeps matrices, DOF ownership and exact original loads
 // immutable for every reuse. Each solve still admits fresh original bounds.
+fn expanded_trial(
+    (coordinates, reactions): (Vec<super::HairResponseCoefficient>, Vec<f64>),
+) -> (
+    Vec<f64>,
+    Vec<f64>,
+    Option<Vec<super::HairResponseCoefficient>>,
+) {
+    let preview = coordinates
+        .iter()
+        .map(|v| {
+            let [hi, lo] = v.parts();
+            hi + lo
+        })
+        .collect();
+    (preview, reactions, Some(coordinates))
+}
+
 pub(super) struct PreparedNativeJoint<'a> {
     requests: &'a [HairResponseSystem],
     factors: Vec<Vec<f64>>,
@@ -1405,6 +1569,10 @@ impl<'a> PreparedNativeJoint<'a> {
     }
     // Cooperative original-load refinement. Only unfinished physical owners
     // request another coordinate solve; matrices and original bounds never move.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub(super) fn solve_accelerated_batch(
         joints: &[&Self],
         bounds: &[&[f64]],
@@ -1440,21 +1608,22 @@ impl<'a> PreparedNativeJoint<'a> {
         }) {
             return Err("invalid joint square-root coordinate map");
         }
-        let expanded_columns=if backend.joint_contact_expanded_enabled() {
-            let mut owners=Vec::with_capacity(joints.len());
-            for joint in joints {
-                let mut columns=vec![Vec::new();joint.columns.len()];
-                for (request,factor) in joint.requests.iter().zip(&joint.factors) {
-                    for (row,load) in request.loads.iter().enumerate() {
-                        let mut values=load.iter().map(|&v|super::HairResponseCoefficient::from_f64(v)).collect::<Result<Vec<_>,_>>()?;
-                        super::contact_expanded::lower(factor,&mut values,request.system.active.clone())?;
-                        columns[row].extend(values);
-                    }
-                }
-                owners.push(columns);
-            }
-            Some(owners)
-        } else {None};
+        let expanded_columns = if backend.joint_contact_expanded_enabled() {
+            Some(
+                joints
+                    .iter()
+                    .map(|joint| joint.expanded_operator_columns())
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+        } else {
+            None
+        };
+        let mut fallback_columns = Vec::new();
+        let use_expanded_fallback =
+            expanded_columns.is_none() && backend.joint_contact_expanded_fallback_enabled();
+        if use_expanded_fallback {
+            fallback_columns.resize_with(joints.len(), || None);
+        }
         let mut effective: Vec<_> = bounds.iter().map(|b| b.to_vec()).collect();
         let mut defect_history: Vec<_> =
             if std::env::var("VOXY_HAIR_SAFEGUARDED_PHYSICAL_DEFECT").as_deref() == Ok("1") {
@@ -1491,29 +1660,88 @@ impl<'a> PreparedNativeJoint<'a> {
             // Capture the largest original physical operator in this batch,
             // not a packed coordinate-only surrogate. Existing opt-in capture
             // publishes atomically and leaves loads/bounds unchanged.
-            if std::env::var_os("VOXY_HAIR_QR_ENTRY_INPUT_EXPORT").is_some() {
-                if let Some(&i) = ready
+            if std::env::var_os("VOXY_HAIR_QR_ENTRY_INPUT_EXPORT").is_some()
+                && let Some(&i) = ready
                     .iter()
                     .max_by_key(|&&i| joints[i].columns.len().saturating_mul(widths[i]))
-                {
-                    square_root_diagnostics::export_entry_input(
-                        joints[i].requests,
-                        &joints[i].columns,
-                        bounds[i],
-                        &effective[i],
-                        tolerance,
-                        refinement,
-                    );
-                }
+            {
+                square_root_diagnostics::export_entry_input(
+                    joints[i].requests,
+                    &joints[i].columns,
+                    bounds[i],
+                    &effective[i],
+                    tolerance,
+                    refinement,
+                );
             }
-            let proposals=if let Some(columns)=&expanded_columns {
-                let expanded_requests=ready.iter().map(|&i|super::HairExpandedCoordinateRequest {columns:&columns[i],bounds:&effective[i],tolerance}).collect::<Vec<_>>();
-                backend.solve_joint_expanded_candidates(&expanded_requests).map(|proposals|proposals.into_iter().map(|candidate| candidate.map(|(coordinates,reactions)| {
-                    let preview=coordinates.iter().map(|v| {let [hi,lo]=v.parts(); hi+lo}).collect();
-                    (preview,reactions,Some(coordinates))
-                })).collect::<Vec<_>>())
+            let proposals = if let Some(columns) = &expanded_columns {
+                let expanded_requests = ready
+                    .iter()
+                    .map(|&i| super::HairExpandedCoordinateRequest {
+                        columns: &columns[i],
+                        bounds: &effective[i],
+                        tolerance,
+                    })
+                    .collect::<Vec<_>>();
+                backend
+                    .solve_joint_expanded_candidates(&expanded_requests)
+                    .map(|proposals| {
+                        proposals
+                            .into_iter()
+                            .map(|candidate| candidate.map(expanded_trial))
+                            .collect::<Vec<_>>()
+                    })
+            } else if use_expanded_fallback {
+                let mut proposals = backend
+                    .solve_joint_coordinate_candidates(&requests)
+                    .unwrap_or_else(|| vec![None; ready.len()])
+                    .into_iter()
+                    .map(|candidate| candidate.map(|(c, r)| (c, r, None)))
+                    .collect::<Vec<_>>();
+                if proposals.len() != ready.len() {
+                    return Err("joint coordinate batch result count mismatch");
+                }
+                let rejected = proposals
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, value)| value.is_none().then_some(index))
+                    .collect::<Vec<_>>();
+                for &index in &rejected {
+                    let joint = ready[index];
+                    if fallback_columns[joint].is_none() {
+                        fallback_columns[joint] = Some(joints[joint].expanded_operator_columns()?);
+                    }
+                }
+                if !rejected.is_empty() {
+                    let retry = rejected
+                        .iter()
+                        .map(|&index| {
+                            let joint = ready[index];
+                            super::HairExpandedCoordinateRequest {
+                                columns: fallback_columns[joint]
+                                    .as_deref()
+                                    .expect("prepared fallback columns"),
+                                bounds: &effective[joint],
+                                tolerance,
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    if let Some(expanded) = backend.solve_joint_expanded_candidates(&retry) {
+                        if expanded.len() != rejected.len() {
+                            return Err("expanded coordinate batch result count mismatch");
+                        }
+                        for (index, candidate) in rejected.into_iter().zip(expanded) {
+                            proposals[index] = candidate.map(expanded_trial);
+                        }
+                    }
+                }
+                Some(proposals)
             } else {
-                backend.solve_joint_coordinates_batch(&requests).map(|p|p.into_iter().map(|(c,r)|Some((c,r,None))).collect::<Vec<_>>())
+                backend.solve_joint_coordinates_batch(&requests).map(|p| {
+                    p.into_iter()
+                        .map(|(c, r)| Some((c, r, None)))
+                        .collect::<Vec<_>>()
+                })
             };
             if let Some(started) = started {
                 eprintln!(
@@ -1602,7 +1830,7 @@ impl<'a> PreparedNativeJoint<'a> {
                         }
                     }
                     Err(_) => {
-                        finished[i] = Some(joints[i].recover_accelerated(bounds[i], tolerance)?)
+                        finished[i] = Some(joints[i].recover_accelerated(bounds[i], tolerance)?);
                     }
                 }
             }
@@ -1612,6 +1840,23 @@ impl<'a> PreparedNativeJoint<'a> {
             .map(|r| r.ok_or("joint square-root inequality residual failed"))
             .collect()
     }
+    fn expanded_operator_columns(
+        &self,
+    ) -> Result<Vec<Vec<super::HairResponseCoefficient>>, &'static str> {
+        let mut columns = vec![Vec::new(); self.columns.len()];
+        for (request, factor) in self.requests.iter().zip(&self.factors) {
+            for (column, load) in columns.iter_mut().zip(&request.loads) {
+                let mut values = load
+                    .iter()
+                    .map(|&value| super::HairResponseCoefficient::from_f64(value))
+                    .collect::<Result<Vec<_>, _>>()?;
+                super::contact_expanded::lower(factor, &mut values, request.system.active.clone())?;
+                column.extend(values);
+            }
+        }
+        Ok(columns)
+    }
+
     fn recover_accelerated(
         &self,
         bounds: &[f64],
@@ -1686,7 +1931,12 @@ impl<'a> PreparedNativeJoint<'a> {
             .map(|(a, b)| (a - b).abs())
             .fold(0f64, f64::max);
         // Observation thresholds only: original physical gates are untouched.
-        if translation <= 1e-9 && angular <= 1e-7 {
+        let capture = if std::env::var_os("VOXY_HAIR_AUDIT_FIRST_DIFFERENCE").is_some() {
+            translation > 0. || angular > 0. || reaction > 0.
+        } else {
+            translation > 1e-9 || angular > 1e-7
+        };
+        if !capture {
             return;
         }
         use std::sync::atomic::{AtomicBool, Ordering};

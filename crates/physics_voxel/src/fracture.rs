@@ -42,6 +42,10 @@ pub struct FracturePlan {
 /// # Errors
 /// Invalid frame, coordinate overflow, unavailable chunks, unknown blocks,
 /// an inconsistent view, or a write budget overflow.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub fn plan_fracture(
     view: &impl VoxelView,
     registry: &voxy_world::BlockRegistry,
@@ -167,6 +171,59 @@ impl FracturePlan {
     pub fn into_destruction_plan(self) -> DestructionPlan {
         DestructionPlan::Transaction(self.txn)
     }
+}
+
+/// Partitions an arbitrary set of voxel positions into 6-connected (face-adjacent) islands.
+/// Islands are returned sorted by their minimum `VoxelPos`, with voxels inside each island
+/// also sorted in canonical order.
+#[must_use]
+pub fn partition_connected_voxel_islands(
+    voxels: impl IntoIterator<Item = VoxelPos>,
+) -> Vec<Vec<VoxelPos>> {
+    let mut remaining: BTreeSet<VoxelPos> = voxels.into_iter().collect();
+    let mut islands = Vec::new();
+    let mut queue = Vec::new();
+    while let Some(seed) = remaining.pop_first() {
+        let mut component = vec![seed];
+        queue.push(seed);
+        while let Some(cur) = queue.pop() {
+            let neighbors = [
+                VoxelPos {
+                    x: cur.x.saturating_sub(1),
+                    ..cur
+                },
+                VoxelPos {
+                    x: cur.x.saturating_add(1),
+                    ..cur
+                },
+                VoxelPos {
+                    y: cur.y.saturating_sub(1),
+                    ..cur
+                },
+                VoxelPos {
+                    y: cur.y.saturating_add(1),
+                    ..cur
+                },
+                VoxelPos {
+                    z: cur.z.saturating_sub(1),
+                    ..cur
+                },
+                VoxelPos {
+                    z: cur.z.saturating_add(1),
+                    ..cur
+                },
+            ];
+            for next in neighbors {
+                if remaining.remove(&next) {
+                    component.push(next);
+                    queue.push(next);
+                }
+            }
+        }
+        component.sort();
+        islands.push(component);
+    }
+    islands
 }
 
 #[cfg(test)]
@@ -333,4 +390,47 @@ mod tests {
             Some(DestructionError::InvalidLimits)
         );
     }
+
+    #[test]
+    fn connected_voxel_islands_split_disconnected_and_diagonal_clusters() {
+        let pts = [
+            VoxelPos { x: 0, y: 0, z: 0 },
+            VoxelPos { x: 1, y: 0, z: 0 },
+            VoxelPos { x: 1, y: 1, z: 0 },
+            // Diagonal only (not 6-connected to (1,1,0))
+            VoxelPos { x: 2, y: 2, z: 0 },
+        ];
+        let islands = partition_connected_voxel_islands(pts);
+        assert_eq!(islands.len(), 2);
+        assert_eq!(islands[0].len(), 3);
+        assert_eq!(islands[1], vec![VoxelPos { x: 2, y: 2, z: 0 }]);
+
+        let m = voxel_cantilever_bending_moment(4, 10.0, 9.81, 0.5).unwrap();
+        // M = N * m * g * (N * edge / 2) = 4 * 10 * 9.81 * (4 * 0.5 / 2) = 392.4 N*m
+        assert!((m - 392.4).abs() < 1e-6);
+    }
+}
+
+/// Computes the root bending moment (N·m) exerted at the wall support by a horizontal
+/// cantilever beam of `overhang_voxels` uniform voxels under self-weight:
+/// $M = \frac{1}{2} N^2 m_{\text{voxel}} g L_{\text{voxel}}$.
+#[must_use]
+pub fn voxel_cantilever_bending_moment(
+    overhang_voxels: u32,
+    voxel_mass_kg: f64,
+    gravity_m_s2: f64,
+    voxel_edge_m: f64,
+) -> Option<f64> {
+    if !voxel_mass_kg.is_finite()
+        || !gravity_m_s2.is_finite()
+        || !voxel_edge_m.is_finite()
+        || voxel_mass_kg <= 0.0
+        || gravity_m_s2 <= 0.0
+        || voxel_edge_m <= 0.0
+    {
+        return None;
+    }
+    let n = f64::from(overhang_voxels);
+    let moment = 0.5 * n * n * voxel_mass_kg * gravity_m_s2 * voxel_edge_m;
+    moment.is_finite().then_some(moment)
 }

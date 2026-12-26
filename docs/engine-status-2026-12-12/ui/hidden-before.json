@@ -1,0 +1,17 @@
+{
+  "editor_sha256": "e96c3494b1440b6596e3498480eeef754e70cbb72bce7eb6e33434ec7d2edec8",
+  "elapsed_seconds": 3.1075830459594727,
+  "attempts": 31142,
+  "attempts_per_second": 10021.292927470211,
+  "presented_while_minimized": 0,
+  "frames": [
+    118,
+    164,
+    164,
+    198
+  ],
+  "objects": [
+    34,
+    34
+  ]
+}

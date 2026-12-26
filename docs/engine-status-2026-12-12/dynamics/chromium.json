@@ -1,0 +1,53 @@
+{
+  "wasm_sha256": "fcdb71a384c217e02b17e2433b1b2536d45b2a6bd245010d3bda4ab7b2ff3933",
+  "bindings_sha256": "c8a744c9a9fbe61f9ea569d5cca33c8e78ba07a83139ee4188353d129d76b199",
+  "loader_sha256": "96d1ee9642ecf4d88237412a69d635603ede757d152130266dd5f07fc2988df4",
+  "audio_sha256": "384c721bcad2e219efe1aea8ec8346d114fe6e39a6563acb55339b869084658d",
+  "page_sha256": "38963ca606dd340b8f9da0f72408b88042e3896e601ac3cc600f52ead5c330ef",
+  "clock_sha256": "b9d29b722233604663b928bdc204c87b7b54185fc3bd14a524e2cec8ec1d10a8",
+  "selected": [
+    "webgpu-dynamics-assembly",
+    "webgl-dynamics-assembly"
+  ],
+  "results": {
+    "webgpu-dynamics-assembly": {
+      "fixture": "assembly.vpak",
+      "sha256": "b6525a8f0a8fec9be5c86813aa52c97c09051a0b7e649f50a0166addf3eca930",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "6c2087de60b7f8071782fc9fe65062500d08b6a02fcd6a115d6a6bb2e4080834",
+      "captures": {
+        "frame.png": "3cb270cf2b9c829f3afbf0aaaca991287247336fdeba10435e356020323cf8a3",
+        "scaled.png": "6c30731b64451dcf65aa332218d94cfdbbb79605bb4978e1a015ade69f37c455",
+        "start.png": "6b377fc8d62b02117ac13d560f11407b5e6c7847b849b4d59f28b01e87aafa41"
+      }
+    },
+    "webgl-dynamics-assembly": {
+      "fixture": "assembly.vpak",
+      "sha256": "b6525a8f0a8fec9be5c86813aa52c97c09051a0b7e649f50a0166addf3eca930",
+      "backend": "webgl",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "1f12d686dde63ad2fab36e40b0d45cf97fd1b06a5a27d8c411c748c7037dc4f4",
+      "captures": {
+        "frame.png": "3cb270cf2b9c829f3afbf0aaaca991287247336fdeba10435e356020323cf8a3",
+        "scaled.png": "6c30731b64451dcf65aa332218d94cfdbbb79605bb4978e1a015ade69f37c455",
+        "start.png": "6b377fc8d62b02117ac13d560f11407b5e6c7847b849b4d59f28b01e87aafa41"
+      }
+    }
+  },
+  "character_pairs": {
+    "dynamics-assembly": {
+      "same_fixture": true,
+      "backends": [
+        "BrowserWebGpu",
+        "Gl"
+      ],
+      "same_state": true,
+      "same_png": true
+    }
+  },
+  "exact_pixels": true,
+  "passed": true
+}

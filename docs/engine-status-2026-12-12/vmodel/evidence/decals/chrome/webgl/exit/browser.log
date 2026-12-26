@@ -1,0 +1,6 @@
+[1216/194856.899146:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[1216/194856.899449:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[96281:5984442:1216/194856.953762:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+
+DevTools listening on ws://127.0.0.1:58514/devtools/browser/eae7d2f2-07a3-400d-bd0f-10bc266f6fbf
+Trying to load the allocator multiple times. This is *not* supported.

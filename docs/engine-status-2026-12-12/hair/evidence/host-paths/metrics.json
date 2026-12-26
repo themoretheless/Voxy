@@ -1,0 +1,50 @@
+{
+ "hair_render_material_ab": {
+  "method": "same copper-red geometry/colour; cuticle 0.50; roughness 0.12 / 0.35 / 0.80; composed BSDF dedicated hair partition; hair mask = pixels where r12 vs r80 differ by >6/255; mean luma 0..255 on that mask.",
+  "mean_luma_hair_mask": {
+   "r12": 21.198,
+   "r35": 23.936,
+   "r80": 22.224
+  },
+  "relative_to_default_pct": {
+   "r12": -11.4,
+   "r35": 0.0,
+   "r80": -7.2
+  },
+  "high_over_low_pct": 4.8,
+  "changed_px_r12_vs_r80_gt6": 51599,
+  "max_abs_diff": 107
+ },
+ "prelit_ao_on_vs_off": {
+  "ao_on_mean_luma_changed": 57.833,
+  "ao_off_mean_luma_changed": 61.964,
+  "mean_luma_delta_changed": -4.131,
+  "fraction_changed_darker_with_ao": 1.0,
+  "changed_px_gt3": 2573,
+  "changed_px_gt6": 846,
+  "changed_px_gt8": 439,
+  "max_abs_channel_diff": 30,
+  "changed_bbox_xyxy": [
+   238,
+   54,
+   349,
+   222
+  ],
+  "background_or_non_head_changed_px": 0
+ },
+ "female_render_secondary_material_ab": {
+  "changed_px_gt6": 3888,
+  "mask_px": 3888,
+  "mean_luma_a": 60.65,
+  "mean_luma_b": 69.649,
+  "delta_pct": 14.84,
+  "fraction_changed_darker_a_than_b": 0.855,
+  "max_abs_diff": 93,
+  "method": "female_render --secondary-motion composed hair path; copper-red geometry/colour; roughness 0.12 vs 0.80, cuticle 0.50; mask = r12-vs-r80 changed pixels >6/255."
+ },
+ "notes": {
+  "hair_render_material_ab": "same copper-red geometry/colour; roughness 0.35 -> 0.80, cuticle 0.50; composed BSDF dedicated hair partition; mask = pixels differing from clear colour in either frame; luma in 0..255 RGBA8Unorm.",
+  "prelit_ao_on_vs_off": "female_render default prelit snapshot; copper-red preset ao_strength 1.0 vs 0.0; changed pixels are all darker with AO on (opaque darkening, no alpha-blended translucency); all changes inside hair/head+strand bbox.",
+  "female_render_secondary_material_ab": "female_render --secondary-motion composed hair path; copper-red geometry/colour; roughness 0.35 -> 0.80; whole-frame mask."
+ }
+}

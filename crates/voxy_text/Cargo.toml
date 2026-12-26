@@ -5,7 +5,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 [dependencies]
+# Editable fields use the bundled Hack face when a game provides a subset font.
+epaint_default_fonts = "0.36.2"
 fontdue = "0.9.3"
 rustybuzz = "0.20.1"
+unicode-bidi.workspace = true
 [lints]
 workspace = true

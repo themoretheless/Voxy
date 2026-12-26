@@ -1,11 +1,14 @@
 //! Resident base-body deformation; CPU remains owner of physics and face details.
 use super::FemaleDemo;
+use crate::female_scene::skin_view::Motion;
 use glam::{Mat4, Vec3};
 use voxy_render::{SceneError, SceneGeometry, SceneMesh, SceneRenderer, SurfaceDeformation};
 #[derive(Debug)]
 pub struct ResidentBody {
     surface: SurfaceDeformation,
     dirty: bool,
+    motion: Motion,
+    pub(crate) bounds: voxy_render::SceneBounds,
     base_vertices: usize,
 }
 impl ResidentBody {
@@ -32,7 +35,7 @@ impl ResidentBody {
             source.color = posed.color;
         }
         let source = SceneMesh::new(vertices, demo.indices.clone())?
-            .with_normals(demo.normals.iter().map(|n| n.to_array()).collect())?;
+            .with_normals(demo.normals.iter().map(glam::Vec3::to_array).collect())?;
         Ok((source, stance.palette.clone(), stance.offset.as_vec3()))
     }
     pub fn new(
@@ -49,7 +52,7 @@ impl ResidentBody {
             device, &source, target, &offsets, &weights, controls,
         )?;
         let bind = SceneMesh::new(demo.vertices.clone(), demo.indices.clone())?
-            .with_normals(demo.normals.iter().map(|n| n.to_array()).collect())?;
+            .with_normals(demo.normals.iter().map(glam::Vec3::to_array).collect())?;
         surface.set_normal_reference(device, &bind)?;
         surface.enable_rigid_skinning(
             device,
@@ -63,6 +66,8 @@ impl ResidentBody {
         let mut result = Self {
             surface,
             dirty: false,
+            motion: Motion::new(&offsets, &weights),
+            bounds: voxy_render::SceneBounds::from_positions([]),
             base_vertices: source.vertices().len(),
         };
         result.refresh(queue, demo, full)?;
@@ -83,6 +88,7 @@ impl ResidentBody {
         self.surface
             .upload_rigid_pose_with_offset(queue, &palette, offset)?;
         self.surface.update_controls(queue, &controls)?;
+        self.bounds = self.motion.shell(&source, &palette, offset, &controls);
         self.dirty = true;
         Ok(())
     }

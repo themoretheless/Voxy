@@ -152,6 +152,15 @@ fn forehead_fold_depth(p: Vec3) -> f32 {
 }
 
 const LID_SAMPLES: usize = 129;
+/// Height that separates upper from lower lid skin in the open bind pose.
+const LID_SEAM_Y: f32 = 0.7104;
+
+/// Height at which the closed lids meet. The upper lid does most of the travel, so
+/// the line hangs from the canthi towards the lower lid.
+pub(crate) fn lid_closure_line(x: f32) -> f32 {
+    let along = ((x.abs() - 0.0215) / 0.0240).clamp(0., 1.);
+    LID_SEAM_Y - 0.0015 * 4. * along * (1. - along)
+}
 
 /// Bind-space aperture samples from triangle/vertical-plane intersections.
 #[derive(Debug)]
@@ -163,7 +172,7 @@ pub struct LidContour {
 }
 impl LidContour {
     pub fn new(vertices: &[SceneVertex], indices: &[u32]) -> Self {
-        let mut edges = [[[0.7104; 2]; LID_SAMPLES]; 2];
+        let mut edges = [[[LID_SEAM_Y; 2]; LID_SAMPLES]; 2];
         for (side_index, side) in [1., -1.].into_iter().enumerate() {
             for (sample, pair) in edges[side_index].iter_mut().enumerate() {
                 let x = side * (0.019 + 0.028 * sample as f32 / (LID_SAMPLES - 1) as f32);
@@ -198,7 +207,7 @@ impl LidContour {
                         if p.z < front - 0.0015 {
                             continue;
                         }
-                        if p.y < 0.7104 {
+                        if p.y < LID_SEAM_Y {
                             lower = lower.max(p.y);
                         } else {
                             upper = upper.min(p.y);
@@ -281,6 +290,31 @@ impl LidContour {
         std::array::from_fn(|axis| edges[index][axis] * (1. - t) + edges[index + 1][axis] * t)
     }
 }
+/// Extra vertical travel that shuts the lids at the canthi, where the aperture contour
+/// runs out before the rims reach the closure line. Skin beside the line is drawn onto
+/// it by a map that keeps its order in height; open lids are left alone.
+fn canthus_seal(p: Vec3, from_line: f32, blink: f32) -> f32 {
+    let x = p.x.abs();
+    let inner = smooth(0.0203, 0.0213, x) * (1. - smooth(0.0245, 0.0280, x));
+    let outer = smooth(0.0425, 0.0440, x) * (1. - smooth(0.0455, 0.0470, x));
+    let near = (-(from_line / 0.0009).powi(2)).exp() * smooth(0.112, 0.118, p.z);
+    -0.95 * from_line * near * inner.max(outer) * smooth(0.6, 1., blink)
+}
+/// Forward motion of closed lid skin at the canthi, where the thick lid margins would
+/// otherwise meet around an open pit. Skin near the closure line is drawn most of the
+/// way out to the depth of the lids beside it, so layers keep their order.
+fn canthus_fill(p: Vec3, from_line: f32, z: f32) -> f32 {
+    let x = p.x.abs();
+    let inner = smooth(0.0195, 0.0212, x) * (1. - smooth(0.0240, 0.0275, x));
+    let outer = smooth(0.0405, 0.0430, x) * (1. - smooth(0.0450, 0.0470, x));
+    let depth = if x < 0.033 {
+        0.1297 + 0.55 * (x - 0.0205)
+    } else {
+        0.1284 - 1.5 * (x - 0.0435)
+    };
+    let near = (-(from_line / 0.0016).powi(2)).exp() * smooth(0.119, 0.1235, p.z);
+    0.85 * (depth - z).clamp(0., 0.004) * near * inner.max(outer)
+}
 pub fn deform_with_contour(
     vertices: &mut [SceneVertex],
     body_vertices: usize,
@@ -289,6 +323,10 @@ pub fn deform_with_contour(
 ) {
     deform_with_contour_impl(vertices, body_vertices, pose, contour, true);
 }
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn deform_with_contour_impl(
     vertices: &mut [SceneVertex],
     body_vertices: usize,
@@ -308,6 +346,9 @@ fn deform_with_contour_impl(
             .map(|&i| Vec3::from_array(vertices[i].position))
             .collect()
     });
+    let eye_surface = crate::female_generated_eyes::EyeSurface::fitted();
+    let gaze_axes =
+        crate::female_generated_eyes::SIDES.map(|side| pose.eye_rotation(side) * Vec3::Z);
     for (index, vertex) in vertices.iter_mut().enumerate() {
         let p = Vec3::from_array(vertex.position);
         let blink = pose.blink_for_side(p.x);
@@ -361,7 +402,8 @@ fn deform_with_contour_impl(
             let lid =
                 (1. - smooth(0.014, 0.025, dx)) * (1. - smooth(0.007, 0.022, dy.abs())) * depth;
             let narrowed = blink + (1. - blink) * squint;
-            let seam = 0.7104;
+            let seam = LID_SEAM_Y;
+            let closure = lid_closure_line(p.x);
             let lid_shift = if let Some(contour) = contour {
                 let edge = contour.at(p.x);
                 let upper = p.y >= seam;
@@ -387,11 +429,16 @@ fn deform_with_contour_impl(
                 let horizontal =
                     smooth(0.018, 0.021, p.x.abs()) * (1. - smooth(0.045, 0.048, p.x.abs()));
                 let target = if outside > 0. {
-                    p.y + (seam - boundary) * falloff
+                    p.y + (closure - boundary) * falloff
                 } else {
-                    seam
+                    closure
                 };
-                (target - p.y) * lid * narrowed * horizontal
+                let shift = (target - p.y) * lid * narrowed * horizontal;
+                if p.x * side > 0. {
+                    shift + canthus_seal(p, p.y + shift - closure, blink)
+                } else {
+                    shift
+                }
             } else {
                 (seam - p.y) * lid * narrowed
             };
@@ -426,6 +473,9 @@ fn deform_with_contour_impl(
                 // skin from the spherical constraint instead of bulging its fold.
                 let glide = 1. - smooth(0.0015, 0.004, distance);
                 delta.z += (target_z - p.z) * lid * narrowed * glide;
+                if p.x * side > 0. {
+                    delta.z += canthus_fill(p, moved_y - closure, p.z + delta.z) * blink * blink;
+                }
             } else {
                 delta.z += (sphere_z - p.z).max(0.) * lid * narrowed;
             }
@@ -447,7 +497,14 @@ fn deform_with_contour_impl(
         let frown_lines = (-((p.x.abs() - 0.004) / 0.0013).powi(2)).exp();
         delta.z -= 0.00035 * glabella * (-brow).max(0.) * frown_lines;
         delta += mouth_displacement(p, jaw);
-        vertex.position = (p + delta * front).to_array();
+        let mut posed = p + delta * front;
+        // Lids travel straight toward the seam; slide them over the globe and the
+        // corneal bulge instead of through them, including a cornea turned by gaze.
+        let center = crate::female_eyes::center(p.x);
+        if p.distance_squared(center) < 0.02 * 0.02 {
+            posed = eye_surface.clear(p, posed, center, gaze_axes[usize::from(p.x < 0.)]);
+        }
+        vertex.position = posed.to_array();
     }
     if let (Some(c), Some(rest)) = (contour, tension_rest) {
         let mut compression = vec![0.; rest.len()];
@@ -627,6 +684,10 @@ pub mod tests {
     /// Orthographic bind-space visibility diagnostic, not a closure gate.
     #[test]
     #[ignore = "writes sampled actual-globe/skin depth visibility"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn audit_lid_globe_coverage() {
         fn front_depth(point: glam::Vec2, triangles: &[[Vec3; 3]]) -> Option<f32> {
             let mut depth: Option<f32> = None;
@@ -725,9 +786,10 @@ pub mod tests {
                 for ids in indices.chunks_exact(3) {
                     let triangle: [voxy_render::SceneVertex; 3] =
                         std::array::from_fn(|k| vertices[ids[k] as usize]);
-                    if triangle.iter().all(|v| {
-                        v.uv == [-1., 0.24] && v.position[1] > 0.69 && v.position[1] < 0.74
-                    }) {
+                    if triangle
+                        .iter()
+                        .all(|v| v.uv[0] == -1. && v.position[1] > 0.69 && v.position[1] < 0.74)
+                    {
                         rim_triangles.push(triangle.map(|v| Vec3::from_array(v.position)));
                     }
                 }
@@ -767,12 +829,15 @@ pub mod tests {
                             && rim_z.is_none_or(|z| z < globe_z - 0.00001);
                         samples += 1;
                         visible += usize::from(exposed);
-                        csv.push_str(&format!(
-                            "{closure},{side},{x},{y},{globe_z},{},{},{}\n",
-                            skin_z.map_or(String::new(), |z| z.to_string()),
-                            rim_z.map_or(String::new(), |z| z.to_string()),
-                            u8::from(exposed)
-                        ));
+                        let _ = std::fmt::Write::write_fmt(
+                            &mut csv,
+                            format_args!(
+                                "{closure},{side},{x},{y},{globe_z},{},{},{}\n",
+                                skin_z.map_or(String::new(), |z| z.to_string()),
+                                rim_z.map_or(String::new(), |z| z.to_string()),
+                                u8::from(exposed)
+                            ),
+                        );
                     }
                 }
                 println!(
@@ -861,6 +926,64 @@ pub mod tests {
         assert!(!triangles_cross(a, [Vec3::ZERO, Vec3::X, Vec3::Z]));
     }
     #[test]
+    fn closed_lids_leave_at_most_a_hairline_between_them() {
+        use glam::Vec2;
+        const CELL_M: f32 = 0.00005;
+        let asset = ObjAsset::parse(
+            include_str!("../../../assets/characters/blender-female/body.obj"),
+            ObjLimits::default(),
+        )
+        .unwrap();
+        let rest = asset.mesh.vertices();
+        let contour = LidContour::new(rest, asset.mesh.indices());
+        let mut posed = rest.to_vec();
+        let pose = FacePose {
+            blink: 1.,
+            ..Default::default()
+        };
+        deform_with_contour(&mut posed, rest.len(), pose, Some(&contour));
+        // Front view of the skin around the closure line, both eyes, as covered cells.
+        let (columns, rows) = (570_usize, 120_usize);
+        let origin = Vec2::new(0.0195, 0.7065);
+        let mut covered = vec![false; 2 * columns * rows];
+        for ids in asset.mesh.indices().chunks_exact(3) {
+            let skin = ids.iter().all(|&i| {
+                let p = rest[i as usize].position;
+                (0.014..0.052).contains(&p[0].abs())
+                    && (0.694..0.735).contains(&p[1])
+                    && p[2] >= 0.118
+            });
+            if !skin {
+                continue;
+            }
+            let side = usize::from(rest[ids[0] as usize].position[0] < 0.);
+            let [a, b, c]: [Vec2; 3] = std::array::from_fn(|k| {
+                let p = posed[ids[k] as usize].position;
+                (Vec2::new(p[0].abs(), p[1]) - origin) / CELL_M
+            });
+            let area = (b - a).perp_dot(c - a);
+            if area == 0. {
+                continue;
+            }
+            let low = a.min(b).min(c).floor().max(Vec2::ZERO);
+            let high = a.max(b).max(c).ceil();
+            for row in low.y as usize..rows.min(high.y.max(0.) as usize) {
+                for column in low.x as usize..columns.min(high.x.max(0.) as usize) {
+                    let q = Vec2::new(column as f32 + 0.5, row as f32 + 0.5);
+                    let u = (b - q).perp_dot(c - q) / area;
+                    let v = (c - q).perp_dot(a - q) / area;
+                    if u >= 0. && v >= 0. && u + v <= 1. {
+                        covered[(side * rows + row) * columns + column] = true;
+                    }
+                }
+            }
+        }
+        let open = covered.iter().filter(|&&cell| !cell).count() as f32;
+        let open_mm2 = open * (CELL_M * 1000.).powi(2);
+        // Without the seal the canthi alone leave about 1 mm2 of the socket in view.
+        assert!(open_mm2 < 0.65, "{open_mm2} mm2 open between closed lids");
+    }
+    #[test]
     #[ignore = "writes strict transverse skin intersection measurements"]
     fn audit_lid_self_intersections() {
         use std::collections::BTreeSet;
@@ -927,14 +1050,20 @@ pub mod tests {
                     profile,
                 );
                 let hits = intersections(&posed);
-                csv.push_str(&format!(
-                    "{mode},{closure},{},{}\n",
-                    hits.len(),
-                    hits.difference(&original).count()
-                ));
+                let _ = std::fmt::Write::write_fmt(
+                    &mut csv,
+                    format_args!(
+                        "{mode},{closure},{},{}\n",
+                        hits.len(),
+                        hits.difference(&original).count()
+                    ),
+                );
                 if closure == 1. {
                     for &(a, b) in hits.difference(&original) {
-                        details.push_str(&format!("{mode},{a},{b}\n"));
+                        let _ = std::fmt::Write::write_fmt(
+                            &mut details,
+                            format_args!("{mode},{a},{b}\n"),
+                        );
                     }
                 }
             }
@@ -1004,15 +1133,21 @@ pub mod tests {
                     projected += usize::from(original.z * deformed.z < 0.);
                     if step == 10 && (ratio < 0.01 || dot < 0.) {
                         let center = (a[0] + a[1] + a[2]) / 3.;
-                        details.push_str(&format!(
-                            "{mode},{index},{},{},{},{ratio},{dot}\n",
-                            center.x, center.y, center.z
-                        ));
+                        let _ = std::fmt::Write::write_fmt(
+                            &mut details,
+                            format_args!(
+                                "{mode},{index},{},{},{},{ratio},{dot}\n",
+                                center.x, center.y, center.z
+                            ),
+                        );
                     }
                 }
-                csv.push_str(&format!(
-                    "{mode},{closure},{count},{minimum},{tiny},{reversed},{projected}\n"
-                ));
+                let _ = std::fmt::Write::write_fmt(
+                    &mut csv,
+                    format_args!(
+                        "{mode},{closure},{count},{minimum},{tiny},{reversed},{projected}\n"
+                    ),
+                );
             }
         }
         std::fs::write("/tmp/voxy-lid-topology.csv", &csv).unwrap();

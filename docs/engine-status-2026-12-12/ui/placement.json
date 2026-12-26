@@ -1,0 +1,99 @@
+{
+  "sky-relay": {
+    "placement": "VOXY TEST DISPLAY secondary frame=Rect { x: -2240.0, y: 13.0, w: 1280.0, h: 832.0 } display=Rect { x: -3200.0, y: -471.0, w: 3200.0, h: 1800.0 } refresh_mHz=Some(60000)",
+    "viewport": [
+      2560,
+      1600
+    ],
+    "files": {
+      "sky-relay-scene.png": {
+        "requestId": "scene",
+        "capture": "live_window",
+        "width": 2048,
+        "height": 1280,
+        "blake3": "e451224b682c4d34b291d5fcd2ea7752836292f751f98f98bd5bd23ee6b4c47e",
+        "frames": 72,
+        "simulationTicks": 0,
+        "pngSha256": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd"
+      },
+      "sky-relay-play-f3.png": {
+        "requestId": "play-profile",
+        "capture": "live_window",
+        "width": 2048,
+        "height": 1280,
+        "blake3": "29293dc1b73acaba26d74173e17bb20074adf7cddc9981016d17788cc59c0814",
+        "frames": 420,
+        "simulationTicks": 160,
+        "pngSha256": "39391b273efb3e7f396fe0e44a1bc2c2cc5b6df1ddf65906839cded5afa00417"
+      },
+      "sky-relay-scene-f3.png": {
+        "requestId": "edit-profile",
+        "capture": "live_window",
+        "width": 2048,
+        "height": 1280,
+        "blake3": "cde6e69e4360e50829f72b6207a2d0dd1828ad9ed1799c7bf879dda3d89598a5",
+        "frames": 209,
+        "simulationTicks": 0,
+        "pngSha256": "10ef813a0706b377e2a7d691a0976f392eafa51c6619f7fc0edef11293724aeb"
+      }
+    }
+  },
+  "river-run": {
+    "placement": "VOXY TEST DISPLAY secondary frame=Rect { x: -2240.0, y: 13.0, w: 1280.0, h: 832.0 } display=Rect { x: -3200.0, y: -471.0, w: 3200.0, h: 1800.0 } refresh_mHz=Some(60000)",
+    "viewport": [
+      2560,
+      1600
+    ],
+    "files": {
+      "river-run-scene.png": {
+        "requestId": "scene",
+        "capture": "live_window",
+        "width": 2048,
+        "height": 1280,
+        "blake3": "ae15b35d2a8d10a1623342c1d7946e34d2ea9c92169a6929811ef53fa4ab8db0",
+        "frames": 67,
+        "simulationTicks": 0,
+        "pngSha256": "d4b7bed10d8cacab13d80057dfc441d8892b3e082d9279f2dcadbfe85af322ea"
+      },
+      "river-run-play-f3.png": {
+        "requestId": "play-profile",
+        "capture": "live_window",
+        "width": 2048,
+        "height": 1280,
+        "blake3": "5e40d24b312a4dcb8f484c69a67ceb8cc409ee8d49cc4c569d0bed052f0cf25b",
+        "frames": 396,
+        "simulationTicks": 158,
+        "pngSha256": "93b9e3e8eda343a76db25d3652347e0fe55cee25dcf06c6d1e6c17ced0a2a529"
+      }
+    }
+  },
+  "atelier": {
+    "placement": "VOXY TEST DISPLAY secondary frame=Rect { x: -2240.0, y: 13.0, w: 1280.0, h: 832.0 } display=Rect { x: -3200.0, y: -471.0, w: 3200.0, h: 1800.0 } refresh_mHz=Some(60000)",
+    "viewport": [
+      2560,
+      1600
+    ],
+    "files": {
+      "atelier-scene.png": {
+        "requestId": "scene",
+        "capture": "live_window",
+        "width": 2048,
+        "height": 1280,
+        "blake3": "f92714398b4c5f7294626b51d167ddfff7c7508cbeeb9839cf36da909645ac19",
+        "frames": 68,
+        "simulationTicks": 0,
+        "pngSha256": "a1f58b441f4105c58fc63b5f0792454d3e55056963a28e2adfdb169fd0cbfcb6"
+      },
+      "atelier-play-f3.png": {
+        "requestId": "play-profile",
+        "capture": "live_window",
+        "width": 2048,
+        "height": 1280,
+        "blake3": "30a419473e2635c2008aadd0480c974667429d098004cc6a17affea4b4dc31da",
+        "frames": 393,
+        "simulationTicks": 161,
+        "pngSha256": "5a520a4166aaf3b166f4e8cd9a3b5bb55702afefcbf4721ca4fd347aaa06d94f"
+      }
+    }
+  }
+}

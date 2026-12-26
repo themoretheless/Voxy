@@ -1,13 +1,16 @@
 use super::*;
 
-/// Geometry-welded topology; numerical sums refresh without allocating per pose.
+/// Immutable welded topology shared by all poses. Compute the angle-weighted
+/// normal only for the feature touched by the query, using that pose's faces.
 #[derive(Clone, Debug)]
 pub(super) struct FeatureNormals {
     vertices: Vec<[usize; 3]>,
     edges: Vec<[usize; 3]>,
     representatives: Vec<usize>,
-    vertex_normals: Vec<V>,
-    edge_normals: Vec<V>,
+    // Compressed vertex fans. Each entry is 3 * face + local corner.
+    offsets: Vec<usize>,
+    corners: Vec<usize>,
+    edge_faces: Vec<[usize; 2]>,
 }
 
 impl FeatureNormals {
@@ -56,11 +59,7 @@ impl FeatureNormals {
                 incident_count[vertex] += 1;
             }
             for &edge in &edges[face] {
-                let slot = if edge_faces[edge][0] == usize::MAX {
-                    0
-                } else {
-                    1
-                };
+                let slot = usize::from(edge_faces[edge][0] != usize::MAX);
                 edge_faces[edge][slot] = face;
             }
         }
@@ -92,15 +91,26 @@ impl FeatureNormals {
                 return Err("feature normals require manifold vertex fans");
             }
         }
-        let mut result = Self {
-            vertex_normals: vec![[0.; 3]; representatives.len()],
-            edge_normals: vec![[0.; 3]; edge_map.len()],
+        // Preserve the face/corner summation order of the full mesh pass.
+        let mut offsets = Vec::with_capacity(incident_count.len() + 1);
+        offsets.push(0);
+        for count in incident_count {
+            offsets.push(offsets.last().unwrap() + count);
+        }
+        let mut next = offsets[..representatives.len()].to_vec();
+        let mut corners = vec![0; 3 * triangles.len()];
+        for (corner, &vertex) in vertices.iter().flatten().enumerate() {
+            corners[next[vertex]] = corner;
+            next[vertex] += 1;
+        }
+        Ok(Self {
             vertices,
             edges,
             representatives,
-        };
-        result.refresh(triangles);
-        Ok(result)
+            offsets,
+            corners,
+            edge_faces,
+        })
     }
 
     pub(super) fn validate_refit(&self, triangles: &[Triangle], positions: &[V]) -> bool {
@@ -116,26 +126,23 @@ impl FeatureNormals {
         })
     }
 
-    pub(super) fn refresh(&mut self, triangles: &[Triangle]) {
-        self.vertex_normals.fill([0.; 3]);
-        self.edge_normals.fill([0.; 3]);
-        for (face, triangle) in triangles.iter().enumerate() {
-            for corner in 0..3 {
-                let a = sub(triangle.p[(corner + 1) % 3], triangle.p[corner]);
-                let b = sub(triangle.p[(corner + 2) % 3], triangle.p[corner]);
-                let angle = len(cross(a, b)).atan2(dot(a, b));
-                let id = self.vertices[face][corner];
-                self.vertex_normals[id] = add(self.vertex_normals[id], mul(triangle.normal, angle));
-                let edge = self.edges[face][corner];
-                self.edge_normals[edge] = add(self.edge_normals[edge], triangle.normal);
-            }
-        }
-    }
-
-    pub(super) fn normal(&self, face: usize, feature: ClosestFeature, fallback: V) -> V {
+    pub(super) fn normal(&self, triangles: &[Triangle], face: usize, feature: ClosestFeature) -> V {
+        let fallback = triangles[face].normal;
         let normal = match feature {
             ClosestFeature::Face => fallback,
-            ClosestFeature::Vertex(corner) => self.vertex_normals[self.vertices[face][corner]],
+            ClosestFeature::Vertex(corner) => {
+                let id = self.vertices[face][corner];
+                let mut normal = [0.; 3];
+                for &index in &self.corners[self.offsets[id]..self.offsets[id + 1]] {
+                    let triangle = &triangles[index / 3];
+                    let c = index % 3;
+                    let a = sub(triangle.p[(c + 1) % 3], triangle.p[c]);
+                    let b = sub(triangle.p[(c + 2) % 3], triangle.p[c]);
+                    let angle = len(cross(a, b)).atan2(dot(a, b));
+                    normal = add(normal, mul(triangle.normal, angle));
+                }
+                normal
+            }
             ClosestFeature::Edge(a, b) => {
                 let corner = match (a, b) {
                     (0, 1) => 0,
@@ -143,7 +150,11 @@ impl FeatureNormals {
                     (0, 2) => 2,
                     _ => unreachable!(),
                 };
-                self.edge_normals[self.edges[face][corner]]
+                let [left, right] = self.edge_faces[self.edges[face][corner]];
+                add(
+                    add([0.; 3], triangles[left].normal),
+                    triangles[right].normal,
+                )
             }
         };
         if len(normal) > 1e-14 {

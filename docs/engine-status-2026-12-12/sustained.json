@@ -1,0 +1,484 @@
+{
+  "player_sha256": "b804f2e3a937697652b72d0cefc09ee834bc7f5c4fd8850ec7373ae0e3834564",
+  "cycles": 10,
+  "pairs": 1,
+  "games": {
+    "sky-relay": {
+      "package_sha256": "95f7f5bf80163525d87e1cdd9717194a1adf714551ee4951f3726b4315b79e89",
+      "input_sha256": "ee1aa178ce04fd82d8300451ab60391131b54f0aa1b7af0304a33fce13e89c01",
+      "checkpoint_sha256": "6aac62c5cbebd4d56fbe062728c5547be8b6a024cbc1a95fafd22080e10ea04e",
+      "observations": 45,
+      "launches": [
+        {
+          "adapter": "Apple M4 Max",
+          "backend": "Metal",
+          "device_type": "IntegratedGpu",
+          "present_mode": "Fifo",
+          "world_samples": 4,
+          "viewport": [
+            1920,
+            1080
+          ],
+          "warmup": 360,
+          "samples": 3600,
+          "surface_retries": 1,
+          "measured_retries": 0,
+          "interval_ms": {
+            "max": 46.17875,
+            "mean": 14.456672962777818,
+            "p50": 16.412709,
+            "p95": 21.905792,
+            "p99": 23.122958
+          },
+          "gpu_scene_ms": {
+            "max": 16.41225,
+            "mean": 1.0122854463888895,
+            "p50": 0.529833,
+            "p95": 3.118542,
+            "p99": 6.619791
+          },
+          "surface_acquire_ms": {
+            "max": 45.129917,
+            "mean": 13.526244091944445,
+            "p50": 15.549208,
+            "p95": 20.982791,
+            "p99": 22.13175
+          },
+          "cpu_submit_excluding_acquire_ms": {
+            "max": 2.1074589999999986,
+            "mean": 0.3252986841666663,
+            "p50": 0.3142079999999998,
+            "p95": 0.4390830000000001,
+            "p99": 0.5809580000000008
+          },
+          "cpu_update_ms": {
+            "max": 8.300917,
+            "mean": 0.25121885111111114,
+            "p50": 0.205916,
+            "p95": 0.278542,
+            "p99": 0.416
+          },
+          "cpu_prepare_ms": {
+            "max": 6.6921669999999995,
+            "mean": 0.1660514672222224,
+            "p50": 0.116333,
+            "p95": 0.1665,
+            "p99": 1.169833
+          },
+          "scene_transitions": 33,
+          "display": {
+            "source": "MTLDrawable.presentedTime",
+            "budget_met": false,
+            "missing": 0,
+            "skipped": 3,
+            "anchor_visible": true,
+            "visible": 3597,
+            "non_increasing": 0
+          },
+          "gpu_budget_met": true,
+          "submission_budget_met": false,
+          "budget_met": false,
+          "name": "0-fifo",
+          "raw_sha256": "2af747e8e3045bd93ba34c425b11da79269d6bbac4b72af3f52f4b18a2236a2a"
+        },
+        {
+          "adapter": "Apple M4 Max",
+          "backend": "Metal",
+          "device_type": "IntegratedGpu",
+          "present_mode": "Immediate",
+          "world_samples": 4,
+          "viewport": [
+            1920,
+            1080
+          ],
+          "warmup": 360,
+          "samples": 3600,
+          "surface_retries": 1,
+          "measured_retries": 0,
+          "interval_ms": {
+            "max": 33.127375,
+            "mean": 15.844578564999953,
+            "p50": 16.619459,
+            "p95": 24.970333,
+            "p99": 25.883291999999997
+          },
+          "gpu_scene_ms": {
+            "max": 10.679584,
+            "mean": 1.5626839705555535,
+            "p50": 0.923458,
+            "p95": 5.254625,
+            "p99": 6.744375
+          },
+          "surface_acquire_ms": {
+            "max": 32.379084000000006,
+            "mean": 15.074165256666635,
+            "p50": 15.915,
+            "p95": 24.266334,
+            "p99": 25.204082999999997
+          },
+          "cpu_submit_excluding_acquire_ms": {
+            "max": 1.1794579999999995,
+            "mean": 0.27474169472222293,
+            "p50": 0.26937600000000295,
+            "p95": 0.3576669999999993,
+            "p99": 0.5012489999999978
+          },
+          "cpu_update_ms": {
+            "max": 6.292083000000001,
+            "mean": 0.21106861833333337,
+            "p50": 0.17575,
+            "p95": 0.221667,
+            "p99": 0.27712499999999995
+          },
+          "cpu_prepare_ms": {
+            "max": 4.939334,
+            "mean": 0.1400054033333334,
+            "p50": 0.10024999999999999,
+            "p95": 0.13975,
+            "p99": 0.930958
+          },
+          "scene_transitions": 33,
+          "display": {
+            "source": "MTLDrawable.presentedTime",
+            "budget_met": false,
+            "missing": 0,
+            "skipped": 184,
+            "anchor_visible": true,
+            "visible": 3416,
+            "non_increasing": 0
+          },
+          "gpu_budget_met": true,
+          "submission_budget_met": false,
+          "budget_met": false,
+          "name": "0-immediate",
+          "raw_sha256": "263786a3860c878de78f4af2b724bb88f188992cb07851650d392b431ad60028"
+        }
+      ],
+      "budget_met": false
+    },
+    "river-run": {
+      "package_sha256": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+      "input_sha256": "8d2b1136937f14cd991afd34bdb3e4d66da1642d7497dd92ff05957d71373e4e",
+      "checkpoint_sha256": "182a33f4532e3afdaf981ed8db31c0f00b5e50f3872d005e39f6f469dae55732",
+      "observations": 45,
+      "launches": [
+        {
+          "adapter": "Apple M4 Max",
+          "backend": "Metal",
+          "device_type": "IntegratedGpu",
+          "present_mode": "Fifo",
+          "world_samples": 4,
+          "viewport": [
+            1920,
+            1080
+          ],
+          "warmup": 360,
+          "samples": 3600,
+          "surface_retries": 1,
+          "measured_retries": 0,
+          "interval_ms": {
+            "max": 50.187416,
+            "mean": 10.490717303333339,
+            "p50": 8.374208,
+            "p95": 17.058166999999997,
+            "p99": 25.148209
+          },
+          "gpu_scene_ms": {
+            "max": 47.663291,
+            "mean": 8.800922757777764,
+            "p50": 6.860875,
+            "p95": 20.090584,
+            "p99": 25.205084
+          },
+          "surface_acquire_ms": {
+            "max": 48.998417,
+            "mean": 9.29208196694445,
+            "p50": 7.347875,
+            "p95": 15.949958,
+            "p99": 24.07125
+          },
+          "cpu_submit_excluding_acquire_ms": {
+            "max": 1.638458,
+            "mean": 0.5326612025000005,
+            "p50": 0.5275420000000013,
+            "p95": 0.6764999999999999,
+            "p99": 0.7818329999999999
+          },
+          "cpu_update_ms": {
+            "max": 6.553125,
+            "mean": 0.4203917686111106,
+            "p50": 0.380209,
+            "p95": 0.608917,
+            "p99": 0.817208
+          },
+          "cpu_prepare_ms": {
+            "max": 13.804083,
+            "mean": 0.13907824749999995,
+            "p50": 0.06966699999999999,
+            "p95": 0.11204199999999999,
+            "p99": 1.709875
+          },
+          "scene_transitions": 33,
+          "display": {
+            "source": "MTLDrawable.presentedTime",
+            "budget_met": false,
+            "missing": 0,
+            "skipped": 0,
+            "anchor_visible": true,
+            "visible": 3600,
+            "non_increasing": 0,
+            "interval_ms": {
+              "max": 49.99970836797729,
+              "mean": 10.49067725694234,
+              "p50": 8.333291683811694,
+              "p95": 16.666625044308603,
+              "p99": 24.999874993227422
+            },
+            "frames_per_second": 95.32273041173174
+          },
+          "gpu_budget_met": false,
+          "submission_budget_met": false,
+          "budget_met": false,
+          "name": "0-fifo",
+          "raw_sha256": "abd0ad788eb4cbbfec0859b5a0aec772f11fa9fd48b421e05d1ae53f0fff21c7"
+        },
+        {
+          "adapter": "Apple M4 Max",
+          "backend": "Metal",
+          "device_type": "IntegratedGpu",
+          "present_mode": "Immediate",
+          "world_samples": 4,
+          "viewport": [
+            1920,
+            1080
+          ],
+          "warmup": 360,
+          "samples": 3600,
+          "surface_retries": 1,
+          "measured_retries": 0,
+          "interval_ms": {
+            "max": 37.751542,
+            "mean": 9.726820972222201,
+            "p50": 8.355291000000001,
+            "p95": 16.879292,
+            "p99": 25.2935
+          },
+          "gpu_scene_ms": {
+            "max": 37.234958,
+            "mean": 6.487810159166663,
+            "p50": 5.073125,
+            "p95": 17.279292,
+            "p99": 24.384916
+          },
+          "surface_acquire_ms": {
+            "max": 36.52075,
+            "mean": 8.46936202722221,
+            "p50": 7.2602079999999996,
+            "p95": 15.695958,
+            "p99": 23.994667
+          },
+          "cpu_submit_excluding_acquire_ms": {
+            "max": 1.7171659999999989,
+            "mean": 0.5620982547222221,
+            "p50": 0.5589579999999996,
+            "p95": 0.6843749999999993,
+            "p99": 0.8174989999999998
+          },
+          "cpu_update_ms": {
+            "max": 6.58875,
+            "mean": 0.4421480775000007,
+            "p50": 0.401708,
+            "p95": 0.582458,
+            "p99": 0.851
+          },
+          "cpu_prepare_ms": {
+            "max": 13.105666,
+            "mean": 0.14596898249999996,
+            "p50": 0.072667,
+            "p95": 0.109125,
+            "p99": 1.668959
+          },
+          "scene_transitions": 33,
+          "display": {
+            "source": "MTLDrawable.presentedTime",
+            "budget_met": false,
+            "missing": 0,
+            "skipped": 14,
+            "anchor_visible": true,
+            "visible": 3586,
+            "non_increasing": 0
+          },
+          "gpu_budget_met": false,
+          "submission_budget_met": false,
+          "budget_met": false,
+          "name": "0-immediate",
+          "raw_sha256": "0a4c2231a385dd461d4f7f73ac0c2f7cdb9c105a33e7b9a508774d0d8f75e077"
+        }
+      ],
+      "budget_met": false
+    },
+    "atelier": {
+      "package_sha256": "c5fc6c6c6543b44bd80f61604be9046fdac4a3494d34cf0a714f7dd0c2f506e8",
+      "input_sha256": "a76fe1d973007b4556740a0a3765db836bd0273679dbd2536cfc52603473a468",
+      "checkpoint_sha256": "60e5165d93c46efa1aed18d33bb602c8cbd97125bb6035d04f0057a926553486",
+      "observations": 45,
+      "launches": [
+        {
+          "adapter": "Apple M4 Max",
+          "backend": "Metal",
+          "device_type": "IntegratedGpu",
+          "present_mode": "Fifo",
+          "world_samples": 4,
+          "viewport": [
+            1920,
+            1080
+          ],
+          "warmup": 360,
+          "samples": 3600,
+          "surface_retries": 1,
+          "measured_retries": 0,
+          "interval_ms": {
+            "max": 47.518249999999995,
+            "mean": 8.430543622777773,
+            "p50": 8.331375,
+            "p95": 8.587084,
+            "p99": 12.441667
+          },
+          "gpu_scene_ms": {
+            "max": 15.327959,
+            "mean": 0.7901325944444454,
+            "p50": 0.41725,
+            "p95": 2.435416,
+            "p99": 6.728541
+          },
+          "surface_acquire_ms": {
+            "max": 46.720958,
+            "mean": 7.6738747566666765,
+            "p50": 7.728708,
+            "p95": 7.984833,
+            "p99": 11.19075
+          },
+          "cpu_submit_excluding_acquire_ms": {
+            "max": 0.7621250000000002,
+            "mean": 0.2995758069444446,
+            "p50": 0.29125000000000156,
+            "p95": 0.3906660000000004,
+            "p99": 0.5335419999999997
+          },
+          "cpu_update_ms": {
+            "max": 7.072375,
+            "mean": 0.19869753749999983,
+            "p50": 0.134959,
+            "p95": 0.171416,
+            "p99": 4.899958000000001
+          },
+          "cpu_prepare_ms": {
+            "max": 4.845084,
+            "mean": 0.1652112094444444,
+            "p50": 0.095417,
+            "p95": 0.150125,
+            "p99": 3.211209
+          },
+          "scene_transitions": 44,
+          "display": {
+            "source": "MTLDrawable.presentedTime",
+            "budget_met": false,
+            "missing": 0,
+            "skipped": 0,
+            "anchor_visible": true,
+            "visible": 3600,
+            "non_increasing": 0,
+            "interval_ms": {
+              "max": 49.99970836797729,
+              "mean": 8.43050412036569,
+              "p50": 8.333291625604033,
+              "p95": 8.333374978974462,
+              "p99": 8.333541685715318
+            },
+            "frames_per_second": 118.61686866201579
+          },
+          "gpu_budget_met": true,
+          "submission_budget_met": false,
+          "budget_met": false,
+          "name": "0-fifo",
+          "raw_sha256": "a8a8a74d48ec2b8cfbc59f090de364d908b0fb87ae86eff86d1c09c6da1fd11c"
+        },
+        {
+          "adapter": "Apple M4 Max",
+          "backend": "Metal",
+          "device_type": "IntegratedGpu",
+          "present_mode": "Immediate",
+          "world_samples": 4,
+          "viewport": [
+            1920,
+            1080
+          ],
+          "warmup": 360,
+          "samples": 3600,
+          "surface_retries": 1,
+          "measured_retries": 0,
+          "interval_ms": {
+            "max": 29.341666999999998,
+            "mean": 8.369129606666668,
+            "p50": 8.333749999999998,
+            "p95": 8.660667,
+            "p99": 12.322041
+          },
+          "gpu_scene_ms": {
+            "max": 25.589583,
+            "mean": 1.1011881441666656,
+            "p50": 0.812917,
+            "p95": 2.447916,
+            "p99": 8.376541
+          },
+          "surface_acquire_ms": {
+            "max": 28.708917,
+            "mean": 7.648063635000007,
+            "p50": 7.769417,
+            "p95": 8.012791,
+            "p99": 11.109917000000001
+          },
+          "cpu_submit_excluding_acquire_ms": {
+            "max": 1.261625,
+            "mean": 0.2873800980555565,
+            "p50": 0.27754100000000026,
+            "p95": 0.37725099999999934,
+            "p99": 0.5084990000000005
+          },
+          "cpu_update_ms": {
+            "max": 7.191541,
+            "mean": 0.18486942777777807,
+            "p50": 0.12291599999999998,
+            "p95": 0.166875,
+            "p99": 3.933917
+          },
+          "cpu_prepare_ms": {
+            "max": 4.8167089999999995,
+            "mean": 0.16066166916666677,
+            "p50": 0.094042,
+            "p95": 0.145792,
+            "p99": 2.802666
+          },
+          "scene_transitions": 44,
+          "display": {
+            "source": "MTLDrawable.presentedTime",
+            "budget_met": false,
+            "missing": 0,
+            "skipped": 24,
+            "anchor_visible": true,
+            "visible": 3576,
+            "non_increasing": 1
+          },
+          "gpu_budget_met": false,
+          "submission_budget_met": false,
+          "budget_met": false,
+          "name": "0-immediate",
+          "raw_sha256": "e3a97eaf270f0f1a92239cb78355f5c01f88a383291624d847781c602de82ac6"
+        }
+      ],
+      "budget_met": false
+    }
+  },
+  "completed": true,
+  "budget_met": false
+}

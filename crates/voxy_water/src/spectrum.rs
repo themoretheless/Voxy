@@ -151,7 +151,10 @@ impl WaveSpectrum {
             let hs4 = self.swell_height * 0.25;
             let alpha = hs4 * hs4 * 5.0 * ws.powi(4) / (GRAV * GRAV) * (1.0 - 0.287 * gs.ln());
             s += jonswap(w, ws, alpha, gs)
-                * cos_spread(wrap_angle(theta - self.swell_direction.to_radians()), self.swell_spread);
+                * cos_spread(
+                    wrap_angle(theta - self.swell_direction.to_radians()),
+                    self.swell_spread,
+                );
         }
         s *= (-kl * kl * self.short_cut * self.short_cut).exp();
         s * d_omega(kl) / kl
@@ -179,7 +182,9 @@ impl WaveSpectrum {
         let bands = self.bands();
         let mut h0 = vec![[0.0f32; 4]; CASCADES * (N * N) as usize];
         for c in 0..CASCADES {
-            let base = seed.wrapping_mul(7919).wrapping_add((c as u32).wrapping_mul(1_000_003));
+            let base = seed
+                .wrapping_mul(7919)
+                .wrapping_add((c as u32).wrapping_mul(1_000_003));
             for y in 0..N {
                 for x in 0..N {
                     let k = wave_vector(x, y, self.cascades[c]);
@@ -188,7 +193,8 @@ impl WaveSpectrum {
                     let b = gauss2(base.wrapping_add(my * N + mx));
                     let aa = self.amplitude(k, c, &bands);
                     let ab = self.amplitude([-k[0], -k[1]], c, &bands);
-                    h0[(c * (N * N) as usize) + (y * N + x) as usize] = [a[0] * aa, a[1] * aa, b[0] * ab, -b[1] * ab];
+                    h0[(c * (N * N) as usize) + (y * N + x) as usize] =
+                        [a[0] * aa, a[1] * aa, b[0] * ab, -b[1] * ab];
                 }
             }
         }
@@ -207,8 +213,16 @@ impl WaveSpectrum {
 }
 
 pub(crate) fn wave_vector(x: u32, y: u32, patch: f32) -> [f32; 2] {
-    let nx = if x >= N / 2 { x as i32 - N as i32 } else { x as i32 };
-    let ny = if y >= N / 2 { y as i32 - N as i32 } else { y as i32 };
+    let nx = if x >= N / 2 {
+        x as i32 - N as i32
+    } else {
+        x as i32
+    };
+    let ny = if y >= N / 2 {
+        y as i32 - N as i32
+    } else {
+        y as i32
+    };
     [nx as f32 * TAU / patch, ny as f32 * TAU / patch]
 }
 
@@ -273,7 +287,11 @@ fn rand01(s: u32) -> f32 {
 
 fn gauss2(seed: u32) -> [f32; 2] {
     let u1 = rand01(seed.wrapping_mul(2).wrapping_add(17));
-    let u2 = rand01(seed.wrapping_mul(2).wrapping_add(18).wrapping_add(pcg_hash(seed)));
+    let u2 = rand01(
+        seed.wrapping_mul(2)
+            .wrapping_add(18)
+            .wrapping_add(pcg_hash(seed)),
+    );
     let r = (-2.0 * u1.ln()).sqrt();
     let a = TAU * u2;
     [r * a.cos(), r * a.sin()]
@@ -296,7 +314,10 @@ mod tests {
     /// `Hs = 1.6e-3 U sqrt(F / g)` within the tolerance of the spectral shape.
     #[test]
     fn wind_sea_height_follows_fetch_law() {
-        let spectrum = WaveSpectrum { swell_height: 0.0, ..WaveSpectrum::lake() };
+        let spectrum = WaveSpectrum {
+            swell_height: 0.0,
+            ..WaveSpectrum::lake()
+        };
         let hs = WaveSpectrum::significant_height(&spectrum.initial_amplitudes(1));
         let expected = 1.6e-3 * spectrum.wind_speed * (spectrum.fetch_m / GRAV).sqrt();
         assert!((hs / expected - 1.0).abs() < 0.35, "Hs {hs} vs {expected}");
@@ -317,7 +338,74 @@ mod tests {
     #[test]
     fn storm_is_taller_than_ocean_is_taller_than_pool() {
         let hs = |s: WaveSpectrum| WaveSpectrum::significant_height(&s.initial_amplitudes(1));
-        let (storm, ocean, pool) = (hs(WaveSpectrum::storm()), hs(WaveSpectrum::ocean()), hs(WaveSpectrum::pool()));
-        assert!(storm > ocean && ocean > 1.0 && pool < 0.05, "{storm} {ocean} {pool}");
+        let (storm, ocean, pool) = (
+            hs(WaveSpectrum::storm()),
+            hs(WaveSpectrum::ocean()),
+            hs(WaveSpectrum::pool()),
+        );
+        assert!(
+            storm > ocean && ocean > 1.0 && pool < 0.05,
+            "{storm} {ocean} {pool}"
+        );
+        let spread_aligned = hasselmann_directional_spreading(0.5, 0.5, 1.0, 1.0);
+        let spread_cross = hasselmann_directional_spreading(2.0, 0.5, 1.0, 1.0);
+        assert!(spread_aligned > spread_cross && spread_cross >= 0.0);
+        let w_cap = capillary_gravity_dispersion_omega(100.0, 9.81, 0.0728, 1000.0);
+        assert!(w_cap > (9.81_f32 * 100.0).sqrt());
     }
+}
+
+/// Evaluates the Hasselmann et al. (1980) `cos^{2s}((theta - wind_dir) / 2)` directional wave
+/// spreading weight with frequency-dependent exponent $s(\omega / \omega_p)$.
+#[must_use]
+pub fn hasselmann_directional_spreading(
+    theta_rad: f32,
+    wind_dir_rad: f32,
+    omega: f32,
+    omega_peak: f32,
+) -> f32 {
+    if !theta_rad.is_finite()
+        || !wind_dir_rad.is_finite()
+        || !omega.is_finite()
+        || !omega_peak.is_finite()
+        || omega <= 0.0
+        || omega_peak <= 0.0
+    {
+        return 0.0;
+    }
+    let ratio = (omega / omega_peak).clamp(0.1, 10.0);
+    let s = if ratio < 1.0 {
+        6.97 * ratio.powf(4.06)
+    } else {
+        9.77 * ratio.powf(-2.33)
+    }
+    .clamp(0.5, 64.0);
+    let delta = wrap_angle(theta_rad - wind_dir_rad);
+    cos_spread(delta, s)
+}
+
+/// Computes the deep-water gravity-capillary dispersion angular frequency
+/// $\omega(k) = \sqrt{g k + \frac{\sigma}{\rho} k^3}$ (`rad/s`).
+#[must_use]
+pub fn capillary_gravity_dispersion_omega(
+    k_rad_m: f32,
+    gravity: f32,
+    surface_tension_n_m: f32,
+    density_kg_m3: f32,
+) -> f32 {
+    if !k_rad_m.is_finite()
+        || !gravity.is_finite()
+        || !surface_tension_n_m.is_finite()
+        || !density_kg_m3.is_finite()
+        || k_rad_m <= 0.0
+        || gravity <= 0.0
+        || surface_tension_n_m < 0.0
+        || density_kg_m3 <= 0.0
+    {
+        return 0.0;
+    }
+    let sigma_over_rho = surface_tension_n_m / density_kg_m3;
+    (gravity * k_rad_m + sigma_over_rho * k_rad_m * k_rad_m * k_rad_m)
+        .max(0.0)
+        .sqrt()
 }

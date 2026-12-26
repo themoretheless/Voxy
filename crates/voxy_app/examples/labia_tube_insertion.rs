@@ -24,7 +24,7 @@ use std::time::Instant;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
-use physics::skin::{LabiaTubeInsertion, OrificeDilationKernel};
+use physics_bio::skin::{LabiaTubeInsertion, OrificeDilationKernel};
 use voxy_render::GraphicsOptions;
 use wgpu::util::DeviceExt;
 use winit::application::ApplicationHandler;
@@ -387,6 +387,10 @@ impl VulvaSimulation {
         indices
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn build_vertices(&mut self, time_s: f32) -> (Vec<SkinVertex>, Kinematics) {
         let kin = sample_kinematics(time_s);
         let pen = ((2.2 - kin.tip_z_mm) / 9.8).clamp(0.0, 1.0);
@@ -1059,12 +1063,13 @@ impl RenderDevice {
         self.surface_config.as_ref()
     }
     fn resize(&mut self, width: u32, height: u32) {
-        if width > 0 && height > 0 {
-            if let (Some(surf), Some(cfg)) = (&self.surface, &mut self.surface_config) {
-                cfg.width = width;
-                cfg.height = height;
-                surf.configure(&self.device, cfg);
-            }
+        if width > 0
+            && height > 0
+            && let (Some(surf), Some(cfg)) = (&self.surface, &mut self.surface_config)
+        {
+            cfg.width = width;
+            cfg.height = height;
+            surf.configure(&self.device, cfg);
         }
     }
 }
@@ -1078,6 +1083,10 @@ struct GpuPipeline {
 }
 
 impl GpuPipeline {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn new(window: Option<Arc<Window>>) -> Result<Self, Box<dyn Error>> {
         let render_device = pollster::block_on(RenderDevice::new(window))?;
         println!(
@@ -1129,8 +1138,7 @@ impl GpuPipeline {
 
         let target_format = render_device
             .surface_config()
-            .map(|c| c.format)
-            .unwrap_or(wgpu::TextureFormat::Rgba8Unorm);
+            .map_or(wgpu::TextureFormat::Rgba8Unorm, |c| c.format);
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("labia-tube-pipeline"),
@@ -1260,6 +1268,10 @@ impl GpuPipeline {
         (vbuf, ibuf, indices.len() as u32, kin)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn render_offscreen_frame(
         &self,
         sim: &mut VulvaSimulation,
@@ -1446,6 +1458,10 @@ impl ApplicationHandler for InteractiveApp {
         self.last_tick = Instant::now();
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -1534,82 +1550,77 @@ impl ApplicationHandler for InteractiveApp {
                             self.cam_pitch,
                             self.cam_zoom,
                         );
-                        if let Some(surface) = gpu.render_device.surface() {
-                            if let wgpu::CurrentSurfaceTexture::Success(frame)
+                        if let Some(surface) = gpu.render_device.surface()
+                            && let wgpu::CurrentSurfaceTexture::Success(frame)
                             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) =
                                 surface.get_current_texture()
-                            {
-                                let view = frame
-                                    .texture
-                                    .create_view(&wgpu::TextureViewDescriptor::default());
-                                let device = gpu.render_device.device();
-                                let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
-                                    label: Some("labia-win-depth"),
-                                    size: wgpu::Extent3d {
-                                        width: size.width,
-                                        height: size.height,
-                                        depth_or_array_layers: 1,
-                                    },
-                                    mip_level_count: 1,
-                                    sample_count: 1,
-                                    dimension: wgpu::TextureDimension::D2,
-                                    format: wgpu::TextureFormat::Depth32Float,
-                                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                                    view_formats: &[],
+                        {
+                            let view = frame
+                                .texture
+                                .create_view(&wgpu::TextureViewDescriptor::default());
+                            let device = gpu.render_device.device();
+                            let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
+                                label: Some("labia-win-depth"),
+                                size: wgpu::Extent3d {
+                                    width: size.width,
+                                    height: size.height,
+                                    depth_or_array_layers: 1,
+                                },
+                                mip_level_count: 1,
+                                sample_count: 1,
+                                dimension: wgpu::TextureDimension::D2,
+                                format: wgpu::TextureFormat::Depth32Float,
+                                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                                view_formats: &[],
+                            });
+                            let depth_view =
+                                depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
+                            let mut encoder =
+                                device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                    label: Some("labia-win-enc"),
                                 });
-                                let depth_view =
-                                    depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
-                                let mut encoder = device.create_command_encoder(
-                                    &wgpu::CommandEncoderDescriptor {
-                                        label: Some("labia-win-enc"),
-                                    },
-                                );
-                                {
-                                    let mut pass =
-                                        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                                            label: Some("labia-win-pass"),
-                                            color_attachments: &[Some(
-                                                wgpu::RenderPassColorAttachment {
-                                                    view: &view,
-                                                    resolve_target: None,
-                                                    ops: wgpu::Operations {
-                                                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                                                            r: 0.16,
-                                                            g: 0.08,
-                                                            b: 0.07,
-                                                            a: 1.0,
-                                                        }),
-                                                        store: wgpu::StoreOp::Store,
-                                                    },
-                                                    depth_slice: None,
-                                                },
-                                            )],
-                                            depth_stencil_attachment: Some(
-                                                wgpu::RenderPassDepthStencilAttachment {
-                                                    view: &depth_view,
-                                                    depth_ops: Some(wgpu::Operations {
-                                                        load: wgpu::LoadOp::Clear(1.0),
-                                                        store: wgpu::StoreOp::Store,
+                            {
+                                let mut pass =
+                                    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                                        label: Some("labia-win-pass"),
+                                        color_attachments: &[Some(
+                                            wgpu::RenderPassColorAttachment {
+                                                view: &view,
+                                                resolve_target: None,
+                                                ops: wgpu::Operations {
+                                                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                                                        r: 0.16,
+                                                        g: 0.08,
+                                                        b: 0.07,
+                                                        a: 1.0,
                                                     }),
-                                                    stencil_ops: None,
+                                                    store: wgpu::StoreOp::Store,
                                                 },
-                                            ),
-                                            timestamp_writes: None,
-                                            occlusion_query_set: None,
-                                            multiview_mask: None,
-                                        });
-                                    pass.set_pipeline(&gpu.pipeline);
-                                    pass.set_bind_group(0, &gpu.bind_group, &[]);
-                                    pass.set_vertex_buffer(0, vbuf.slice(..));
-                                    pass.set_index_buffer(
-                                        ibuf.slice(..),
-                                        wgpu::IndexFormat::Uint32,
-                                    );
-                                    pass.draw_indexed(0..index_count, 0, 0..1);
-                                }
-                                gpu.render_device.queue().submit(Some(encoder.finish()));
-                                gpu.render_device.queue().present(frame);
+                                                depth_slice: None,
+                                            },
+                                        )],
+                                        depth_stencil_attachment: Some(
+                                            wgpu::RenderPassDepthStencilAttachment {
+                                                view: &depth_view,
+                                                depth_ops: Some(wgpu::Operations {
+                                                    load: wgpu::LoadOp::Clear(1.0),
+                                                    store: wgpu::StoreOp::Store,
+                                                }),
+                                                stencil_ops: None,
+                                            },
+                                        ),
+                                        timestamp_writes: None,
+                                        occlusion_query_set: None,
+                                        multiview_mask: None,
+                                    });
+                                pass.set_pipeline(&gpu.pipeline);
+                                pass.set_bind_group(0, &gpu.bind_group, &[]);
+                                pass.set_vertex_buffer(0, vbuf.slice(..));
+                                pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                                pass.draw_indexed(0..index_count, 0, 0..1);
                             }
+                            gpu.render_device.queue().submit(Some(encoder.finish()));
+                            gpu.render_device.queue().present(frame);
                         }
                     }
                     window.request_redraw();
@@ -1635,6 +1646,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         event_loop.run_app(&mut app)?;
         return Ok(());
     }
+    if let Some(index) = args.iter().position(|a| a == "--export-json") {
+        let path = args
+            .get(index + 1)
+            .ok_or("--export-json requires an output path")?;
+        let time_s = args
+            .iter()
+            .position(|a| a == "--export-time")
+            .and_then(|index| args.get(index + 1))
+            .map(|value| value.parse::<f32>())
+            .transpose()?
+            .unwrap_or(0.05);
+        let with_tube = args.iter().any(|a| a == "--export-tube");
+        export_mesh_json(Path::new(path), time_s, with_tube)?;
+        return Ok(());
+    }
 
     let gpu = GpuPipeline::new(None)?;
     let mut sim = VulvaSimulation::new();
@@ -1656,5 +1682,60 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     println!("LABIA TUBE INSERTION SNAPSHOT PASS: {DEFAULT_OUTPUT_PATH}");
+    Ok(())
+}
+
+/// Dumps the current simulation surface for offline path-traced look development.
+///
+/// The JSON schema is intentionally plain (flat float arrays) so external
+/// renderers do not need to replicate any Voxy shader or material state.
+fn export_mesh_json(path: &Path, time_s: f32, with_tube: bool) -> Result<(), Box<dyn Error>> {
+    let mut sim = VulvaSimulation::new();
+    let (mut vertices, kin) = sim.build_vertices(time_s);
+    let mut indices = VulvaSimulation::build_polar_grid_indices();
+    if with_tube {
+        let wetness = (0.85 + sim.lubricant_boost).clamp(0.0, 1.0);
+        append_tube_and_meniscus_mesh(&mut vertices, &mut indices, kin, wetness);
+    }
+    let positions: Vec<[f32; 3]> = vertices.iter().map(|v| v.position).collect();
+    let normals: Vec<[f32; 3]> = vertices.iter().map(|v| v.normal).collect();
+    let colors: Vec<[f32; 3]> = vertices.iter().map(|v| v.color).collect();
+    let region: Vec<f32> = vertices.iter().map(|v| v.tissue_props[0]).collect();
+    let roughness: Vec<f32> = vertices.iter().map(|v| v.tissue_props[1]).collect();
+    let sss: Vec<f32> = vertices.iter().map(|v| v.tissue_props[2]).collect();
+    let wetness: Vec<f32> = vertices.iter().map(|v| v.tissue_props[3]).collect();
+    let uv_world: Vec<[f32; 2]> = vertices.iter().map(|v| v.uv_world).collect();
+    let document = serde_json::json!({
+        "source": "crates/voxy_app/examples/labia_tube_insertion.rs",
+        "units": "millimetres",
+        "time_s": time_s,
+        "kinematics": {
+            "insertion_phase": kin.insertion_phase,
+            "tip_z_mm": kin.tip_z_mm,
+            "velocity_z_mm_s": kin.velocity_z_mm_s,
+        },
+        "with_tube": with_tube,
+        "positions": positions,
+        "normals": normals,
+        "colors": colors,
+        "region_id": region,
+        "roughness": roughness,
+        "sss": sss,
+        "wetness": wetness,
+        "uv_world": uv_world,
+        "indices": indices,
+    });
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, serde_json::to_vec(&document)?)?;
+    println!(
+        "LABIA MESH EXPORT: {} vertices, {} indices -> {}",
+        vertices.len(),
+        indices.len(),
+        path.display()
+    );
     Ok(())
 }

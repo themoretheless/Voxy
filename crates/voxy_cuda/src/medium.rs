@@ -13,7 +13,10 @@ pub const MEDIUM_MAX_CELLS: usize = 1_000_000;
 /// # Errors
 /// Rejects empty or oversized grids, mismatched arrays, nonfinite or
 /// nonpositive parameters.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub fn pack_medium_job(
     shape: [usize; 3],
     spacing: [f32; 3],
@@ -184,7 +187,7 @@ fn validate(words: &[u32], max_bytes: usize) -> Result<(), CudaError> {
     }
     if words
         .len()
-        .checked_mul(8)
+        .checked_mul(4)
         .is_none_or(|bytes| bytes > max_bytes)
     {
         return Err(CudaError::BufferLimit);

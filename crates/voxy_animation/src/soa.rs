@@ -226,7 +226,7 @@ impl SoaPose {
         }
         // Stream 2: contiguous quaternion slerp
         for (index, (&ra, &rb)) in a.rotations.iter().zip(&b.rotations).enumerate() {
-            let r = ra.slerp(rb, weight).normalize();
+            let r = crate::pose::interpolate_rotation(ra, rb, weight);
             if !r.is_finite() || !r.is_normalized() {
                 out.validated = false;
                 return Err(AnimationError::InvalidPose(index));

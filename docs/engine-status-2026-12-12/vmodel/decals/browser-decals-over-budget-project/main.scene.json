@@ -1,0 +1,2511 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "camera",
+      "parent": null,
+      "name": "Camera",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.camera.v1": {
+          "legacy": false,
+          "perspective": true,
+          "target": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "distance": 6.5,
+          "yaw": 0.0,
+          "pitch": 0.0
+        }
+      }
+    },
+    {
+      "id": "budget-00",
+      "parent": null,
+      "name": "Budget 0",
+      "active": true,
+      "translation": [
+        -5.0,
+        2.4,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-00"
+        }
+      }
+    },
+    {
+      "id": "budget-01",
+      "parent": null,
+      "name": "Budget 1",
+      "active": true,
+      "translation": [
+        -4.2,
+        2.4,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-01"
+        }
+      }
+    },
+    {
+      "id": "budget-02",
+      "parent": null,
+      "name": "Budget 2",
+      "active": true,
+      "translation": [
+        -3.4,
+        2.4,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-02"
+        }
+      }
+    },
+    {
+      "id": "budget-03",
+      "parent": null,
+      "name": "Budget 3",
+      "active": true,
+      "translation": [
+        -2.5999999999999996,
+        2.4,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-03"
+        }
+      }
+    },
+    {
+      "id": "budget-04",
+      "parent": null,
+      "name": "Budget 4",
+      "active": true,
+      "translation": [
+        -1.7999999999999998,
+        2.4,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-04"
+        }
+      }
+    },
+    {
+      "id": "budget-05",
+      "parent": null,
+      "name": "Budget 5",
+      "active": true,
+      "translation": [
+        -1.0,
+        2.4,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-05"
+        }
+      }
+    },
+    {
+      "id": "budget-06",
+      "parent": null,
+      "name": "Budget 6",
+      "active": true,
+      "translation": [
+        -0.1999999999999993,
+        2.4,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-06"
+        }
+      }
+    },
+    {
+      "id": "budget-07",
+      "parent": null,
+      "name": "Budget 7",
+      "active": true,
+      "translation": [
+        0.6000000000000005,
+        2.4,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-07"
+        }
+      }
+    },
+    {
+      "id": "budget-08",
+      "parent": null,
+      "name": "Budget 8",
+      "active": true,
+      "translation": [
+        1.4000000000000004,
+        2.4,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-08"
+        }
+      }
+    },
+    {
+      "id": "budget-09",
+      "parent": null,
+      "name": "Budget 9",
+      "active": true,
+      "translation": [
+        2.2,
+        2.4,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-09"
+        }
+      }
+    },
+    {
+      "id": "budget-10",
+      "parent": null,
+      "name": "Budget 10",
+      "active": true,
+      "translation": [
+        3.0,
+        2.4,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-10"
+        }
+      }
+    },
+    {
+      "id": "budget-11",
+      "parent": null,
+      "name": "Budget 11",
+      "active": true,
+      "translation": [
+        3.8000000000000007,
+        2.4,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-11"
+        }
+      }
+    },
+    {
+      "id": "budget-12",
+      "parent": null,
+      "name": "Budget 12",
+      "active": true,
+      "translation": [
+        4.600000000000001,
+        2.4,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-12"
+        }
+      }
+    },
+    {
+      "id": "budget-13",
+      "parent": null,
+      "name": "Budget 13",
+      "active": true,
+      "translation": [
+        -5.0,
+        1.5999999999999999,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-13"
+        }
+      }
+    },
+    {
+      "id": "budget-14",
+      "parent": null,
+      "name": "Budget 14",
+      "active": true,
+      "translation": [
+        -4.2,
+        1.5999999999999999,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-14"
+        }
+      }
+    },
+    {
+      "id": "budget-15",
+      "parent": null,
+      "name": "Budget 15",
+      "active": true,
+      "translation": [
+        -3.4,
+        1.5999999999999999,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-15"
+        }
+      }
+    },
+    {
+      "id": "budget-16",
+      "parent": null,
+      "name": "Budget 16",
+      "active": true,
+      "translation": [
+        -2.5999999999999996,
+        1.5999999999999999,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-16"
+        }
+      }
+    },
+    {
+      "id": "budget-17",
+      "parent": null,
+      "name": "Budget 17",
+      "active": true,
+      "translation": [
+        -1.7999999999999998,
+        1.5999999999999999,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-17"
+        }
+      }
+    },
+    {
+      "id": "budget-18",
+      "parent": null,
+      "name": "Budget 18",
+      "active": true,
+      "translation": [
+        -1.0,
+        1.5999999999999999,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-18"
+        }
+      }
+    },
+    {
+      "id": "budget-19",
+      "parent": null,
+      "name": "Budget 19",
+      "active": true,
+      "translation": [
+        -0.1999999999999993,
+        1.5999999999999999,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-19"
+        }
+      }
+    },
+    {
+      "id": "budget-20",
+      "parent": null,
+      "name": "Budget 20",
+      "active": true,
+      "translation": [
+        0.6000000000000005,
+        1.5999999999999999,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-20"
+        }
+      }
+    },
+    {
+      "id": "budget-21",
+      "parent": null,
+      "name": "Budget 21",
+      "active": true,
+      "translation": [
+        1.4000000000000004,
+        1.5999999999999999,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-21"
+        }
+      }
+    },
+    {
+      "id": "budget-22",
+      "parent": null,
+      "name": "Budget 22",
+      "active": true,
+      "translation": [
+        2.2,
+        1.5999999999999999,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-22"
+        }
+      }
+    },
+    {
+      "id": "budget-23",
+      "parent": null,
+      "name": "Budget 23",
+      "active": true,
+      "translation": [
+        3.0,
+        1.5999999999999999,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-23"
+        }
+      }
+    },
+    {
+      "id": "budget-24",
+      "parent": null,
+      "name": "Budget 24",
+      "active": true,
+      "translation": [
+        3.8000000000000007,
+        1.5999999999999999,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-24"
+        }
+      }
+    },
+    {
+      "id": "budget-25",
+      "parent": null,
+      "name": "Budget 25",
+      "active": true,
+      "translation": [
+        4.600000000000001,
+        1.5999999999999999,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-25"
+        }
+      }
+    },
+    {
+      "id": "budget-26",
+      "parent": null,
+      "name": "Budget 26",
+      "active": true,
+      "translation": [
+        -5.0,
+        0.7999999999999998,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-26"
+        }
+      }
+    },
+    {
+      "id": "budget-27",
+      "parent": null,
+      "name": "Budget 27",
+      "active": true,
+      "translation": [
+        -4.2,
+        0.7999999999999998,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-27"
+        }
+      }
+    },
+    {
+      "id": "budget-28",
+      "parent": null,
+      "name": "Budget 28",
+      "active": true,
+      "translation": [
+        -3.4,
+        0.7999999999999998,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-28"
+        }
+      }
+    },
+    {
+      "id": "budget-29",
+      "parent": null,
+      "name": "Budget 29",
+      "active": true,
+      "translation": [
+        -2.5999999999999996,
+        0.7999999999999998,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-29"
+        }
+      }
+    },
+    {
+      "id": "budget-30",
+      "parent": null,
+      "name": "Budget 30",
+      "active": true,
+      "translation": [
+        -1.7999999999999998,
+        0.7999999999999998,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-30"
+        }
+      }
+    },
+    {
+      "id": "budget-31",
+      "parent": null,
+      "name": "Budget 31",
+      "active": true,
+      "translation": [
+        -1.0,
+        0.7999999999999998,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-31"
+        }
+      }
+    },
+    {
+      "id": "budget-32",
+      "parent": null,
+      "name": "Budget 32",
+      "active": true,
+      "translation": [
+        -0.1999999999999993,
+        0.7999999999999998,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-32"
+        }
+      }
+    },
+    {
+      "id": "budget-33",
+      "parent": null,
+      "name": "Budget 33",
+      "active": true,
+      "translation": [
+        0.6000000000000005,
+        0.7999999999999998,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-33"
+        }
+      }
+    },
+    {
+      "id": "budget-34",
+      "parent": null,
+      "name": "Budget 34",
+      "active": true,
+      "translation": [
+        1.4000000000000004,
+        0.7999999999999998,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-34"
+        }
+      }
+    },
+    {
+      "id": "budget-35",
+      "parent": null,
+      "name": "Budget 35",
+      "active": true,
+      "translation": [
+        2.2,
+        0.7999999999999998,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-35"
+        }
+      }
+    },
+    {
+      "id": "budget-36",
+      "parent": null,
+      "name": "Budget 36",
+      "active": true,
+      "translation": [
+        3.0,
+        0.7999999999999998,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-36"
+        }
+      }
+    },
+    {
+      "id": "budget-37",
+      "parent": null,
+      "name": "Budget 37",
+      "active": true,
+      "translation": [
+        3.8000000000000007,
+        0.7999999999999998,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-37"
+        }
+      }
+    },
+    {
+      "id": "budget-38",
+      "parent": null,
+      "name": "Budget 38",
+      "active": true,
+      "translation": [
+        4.600000000000001,
+        0.7999999999999998,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-38"
+        }
+      }
+    },
+    {
+      "id": "budget-39",
+      "parent": null,
+      "name": "Budget 39",
+      "active": true,
+      "translation": [
+        -5.0,
+        -4.440892098500626e-16,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-39"
+        }
+      }
+    },
+    {
+      "id": "budget-40",
+      "parent": null,
+      "name": "Budget 40",
+      "active": true,
+      "translation": [
+        -4.2,
+        -4.440892098500626e-16,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-40"
+        }
+      }
+    },
+    {
+      "id": "budget-41",
+      "parent": null,
+      "name": "Budget 41",
+      "active": true,
+      "translation": [
+        -3.4,
+        -4.440892098500626e-16,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-41"
+        }
+      }
+    },
+    {
+      "id": "budget-42",
+      "parent": null,
+      "name": "Budget 42",
+      "active": true,
+      "translation": [
+        -2.5999999999999996,
+        -4.440892098500626e-16,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-42"
+        }
+      }
+    },
+    {
+      "id": "budget-43",
+      "parent": null,
+      "name": "Budget 43",
+      "active": true,
+      "translation": [
+        -1.7999999999999998,
+        -4.440892098500626e-16,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-43"
+        }
+      }
+    },
+    {
+      "id": "budget-44",
+      "parent": null,
+      "name": "Budget 44",
+      "active": true,
+      "translation": [
+        -1.0,
+        -4.440892098500626e-16,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-44"
+        }
+      }
+    },
+    {
+      "id": "budget-45",
+      "parent": null,
+      "name": "Budget 45",
+      "active": true,
+      "translation": [
+        -0.1999999999999993,
+        -4.440892098500626e-16,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-45"
+        }
+      }
+    },
+    {
+      "id": "budget-46",
+      "parent": null,
+      "name": "Budget 46",
+      "active": true,
+      "translation": [
+        0.6000000000000005,
+        -4.440892098500626e-16,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-46"
+        }
+      }
+    },
+    {
+      "id": "budget-47",
+      "parent": null,
+      "name": "Budget 47",
+      "active": true,
+      "translation": [
+        1.4000000000000004,
+        -4.440892098500626e-16,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-47"
+        }
+      }
+    },
+    {
+      "id": "budget-48",
+      "parent": null,
+      "name": "Budget 48",
+      "active": true,
+      "translation": [
+        2.2,
+        -4.440892098500626e-16,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-48"
+        }
+      }
+    },
+    {
+      "id": "budget-49",
+      "parent": null,
+      "name": "Budget 49",
+      "active": true,
+      "translation": [
+        3.0,
+        -4.440892098500626e-16,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-49"
+        }
+      }
+    },
+    {
+      "id": "budget-50",
+      "parent": null,
+      "name": "Budget 50",
+      "active": true,
+      "translation": [
+        3.8000000000000007,
+        -4.440892098500626e-16,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-50"
+        }
+      }
+    },
+    {
+      "id": "budget-51",
+      "parent": null,
+      "name": "Budget 51",
+      "active": true,
+      "translation": [
+        4.600000000000001,
+        -4.440892098500626e-16,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-51"
+        }
+      }
+    },
+    {
+      "id": "budget-52",
+      "parent": null,
+      "name": "Budget 52",
+      "active": true,
+      "translation": [
+        -5.0,
+        -0.8000000000000003,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-52"
+        }
+      }
+    },
+    {
+      "id": "budget-53",
+      "parent": null,
+      "name": "Budget 53",
+      "active": true,
+      "translation": [
+        -4.2,
+        -0.8000000000000003,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-53"
+        }
+      }
+    },
+    {
+      "id": "budget-54",
+      "parent": null,
+      "name": "Budget 54",
+      "active": true,
+      "translation": [
+        -3.4,
+        -0.8000000000000003,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-54"
+        }
+      }
+    },
+    {
+      "id": "budget-55",
+      "parent": null,
+      "name": "Budget 55",
+      "active": true,
+      "translation": [
+        -2.5999999999999996,
+        -0.8000000000000003,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-55"
+        }
+      }
+    },
+    {
+      "id": "budget-56",
+      "parent": null,
+      "name": "Budget 56",
+      "active": true,
+      "translation": [
+        -1.7999999999999998,
+        -0.8000000000000003,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-56"
+        }
+      }
+    },
+    {
+      "id": "budget-57",
+      "parent": null,
+      "name": "Budget 57",
+      "active": true,
+      "translation": [
+        -1.0,
+        -0.8000000000000003,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-57"
+        }
+      }
+    },
+    {
+      "id": "budget-58",
+      "parent": null,
+      "name": "Budget 58",
+      "active": true,
+      "translation": [
+        -0.1999999999999993,
+        -0.8000000000000003,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-58"
+        }
+      }
+    },
+    {
+      "id": "budget-59",
+      "parent": null,
+      "name": "Budget 59",
+      "active": true,
+      "translation": [
+        0.6000000000000005,
+        -0.8000000000000003,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-59"
+        }
+      }
+    },
+    {
+      "id": "budget-60",
+      "parent": null,
+      "name": "Budget 60",
+      "active": true,
+      "translation": [
+        1.4000000000000004,
+        -0.8000000000000003,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-60"
+        }
+      }
+    },
+    {
+      "id": "budget-61",
+      "parent": null,
+      "name": "Budget 61",
+      "active": true,
+      "translation": [
+        2.2,
+        -0.8000000000000003,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-61"
+        }
+      }
+    },
+    {
+      "id": "budget-62",
+      "parent": null,
+      "name": "Budget 62",
+      "active": true,
+      "translation": [
+        3.0,
+        -0.8000000000000003,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-62"
+        }
+      }
+    },
+    {
+      "id": "budget-63",
+      "parent": null,
+      "name": "Budget 63",
+      "active": true,
+      "translation": [
+        3.8000000000000007,
+        -0.8000000000000003,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-63"
+        }
+      }
+    },
+    {
+      "id": "budget-64",
+      "parent": null,
+      "name": "Budget 64",
+      "active": true,
+      "translation": [
+        4.600000000000001,
+        -0.8000000000000003,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            0.6,
+            0.6
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-key-64"
+        }
+      }
+    }
+  ]
+}

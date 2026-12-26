@@ -35,6 +35,10 @@ fn capture(texture: &wgpu::Texture, encoder: &mut wgpu::CommandEncoder, buffer: 
         },
     );
 }
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     pollster::block_on(async {
         let instance =
@@ -257,7 +261,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     let width = 2 * radius + 1;
-                    #[allow(clippy::cast_precision_loss)]
                     let visibility = lit as f32 / (width * width) as f32;
                     for channel in 0..3 {
                         let offset =

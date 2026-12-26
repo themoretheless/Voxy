@@ -378,6 +378,10 @@ fn dyadic_operations_and_bernstein_signs_match_rational_oracle() {
 }
 #[test]
 #[ignore = "requires captured exact axis fixture"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn captured_dyadic_verifier_matches_rational_and_rejects_larger_radius() {
     let data =
         std::fs::read_to_string(std::env::var("VOXY_HAIR_EXACT_AXIS_FIXTURE").unwrap()).unwrap();
@@ -770,10 +774,8 @@ fn feature_walk_impl<const RETAIN: bool, const REUSE: bool>(
         // them; every accepted interval still carries a complete exact proof.
         let basic_supported = point.basic_supported();
         let supported = |time: &R, cached: &mut Option<bool>| {
-            if REUSE {
-                if let Some(value) = *cached {
-                    return value;
-                }
+            if REUSE && let Some(value) = *cached {
+                return value;
             }
             let value = basic_point_supported(&prepared, time);
             *cached = Some(value);

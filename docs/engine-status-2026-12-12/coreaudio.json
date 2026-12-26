@@ -1,0 +1,28 @@
+{
+  "accessibility": {
+    "note": "AccessKit needs a winit window; use the editor/player qualification run",
+    "status": "runtime-windowed"
+  },
+  "arch": "aarch64",
+  "audio": {
+    "callbacks": 38,
+    "errors": 0,
+    "last_callback_age_ms": 9,
+    "max_callback_gap_ms": 11,
+    "measurement_ms": 406.963,
+    "missing": 0,
+    "mixer_rate": 48000,
+    "pcm": "stereo silence",
+    "sample_rate": 48000,
+    "startup_missing": 2048,
+    "status": "ok",
+    "supplied": 19456,
+    "underrun_ratio": 0.0
+  },
+  "gamepad": {
+    "connected": 0,
+    "names": [],
+    "status": "ok"
+  },
+  "platform": "macos"
+}

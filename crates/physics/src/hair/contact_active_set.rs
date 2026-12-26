@@ -87,16 +87,17 @@ fn energy_change(
     }
     change
 }
-pub(super) fn solve_contact_set(
+
+fn validate_input(
     matrix: &[f64],
     rhs: &[f64],
-    dofs: Range<usize>,
+    dofs: &Range<usize>,
     planes: &[Plane],
-) -> Result<ContactSolution, &'static str> {
+) -> Result<(), &'static str> {
     if rhs.len() < 12
-        || rhs.len() % 6 != 0
+        || !rhs.len().is_multiple_of(6)
         || matrix.len() != rhs.len() * BAND
-        || dofs != (6..rhs.len() - 3)
+        || *dofs != (6..rhs.len() - 3)
         || rhs
             .iter()
             .enumerate()
@@ -114,6 +115,16 @@ pub(super) fn solve_contact_set(
     {
         return Err("invalid coupled contact input");
     }
+    Ok(())
+}
+
+pub(super) fn solve_contact_set(
+    matrix: &[f64],
+    rhs: &[f64],
+    dofs: Range<usize>,
+    planes: &[Plane],
+) -> Result<ContactSolution, &'static str> {
+    validate_input(matrix, rhs, &dofs, planes)?;
     let mut factor = matrix.to_vec();
     let mut free = rhs.to_vec();
     cholesky(&mut factor, &mut free, dofs.clone());
@@ -130,21 +141,23 @@ pub(super) fn solve_contact_set(
             iterations: 0,
         });
     }
-    let base_factor = factor.clone();
+    let base_factor = factor;
     let mut current = free.clone();
-    let mut hessian = matrix.to_vec();
-    let mut target = rhs.to_vec();
+    let mut factor = Vec::with_capacity(matrix.len());
+    let mut target = Vec::with_capacity(rhs.len());
     for iteration in 1..=128 {
         let active: Vec<_> = planes
             .iter()
             .map(|plane| gap(plane, &current) < 0.)
             .collect();
-        hessian.clone_from_slice(matrix);
-        target.clone_from_slice(rhs);
+        factor.clear();
+        factor.extend_from_slice(matrix);
+        target.clear();
+        target.extend_from_slice(rhs);
         for (plane, &enabled) in planes.iter().zip(&active) {
             if enabled {
                 constraint(
-                    &mut hessian,
+                    &mut factor,
                     &mut target,
                     &plane.jacobian,
                     plane.gap,
@@ -152,10 +165,9 @@ pub(super) fn solve_contact_set(
                 );
             }
         }
-        if hessian.iter().chain(&target).any(|x| !x.is_finite()) {
+        if factor.iter().chain(&target).any(|x| !x.is_finite()) {
             return Err("coupled contact assembly overflow");
         }
-        factor.clone_from(&hessian);
         cholesky(&mut factor, &mut target, dofs.clone());
         if target.iter().any(|x| !x.is_finite()) {
             return Err("coupled contact solve overflow");
@@ -366,7 +378,7 @@ mod tests {
         assert!(solution.iterations > 1);
         let first = (-0.19 + 0.08 / 2.) / 1001.5;
         assert!((solution.correction[6] - first).abs() < 1e-14);
-        assert!((solution.correction[12] - (0.08 + first) / 2.).abs() < 1e-14);
+        assert!((solution.correction[12] - f64::midpoint(0.08, first)).abs() < 1e-14);
         check_stationarity(&matrix, &rhs, &planes, &solution);
     }
 }

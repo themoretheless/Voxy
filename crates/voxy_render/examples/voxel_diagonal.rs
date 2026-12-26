@@ -68,6 +68,7 @@ fn fixture_source(flipped: bool) -> Result<String, Box<dyn std::error::Error>> {
         .ok_or("missing fragment boundary")?;
     let vertex = vertex
         .replace("@vertex\n", "")
+        .replace("camera.raster.x", "0.0")
         .replace(
             "vec3<f32>(chunk_meta[input.chunk_slot.x].relative_origin.xyz)",
             "vec3<f32>(0.0)",
@@ -207,7 +208,6 @@ fn render_and_check(
 fn verify_pixels(bytes: &[u8], flipped: bool) {
     for y in 0..8_usize {
         for x in 0..8_usize {
-            #[allow(clippy::cast_precision_loss)]
             let (u, v) = ((x as f64 + 0.5) / 8.0, 1.0 - (y as f64 + 0.5) / 8.0);
             let expected = if flipped {
                 (u + v).min(2.0 - u - v)

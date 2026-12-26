@@ -93,6 +93,10 @@ impl PlanarReflectionPipeline {
     /// This reflection history must be separate from primary/direct lighting.
     /// # Errors
     /// Rejects sizes/usages, invalid cameras/nonunit planes and dispatch limits.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn prepare(
         &self,
         hits: &wgpu::Buffer,
@@ -234,5 +238,80 @@ impl PlanarReflectionJob {
     #[must_use]
     pub fn current_depth(&self) -> &wgpu::Texture {
         &self.current_depth
+    }
+}
+
+/// Computes anisotropic `(roughness_along_view, roughness_across_view)` for elongated vertical
+/// reflection streaks on wet roads at grazing viewing angles (`n_dot_v` in `[0.0, 1.0]`).
+#[must_use]
+pub fn anisotropic_road_streak_roughness(base_roughness: f32, n_dot_v: f32) -> (f32, f32) {
+    let r = if base_roughness.is_finite() {
+        base_roughness.clamp(0.02, 1.0)
+    } else {
+        0.2
+    };
+    let nv = if n_dot_v.is_finite() {
+        n_dot_v.clamp(0.02, 1.0)
+    } else {
+        0.5
+    };
+    // At grazing incidence, micro-facets foreshorten along the view direction, stretching highlights:
+    let grazing_stretch = 1.0 + 2.5 * (1.0 - nv).powi(2);
+    let along = (r * grazing_stretch).clamp(0.02, 1.0);
+    let across = (r * 0.65).clamp(0.02, 1.0);
+    (along, across)
+}
+
+/// Replaces the third row of a perspective projection matrix `proj` with Lengyel's (2005)
+/// oblique near-plane clipping plane `clip_plane_view` (`(nx, ny, nz, d)` in view space)
+/// so geometry behind a water/mirror reflection plane is hardware-clipped without user clip planes.
+#[must_use]
+pub fn oblique_near_plane_clip_matrix(proj: glam::Mat4, clip_plane_view: glam::Vec4) -> glam::Mat4 {
+    if !proj.is_finite()
+        || !clip_plane_view.is_finite()
+        || clip_plane_view.truncate().length_squared() <= 1e-8
+    {
+        return proj;
+    }
+    let m00 = proj.x_axis.x;
+    let m11 = proj.y_axis.y;
+    if m00.abs() <= 1e-6 || m11.abs() <= 1e-6 {
+        return proj;
+    }
+    let sign = |v: f32| if v >= 0.0 { 1.0 } else { -1.0 };
+    let q = glam::Vec4::new(
+        (sign(clip_plane_view.x) + proj.z_axis.x) / m00,
+        (sign(clip_plane_view.y) + proj.z_axis.y) / m11,
+        -1.0,
+        (1.0 + proj.z_axis.z) / proj.w_axis.z.min(-1e-6),
+    );
+    let dot = clip_plane_view.dot(q);
+    if dot.abs() <= 1e-6 {
+        return proj;
+    }
+    let c = clip_plane_view * (2.0 / dot);
+    let mut cols = proj.to_cols_array_2d();
+    // Replace row 2 (third row) in column-major layout:
+    cols[0][2] = c.x;
+    cols[1][2] = c.y;
+    cols[2][2] = c.z + 1.0;
+    cols[3][2] = c.w;
+    glam::Mat4::from_cols_array_2d(&cols)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anisotropic_road_streak_elongates_along_view_at_grazing_angles() {
+        let (along_grazing, across) = anisotropic_road_streak_roughness(0.15, 0.1);
+        let (along_normal, _) = anisotropic_road_streak_roughness(0.15, 0.95);
+        assert!(along_grazing > along_normal);
+        assert!(along_grazing > across);
+        #[allow(deprecated)]
+        let proj = glam::Mat4::perspective_rh(1.0, 1.5, 0.1, 100.0);
+        let oblique = oblique_near_plane_clip_matrix(proj, glam::Vec4::new(0.0, 1.0, -0.2, -1.5));
+        assert!(oblique.is_finite() && oblique != proj);
     }
 }

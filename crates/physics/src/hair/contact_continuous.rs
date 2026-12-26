@@ -400,18 +400,17 @@ pub(super) fn sweep_capsules_selective(
         gap_m,
         iterations: 16,
     } = prefix
+        && options.max_iterations > 16
     {
-        if options.max_iterations > 16 {
-            let certified = certificate();
-            if certified {
-                return Ok((CapsuleSweep::Clear, Some(true)));
-            }
-            let outcome =
-                continue_advance(speed, roundoff, options, fraction, gap_m, 16, |fraction| {
-                    gap(&a, &b, fraction)
-                })?;
-            return Ok((outcome, Some(false)));
+        let certified = certificate();
+        if certified {
+            return Ok((CapsuleSweep::Clear, Some(true)));
         }
+        let outcome =
+            continue_advance(speed, roundoff, options, fraction, gap_m, 16, |fraction| {
+                gap(&a, &b, fraction)
+            })?;
+        return Ok((outcome, Some(false)));
     }
     Ok((prefix, None))
 }
@@ -708,6 +707,10 @@ mod tests {
         assert!(sweep_capsules(a, a, Default::default()).is_err());
     }
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn captured_structural_transition_is_limited_before_deep_overlap() {
         let cases = [
             (
@@ -932,6 +935,10 @@ mod hierarchy_tests {
     use super::*;
     #[test]
     #[ignore = "paired broad-phase benchmark requires a captured VJR1 motion"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn captured_full_groom_hierarchy_matches_original_sweep() {
         let data =
             std::fs::read(std::env::var("VOXY_HAIR_ROOT_MOTION_FAILURE_FIXTURE").unwrap()).unwrap();

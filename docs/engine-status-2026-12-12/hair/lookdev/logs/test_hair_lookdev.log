@@ -1,0 +1,12 @@
+hair lookdev v36 tests: out=/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/hair/lookdev
+Rust self-test (post/camera/metrics pure checks, incl. macro cameras + depth DOF)
+Evidence manifest / provenance / macro+crown views / dark-stroke diagnostics / reference boards / depth-DOF / skin check / scope / size
+Docs, honesty rubric, macro/crown terms and reference credits
+Round-50 reference calibration: 8 boards, fixed manual ROIs, stats/gaps/ratios/group means, independent JPEG recompute, report/summary/provenance/rubric
+Round-69 contrast/DR diagnostics: 52-frame bands, totals/group arithmetic, independent sips->BMP recompute; reference_calibration prior_v34 + gap_closure arithmetic; v34 before-frames
+Round-69 hairline/halo tone diagnostics: white-wisp proxy bands, main-body grey proxy, arithmetic, independent sips->BMP recompute
+Round-69 tip / fray diagnostics (NEW GEOMETRY LAYER: split-end / tip-fray micro-fibres; descriptive proxies; recompute guard)
+Determinism: two separate 480x270 processes (braid,chignon; back,closeup + 3 macro views; depth maps)
+
+HAIR LOOKDEV TESTS: 19039/19039 checks passed, 0 failed
+HAIR LOOKDEV TESTS PASS

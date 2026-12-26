@@ -1,507 +1,33 @@
 //! Deterministic derived voxel lighting with revision-stamped inputs.
 
-use std::collections::VecDeque;
-use std::sync::Arc;
+mod padded;
+mod propagate;
+mod types;
 
-use voxy_core::{CHUNK_EDGE, CHUNK_VOLUME, CancelToken, LocalIndex, PADDED_EDGE, PADDED_VOLUME};
-use voxy_world::{BlockRegistry, BlockStateId, ChunkRevision, ChunkSnapshot, Occlusion};
-
-const EDGE: usize = 32;
-const STRIDE_Z: usize = PADDED_EDGE;
-const STRIDE_Y: usize = PADDED_EDGE * PADDED_EDGE;
-const MAX_LIGHT: u8 = 15;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FaceNeighbor {
-    NegX,
-    PosX,
-    NegY,
-    PosY,
-    NegZ,
-    PosZ,
-}
-
-impl FaceNeighbor {
-    const ALL: [Self; 6] = [
-        Self::NegX,
-        Self::PosX,
-        Self::NegY,
-        Self::PosY,
-        Self::NegZ,
-        Self::PosZ,
-    ];
-
-    const fn index(self) -> usize {
-        match self {
-            Self::NegX => 0,
-            Self::PosX => 1,
-            Self::NegY => 2,
-            Self::PosY => 3,
-            Self::NegZ => 4,
-            Self::PosZ => 5,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LightStamp {
-    pub center: ChunkRevision,
-    pub faces: [Option<ChunkRevision>; 6],
-    pub registry_epoch: u64,
-    pub lighting_epoch: u64,
-}
-
-#[derive(Clone, Debug)]
-pub struct LightingInput {
-    pub center: ChunkSnapshot,
-    pub neighbors: [Option<ChunkSnapshot>; 6],
-    pub registry: Arc<BlockRegistry>,
-    /// Whether unobstructed sky enters the top halo at level 15.
-    pub sky_from_above: bool,
-    pub stamp: LightStamp,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LightingBudget {
-    pub max_propagation_steps: usize,
-}
-
-impl Default for LightingBudget {
-    fn default() -> Self {
-        Self {
-            max_propagation_steps: 2_000_000,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LightVolume {
-    packed: Box<[u8]>,
-    pub stamp: LightStamp,
-}
-
-impl LightVolume {
-    #[must_use]
-    pub fn packed(&self, index: LocalIndex) -> u8 {
-        self.packed[usize::from(index.get())]
-    }
-
-    #[must_use]
-    pub fn sky(&self, index: LocalIndex) -> u8 {
-        self.packed(index) >> 4
-    }
-
-    #[must_use]
-    pub fn block(&self, index: LocalIndex) -> u8 {
-        self.packed(index) & 0x0f
-    }
-
-    #[must_use]
-    pub fn bytes(&self) -> &[u8] {
-        &self.packed
-    }
-}
-
-/// Padded occlusion and emission of the center chunk plus its one-cell face halo.
-struct PaddedCells {
-    opaque: Vec<bool>,
-    emission: Vec<u8>,
-    has_emission: bool,
-}
-
-impl PaddedCells {
-    fn new() -> Self {
-        Self {
-            opaque: vec![true; PADDED_VOLUME],
-            emission: vec![0_u8; PADDED_VOLUME],
-            has_emission: false,
-        }
-    }
-
-    fn fill(
-        &mut self,
-        registry: &BlockRegistry,
-        block: BlockStateId,
-        index: usize,
-    ) -> Result<(), LightingError> {
-        let definition = registry
-            .get(block)
-            .ok_or(LightingError::UnknownBlock(block.get()))?;
-        self.opaque[index] = definition.occlusion == Occlusion::FullCube;
-        self.emission[index] = definition.emission;
-        if definition.emission > 0 {
-            self.has_emission = true;
-        }
-        Ok(())
-    }
-
-    /// Fills the center cells by classifying each distinct block once and expanding the
-    /// chunk's palette indices instead of resolving every cell through the registry.
-    fn fill_center_paletted(
-        &mut self,
-        registry: &BlockRegistry,
-        blocks: &voxy_world::PalettedBlocks,
-    ) -> Result<(), LightingError> {
-        let (palette, slots) = blocks.palette_indices();
-        let classes = palette
-            .iter()
-            .map(|&block| {
-                registry
-                    .get(block)
-                    .map(|definition| {
-                        (
-                            definition.occlusion == Occlusion::FullCube,
-                            definition.emission,
-                        )
-                    })
-                    .ok_or(LightingError::UnknownBlock(block.get()))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        for y in 0..EDGE {
-            for z in 0..EDGE {
-                let base_local = EDGE * (z + EDGE * y);
-                let base_padded = ((y + 1) * PADDED_EDGE + (z + 1)) * PADDED_EDGE + 1;
-                for x in 0..EDGE {
-                    let (blocked, emission) = classes[usize::from(slots[base_local + x])];
-                    self.opaque[base_padded + x] = blocked;
-                    self.emission[base_padded + x] = emission;
-                }
-            }
-        }
-        if classes.iter().any(|&(_, emission)| emission > 0) {
-            self.has_emission = true;
-        }
-        Ok(())
-    }
-
-    /// Fills every center cell from one definition without expanding the chunk.
-    fn fill_center_uniform(
-        &mut self,
-        registry: &BlockRegistry,
-        block: BlockStateId,
-    ) -> Result<(), LightingError> {
-        let definition = registry
-            .get(block)
-            .ok_or(LightingError::UnknownBlock(block.get()))?;
-        let blocked = definition.occlusion == Occlusion::FullCube;
-        for y in 0..EDGE {
-            for z in 0..EDGE {
-                let start = ((y + 1) * PADDED_EDGE + (z + 1)) * PADDED_EDGE + 1;
-                self.opaque[start..start + EDGE].fill(blocked);
-                self.emission[start..start + EDGE].fill(definition.emission);
-            }
-        }
-        if definition.emission > 0 {
-            self.has_emission = true;
-        }
-        Ok(())
-    }
-}
-
-/// Builds a center-chunk light volume from canonical data and a one-cell face halo.
-///
-/// Direct skylight travels downward without attenuation; all lateral/upward skylight and emitted
-/// block light attenuate by one per voxel. Opaque cells neither receive nor transmit light.
-///
-/// # Errors
-///
-/// Returns cancellation, invalid budget, unknown block, inconsistent stamp, or propagation budget
-/// failures without publishing a partial volume.
-pub fn build_light(
-    input: &LightingInput,
-    budget: LightingBudget,
-    cancel: &CancelToken,
-) -> Result<LightVolume, LightingError> {
-    validate(input, budget)?;
-    if cancel.is_cancelled() {
-        return Err(LightingError::Cancelled);
-    }
-    let mut cells = PaddedCells::new();
-    let registry = &input.registry;
-    if let voxy_world::PalettedBlocks::Uniform(block) = &input.center.data.blocks {
-        cells.fill_center_uniform(registry, *block)?;
-    } else {
-        cells.fill_center_paletted(registry, &input.center.data.blocks)?;
-    }
-    for face in FaceNeighbor::ALL {
-        let Some(neighbor) = &input.neighbors[face.index()] else {
-            continue;
-        };
-        fill_face_halo(&mut cells, registry, neighbor, face)?;
-    }
-
-    let mut sky = vec![0_u8; PADDED_VOLUME];
-    if input.sky_from_above {
-        seed_direct_sky(&cells.opaque, &mut sky);
-    }
-    propagate(&cells.opaque, &mut sky, budget, cancel, true)?;
-    let mut block = cells.emission;
-    if cells.has_emission {
-        propagate(&cells.opaque, &mut block, budget, cancel, false)?;
-    }
-
-    let mut packed = vec![0_u8; CHUNK_VOLUME];
-    for y in 0..EDGE {
-        let py = (y + 1) * PADDED_EDGE;
-        for z in 0..EDGE {
-            let base_padded = (py + (z + 1)) * PADDED_EDGE + 1;
-            let base_local = EDGE * (z + EDGE * y);
-            for x in 0..EDGE {
-                let padded = base_padded + x;
-                packed[base_local + x] = (sky[padded] << 4) | block[padded];
-            }
-        }
-    }
-    Ok(LightVolume {
-        packed: packed.into_boxed_slice(),
-        stamp: input.stamp.clone(),
-    })
-}
-
-/// Copies the neighbor's boundary slice into the matching halo face.
-fn fill_face_halo(
-    cells: &mut PaddedCells,
-    registry: &BlockRegistry,
-    neighbor: &ChunkSnapshot,
-    face: FaceNeighbor,
-) -> Result<(), LightingError> {
-    let last = EDGE - 1;
-    // (neighbor-local fixed coordinate, padded fixed coordinate) along the face axis.
-    let (fixed_local, fixed_padded) = match face {
-        FaceNeighbor::NegX | FaceNeighbor::NegY | FaceNeighbor::NegZ => (last, 0),
-        FaceNeighbor::PosX | FaceNeighbor::PosY | FaceNeighbor::PosZ => (0, PADDED_EDGE - 1),
-    };
-    for a in 0..EDGE {
-        for b in 0..EDGE {
-            let (x, y, z) = match face {
-                FaceNeighbor::NegX | FaceNeighbor::PosX => (fixed_local, a, b),
-                FaceNeighbor::NegY | FaceNeighbor::PosY => (b, fixed_local, a),
-                FaceNeighbor::NegZ | FaceNeighbor::PosZ => (b, a, fixed_local),
-            };
-            let (px, py, pz) = match face {
-                FaceNeighbor::NegX | FaceNeighbor::PosX => (fixed_padded, a + 1, b + 1),
-                FaceNeighbor::NegY | FaceNeighbor::PosY => (b + 1, fixed_padded, a + 1),
-                FaceNeighbor::NegZ | FaceNeighbor::PosZ => (b + 1, a + 1, fixed_padded),
-            };
-            let Some(local) =
-                LocalIndex::new(u16::try_from(x + EDGE * (z + EDGE * y)).unwrap_or(u16::MAX))
-            else {
-                continue;
-            };
-            let block = neighbor.data.blocks.get(local);
-            cells.fill(registry, block, (py * PADDED_EDGE + pz) * PADDED_EDGE + px)?;
-        }
-    }
-    Ok(())
-}
-
-fn validate(input: &LightingInput, budget: LightingBudget) -> Result<(), LightingError> {
-    if budget.max_propagation_steps == 0 {
-        return Err(LightingError::InvalidBudget);
-    }
-    if input.stamp.center != input.center.revision {
-        return Err(LightingError::StampMismatch);
-    }
-    for face in FaceNeighbor::ALL {
-        let actual = input.neighbors[face.index()]
-            .as_ref()
-            .map(|snapshot| snapshot.revision);
-        if input.stamp.faces[face.index()] != actual {
-            return Err(LightingError::StampMismatch);
-        }
-    }
-    Ok(())
-}
-
-fn seed_direct_sky(opaque: &[bool], sky: &mut [u8]) {
-    for z in 0..CHUNK_EDGE {
-        for x in 0..CHUNK_EDGE {
-            let mut level = MAX_LIGHT;
-            for y in (0..CHUNK_EDGE).rev() {
-                let index = padded_index([x, y, z]);
-                if opaque[index] {
-                    level = 0;
-                } else {
-                    sky[index] = level;
-                }
-            }
-        }
-    }
-}
-
-/// Face neighbors of a padded cell in relaxation order with the light each would receive.
-///
-/// Direct skylight keeps level 15 travelling down; everything else attenuates by one.
-fn neighbor_candidates(
-    index: usize,
-    level: u8,
-    preserve_direct_down: bool,
-) -> [(Option<usize>, u8); 6] {
-    let attenuated = level.saturating_sub(1);
-    let down = if preserve_direct_down && level == MAX_LIGHT {
-        MAX_LIGHT
-    } else {
-        attenuated
-    };
-    let x = index % PADDED_EDGE;
-    let yz = index / PADDED_EDGE;
-    let z = yz % PADDED_EDGE;
-    let y = yz / PADDED_EDGE;
-    [
-        ((y > 0).then(|| index - STRIDE_Y), down),
-        ((y < PADDED_EDGE - 1).then(|| index + STRIDE_Y), attenuated),
-        ((x > 0).then(|| index - 1), attenuated),
-        ((x < PADDED_EDGE - 1).then(|| index + 1), attenuated),
-        ((z > 0).then(|| index - STRIDE_Z), attenuated),
-        ((z < PADDED_EDGE - 1).then(|| index + STRIDE_Z), attenuated),
-    ]
-}
-
-fn can_raise_neighbor(
-    opaque: &[bool],
-    light: &[u8],
-    index: usize,
-    preserve_direct_down: bool,
-) -> bool {
-    neighbor_candidates(index, light[index], preserve_direct_down)
-        .into_iter()
-        .any(|(neighbor, candidate)| {
-            neighbor.is_some_and(|neighbor| !opaque[neighbor] && candidate > light[neighbor])
-        })
-}
-
-fn propagate(
-    opaque: &[bool],
-    light: &mut [u8],
-    budget: LightingBudget,
-    cancel: &CancelToken,
-    preserve_direct_down: bool,
-) -> Result<(), LightingError> {
-    // Only cells that can still raise a neighbor enter the queue. A lit cell whose
-    // neighbors are already at least as bright would be popped and discarded, so it
-    // is charged to the step budget directly instead; the queue order and therefore
-    // the number of effective steps are unchanged.
-    let frontier = frontier_flags(opaque, light, preserve_direct_down);
-    let mut queue = VecDeque::new();
-    let mut steps = 0_usize;
-    for (index, (&level, &flag)) in light.iter().zip(&frontier).enumerate() {
-        if level <= 1 {
-            continue;
-        }
-        if flag != 0 {
-            queue.push_back(index);
-        } else {
-            steps += 1;
-        }
-    }
-    if steps > budget.max_propagation_steps {
-        return Err(LightingError::BudgetExceeded);
-    }
-    while let Some(index) = queue.pop_front() {
-        steps = steps.checked_add(1).ok_or(LightingError::BudgetExceeded)?;
-        if steps > budget.max_propagation_steps {
-            return Err(LightingError::BudgetExceeded);
-        }
-        if steps.is_multiple_of(1024) && cancel.is_cancelled() {
-            return Err(LightingError::Cancelled);
-        }
-        for (neighbor, candidate) in neighbor_candidates(index, light[index], preserve_direct_down)
-        {
-            let Some(neighbor) = neighbor else {
-                continue;
-            };
-            // The level test fails for most already-lit neighbors, so it goes first and
-            // the opaque flag is only read when a raise is actually possible.
-            if candidate > light[neighbor] && !opaque[neighbor] {
-                light[neighbor] = candidate;
-                if candidate > 1 {
-                    queue.push_back(neighbor);
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-/// One flag per padded cell: nonzero when the cell can raise a face neighbor now.
-fn frontier_flags(opaque: &[bool], light: &[u8], preserve_direct_down: bool) -> Vec<u8> {
-    if light.iter().all(|&level| level == 0 || level == MAX_LIGHT) {
-        return binary_frontier(opaque, light);
-    }
-    (0..PADDED_VOLUME)
-        .map(|index| {
-            u8::from(
-                light[index] > 1 && can_raise_neighbor(opaque, light, index, preserve_direct_down),
-            )
-        })
-        .collect()
-}
-
-/// Frontier flags when every lit cell holds `MAX_LIGHT`, as after direct sky seeding.
-///
-/// Any candidate a lit cell offers exceeds an unlit level, so a lit cell is a frontier
-/// cell exactly when some face neighbor is non-opaque and unlit. The neighbor test is
-/// expressed as shifted slice ORs so it vectorizes instead of decoding coordinates per cell.
-fn binary_frontier(opaque: &[bool], light: &[u8]) -> Vec<u8> {
-    let unlit: Vec<u8> = opaque
-        .iter()
-        .zip(light)
-        .map(|(&blocked, &level)| u8::from(!blocked && level == 0))
-        .collect();
-    let mut reach = vec![0_u8; PADDED_VOLUME];
-    or_shifted(&mut reach, &unlit, STRIDE_Y);
-    for slab in 0..PADDED_EDGE {
-        let range = slab * STRIDE_Y..(slab + 1) * STRIDE_Y;
-        or_shifted(&mut reach[range.clone()], &unlit[range], STRIDE_Z);
-    }
-    for row in 0..PADDED_EDGE * PADDED_EDGE {
-        let range = row * PADDED_EDGE..(row + 1) * PADDED_EDGE;
-        or_shifted(&mut reach[range.clone()], &unlit[range], 1);
-    }
-    for (flag, &level) in reach.iter_mut().zip(light) {
-        *flag &= u8::from(level == MAX_LIGHT);
-    }
-    reach
-}
-
-/// Marks each cell whose neighbor at `+shift` or `-shift` inside the block is set.
-fn or_shifted(target: &mut [u8], source: &[u8], shift: usize) {
-    let len = target.len();
-    for (flag, &neighbor) in target[..len - shift].iter_mut().zip(&source[shift..]) {
-        *flag |= neighbor;
-    }
-    for (flag, &neighbor) in target[shift..].iter_mut().zip(&source[..len - shift]) {
-        *flag |= neighbor;
-    }
-}
-
-fn padded_index(pos: [i64; 3]) -> usize {
-    let [x, y, z] = pos.map(|value| usize::try_from(value + 1).unwrap_or(0));
-    (y * PADDED_EDGE + z) * PADDED_EDGE + x
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("lighting error: {self:?}")]
-pub enum LightingError {
-    InvalidBudget,
-    StampMismatch,
-    UnknownBlock(u32),
-    BudgetExceeded,
-    Cancelled,
-}
+pub use propagate::{
+    LightingScratch, build_light, build_light_with_neighbor_volumes, build_light_with_scratch,
+};
+pub use types::{
+    FaceNeighbor, LightStamp, LightVolume, LightingBudget, LightingError, LightingInput,
+    attentuate_tinted_glass_rgb_light, attenuate_filtered_light, bounce_radiosity_injection_level,
+};
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, VecDeque};
+    use std::sync::Arc;
 
+    use voxy_core::{
+        CHUNK_EDGE, CHUNK_VOLUME, CancelToken, LocalIndex, LocalPos, PADDED_EDGE, PADDED_VOLUME,
+    };
     use voxy_world::{
-        BlockDef, BlockStateId, ChunkData, ChunkPos, CollisionShape, MaterialId, PalettedBlocks,
-        RenderKind, ResourceKey,
+        BlockDef, BlockRegistry, BlockStateId, ChunkData, ChunkPos, ChunkRevision, ChunkSnapshot,
+        CollisionShape, MaterialId, Occlusion, PalettedBlocks, RenderKind, ResourceKey,
     };
 
-    use voxy_core::LocalPos;
-
-    use super::*;
+    use crate::propagate::{STRIDE_Y, STRIDE_Z, padded_index, seed_direct_sky, validate};
+    use crate::types::MAX_LIGHT;
+    use crate::*;
 
     fn registry() -> Arc<BlockRegistry> {
         Arc::new(
@@ -597,6 +123,8 @@ mod tests {
         assert_eq!(light.block(lamp_pos.index()), 15);
         assert_eq!(light.block(stone_pos.index()), 0);
         assert_eq!(light.block(LocalPos::new(15, 16, 16).unwrap().index()), 14);
+        let mip = light.downsample_2x_max();
+        assert_eq!(mip[8 + 16 * (8 + 16 * 8)] & 0x0f, 15);
     }
 
     #[test]
@@ -629,8 +157,7 @@ mod tests {
     /// The previous implementation, kept verbatim as the oracle for exact equivalence:
     /// identical light bytes and identical propagation-budget accounting.
     mod reference {
-        use super::super::*;
-        use voxy_core::LocalPos;
+        use super::*;
 
         pub fn build_light(
             input: &LightingInput,
@@ -665,7 +192,11 @@ mod tests {
             }
             let mut sky = vec![0_u8; PADDED_VOLUME];
             if input.sky_from_above {
-                seed_direct_sky(&opaque, &mut sky);
+                seed_direct_sky(
+                    &opaque,
+                    &mut sky,
+                    input.neighbors[FaceNeighbor::PosY.index()].is_some(),
+                );
             }
             propagate(&opaque, &mut sky, budget, cancel, true)?;
             let mut block = emission;
@@ -978,5 +509,122 @@ mod tests {
                 assert_eq!(minimal_budget(&input, build_light), budget);
             }
         }
+        assert_eq!(attenuate_filtered_light(15, 15, 1), 14);
+        assert_eq!(attenuate_filtered_light(15, 8, 2), 6);
+        assert_eq!(attenuate_filtered_light(15, 0, 1), 0);
+        assert_eq!(
+            attentuate_tinted_glass_rgb_light([15, 15, 15], [15, 8, 0], 1),
+            [14, 7, 0]
+        );
+        assert_eq!(bounce_radiosity_injection_level(15, 0.8), 6);
+        assert_eq!(bounce_radiosity_injection_level(0, 0.8), 0);
+    }
+
+    #[test]
+    fn top_halo_solid_ceiling_blocks_direct_sky_and_neighbor_volumes_propagate_across_seams() {
+        let reg = registry_with_glass();
+        let stone = reg
+            .find(&ResourceKey::parse("voxy:stone").unwrap())
+            .unwrap();
+        let lamp = reg.find(&ResourceKey::parse("voxy:lamp").unwrap()).unwrap();
+        let cancel = CancelToken::new();
+
+        // 1. Solid ceiling at y=0 of PosY neighbor must block direct sky into center chunk:
+        let mut inp = input(PalettedBlocks::uniform(BlockStateId::AIR));
+        inp.registry = Arc::clone(&reg);
+        let top_snap = snapshot(
+            ChunkPos { x: 0, y: 1, z: 0 },
+            PalettedBlocks::uniform(stone),
+        );
+        inp.neighbors[FaceNeighbor::PosY.index()] = Some(top_snap.clone());
+        inp.stamp.faces[FaceNeighbor::PosY.index()] = Some(top_snap.revision);
+        let under_ceiling = build_light(&inp, LightingBudget::default(), &cancel).unwrap();
+        assert!(under_ceiling.is_all_dark());
+
+        // 2. Lamp at x=30 in NegX neighbor (2 voxels from seam) propagates across chunk boundary:
+        let lamp_local = LocalPos::new(30, 16, 16).unwrap().index();
+        let left_blocks = PalettedBlocks::uniform(BlockStateId::AIR)
+            .with_updates(&[(lamp_local, lamp)])
+            .unwrap();
+        let left_snap = snapshot(ChunkPos { x: -1, y: 0, z: 0 }, left_blocks);
+        let left_inp = LightingInput {
+            center: left_snap.clone(),
+            neighbors: std::array::from_fn(|_| None),
+            registry: Arc::clone(&reg),
+            sky_from_above: false,
+            stamp: LightStamp {
+                center: left_snap.revision,
+                faces: [None; 6],
+                registry_epoch: 1,
+                lighting_epoch: 1,
+            },
+        };
+        let left_vol = build_light(&left_inp, LightingBudget::default(), &cancel).unwrap();
+        assert_eq!(
+            left_vol.block(LocalPos::new(31, 16, 16).unwrap().index()),
+            14
+        );
+
+        let right_snap = snapshot(
+            ChunkPos { x: 0, y: 0, z: 0 },
+            PalettedBlocks::uniform(BlockStateId::AIR),
+        );
+        let mut neighbors: [Option<ChunkSnapshot>; 6] = std::array::from_fn(|_| None);
+        neighbors[FaceNeighbor::NegX.index()] = Some(left_snap.clone());
+        let mut faces = [None; 6];
+        faces[FaceNeighbor::NegX.index()] = Some(left_snap.revision);
+        let right_inp = LightingInput {
+            center: right_snap.clone(),
+            neighbors,
+            registry: Arc::clone(&reg),
+            sky_from_above: false,
+            stamp: LightStamp {
+                center: right_snap.revision,
+                faces,
+                registry_epoch: 1,
+                lighting_epoch: 1,
+            },
+        };
+        let mut scratch = LightingScratch::new();
+        let mut neighbor_vols: [Option<&LightVolume>; 6] = [None; 6];
+        neighbor_vols[FaceNeighbor::NegX.index()] = Some(&left_vol);
+        let old_face = right_snap.revision.checked_next();
+        for field in 0..4 {
+            let mut stale = left_vol.clone();
+            match field {
+                0 => stale.stamp.center = stale.stamp.center.checked_next().unwrap(),
+                1 => stale.stamp.faces[FaceNeighbor::PosX.index()] = old_face,
+                2 => stale.stamp.registry_epoch += 1,
+                _ => stale.stamp.lighting_epoch += 1,
+            }
+            let mut bad = neighbor_vols;
+            bad[FaceNeighbor::NegX.index()] = Some(&stale);
+            assert_eq!(
+                build_light_with_neighbor_volumes(
+                    &right_inp,
+                    &bad,
+                    LightingBudget::default(),
+                    &cancel,
+                    &mut scratch
+                ),
+                Err(LightingError::StampMismatch)
+            );
+        }
+        let right_vol = build_light_with_neighbor_volumes(
+            &right_inp,
+            &neighbor_vols,
+            LightingBudget::default(),
+            &cancel,
+            &mut scratch,
+        )
+        .unwrap();
+        assert_eq!(
+            right_vol.block(LocalPos::new(0, 16, 16).unwrap().index()),
+            13
+        );
+        assert_eq!(
+            right_vol.block(LocalPos::new(1, 16, 16).unwrap().index()),
+            12
+        );
     }
 }

@@ -1,0 +1,215 @@
+{
+  "cpu_only": true,
+  "events": [
+    {
+      "charge": {
+        "blocks_and_data": 4209508,
+        "lighting": 9469952,
+        "meshes": 9317406,
+        "quads": 665529,
+        "resident_chunks": 1083,
+        "total": 22996866,
+        "visible_chunks": 289,
+        "voxels": 35487744
+      },
+      "kind": "initial",
+      "radius": 8
+    },
+    {
+      "blocks": 108,
+      "chunks": 4,
+      "epoch": 1,
+      "kind": "dig",
+      "outstanding": 0,
+      "pick": [
+        -1,
+        10,
+        -1
+      ]
+    },
+    {
+      "kind": "queue_full",
+      "outstanding": 1,
+      "queued_limit": 1,
+      "workers": 1
+    },
+    {
+      "blocks": 108,
+      "chunks": 4,
+      "epoch": 2,
+      "kind": "dig",
+      "outstanding": 1,
+      "pick": [
+        -1,
+        7,
+        -1
+      ]
+    },
+    {
+      "epoch": 1,
+      "kind": "cancel_requested",
+      "outstanding": 1
+    },
+    {
+      "cancelled": true,
+      "edit_ns": 90250,
+      "epoch": 1,
+      "kind": "discarded",
+      "not_finished_at_second_edit": true,
+      "payload": 0,
+      "worker_ns": 382041
+    },
+    {
+      "budget": 1,
+      "dirty": 12,
+      "epoch": 2,
+      "kind": "light_budget_refusal",
+      "worker_ns": 989917
+    },
+    {
+      "charge": {
+        "blocks_and_data": 4209508,
+        "lighting": 9469952,
+        "meshes": 9318400,
+        "quads": 665600,
+        "resident_chunks": 1083,
+        "total": 22997860,
+        "visible_chunks": 289,
+        "voxels": 35487744
+      },
+      "chunks": 12,
+      "epoch": 2,
+      "kind": "edited",
+      "payload": 957192
+    },
+    {
+      "kind": "request",
+      "x": -1
+    },
+    {
+      "archive_bytes": 0,
+      "archived": 0,
+      "charge": {
+        "blocks_and_data": 4197248,
+        "lighting": 9469952,
+        "meshes": 9313066,
+        "quads": 665219,
+        "resident_chunks": 1083,
+        "total": 22980266,
+        "visible_chunks": 289,
+        "voxels": 35487744
+      },
+      "evicted": 0,
+      "kind": "window",
+      "old_plus_new": 45978126,
+      "oracle_checked": 289,
+      "pack_ns": 6139416,
+      "restored": 0,
+      "reused": 268,
+      "staged": 23152120,
+      "worker_ns": 90041542,
+      "x": -1
+    },
+    {
+      "kind": "request",
+      "x": -11
+    },
+    {
+      "archive_bytes": 49636,
+      "archived": 4,
+      "charge": {
+        "blocks_and_data": 4398420,
+        "lighting": 9469952,
+        "meshes": 9892946,
+        "quads": 706639,
+        "resident_chunks": 1083,
+        "total": 23761318,
+        "visible_chunks": 289,
+        "voxels": 35487744
+      },
+      "evicted": 4,
+      "kind": "window",
+      "old_plus_new": 46741584,
+      "oracle_checked": 0,
+      "pack_ns": 3437459,
+      "restored": 0,
+      "reused": 119,
+      "staged": 23980700,
+      "worker_ns": 134062292,
+      "x": -11
+    },
+    {
+      "kind": "request",
+      "x": -1
+    },
+    {
+      "archive_bytes": 49636,
+      "archived": 4,
+      "charge": {
+        "blocks_and_data": 4197248,
+        "lighting": 9469952,
+        "meshes": 9313066,
+        "quads": 665219,
+        "resident_chunks": 1083,
+        "total": 22980266,
+        "visible_chunks": 289,
+        "voxels": 35487744
+      },
+      "evicted": 0,
+      "kind": "window",
+      "old_plus_new": 46741584,
+      "oracle_checked": 0,
+      "pack_ns": 2750625,
+      "restored": 4,
+      "reused": 119,
+      "staged": 23152120,
+      "worker_ns": 211859333,
+      "x": -1
+    },
+    {
+      "kind": "request",
+      "x": 0
+    },
+    {
+      "archive_bytes": 49636,
+      "archived": 4,
+      "charge": {
+        "blocks_and_data": 4209508,
+        "lighting": 9469952,
+        "meshes": 9318400,
+        "quads": 665600,
+        "resident_chunks": 1083,
+        "total": 22997860,
+        "visible_chunks": 289,
+        "voxels": 35487744
+      },
+      "evicted": 0,
+      "kind": "window",
+      "old_plus_new": 45978126,
+      "oracle_checked": 0,
+      "pack_ns": 4628292,
+      "restored": 0,
+      "reused": 272,
+      "staged": 23159680,
+      "worker_ns": 22334000,
+      "x": 0
+    }
+  ],
+  "final_oracle_chunks": 289,
+  "limits": {
+    "archive_bytes": 262144,
+    "archive_chunks": 8,
+    "gpu_chunk_buffers": 134217728,
+    "old_new_payload": 134217728,
+    "one_window_payload": 67108864,
+    "pending_windows": 1,
+    "rebuild_payload_per_result": 8388608,
+    "rebuild_queue": 1,
+    "rebuild_workers": 1,
+    "staging_bytes": 33554432
+  },
+  "qualified": false,
+  "radius": 8,
+  "seed": 19,
+  "startup_ns": 845467583
+}

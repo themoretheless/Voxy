@@ -1,0 +1,4 @@
+live_window command + capture PASS 122ceee66f82
+voxy_mcp stdio suite PASS
+voxy_mcp Streamable HTTP suite PASS
+voxy_mcp Code Mode + OpenCLI suite PASS

@@ -1,0 +1,1141 @@
+{
+  "base": [
+    {
+      "run": 1,
+      "build": "candidate",
+      "sha256": "744fe43520a60581ed40a66f6faf3cd05564959103a7a8a327fea1c85d3b8237",
+      "p99Within833": true,
+      "center": [
+        0,
+        0
+      ],
+      "commits": 0,
+      "dirty": true,
+      "editedChunks": 0,
+      "file": null,
+      "lightBytes": 9469952,
+      "profile": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "chunkBufferBytes": 37765120,
+        "deviceType": "IntegratedGpu",
+        "displayClock": false,
+        "frames": 3600,
+        "geometryLightHash": "a9f2e2cf994fe68515835715ab463053054a9cad50a7c7b666fbe7acc9b4a87d",
+        "gpuComplete": true,
+        "initializationMs": 2926.9521250000003,
+        "presented": 0,
+        "presentedFps": null,
+        "serial": true,
+        "submitAndWaitMs": {
+          "count": 3600,
+          "max": 5.073167,
+          "over833": 0,
+          "p50": 0.235625,
+          "p95": 0.69375,
+          "p99": 1.802833
+        },
+        "timestampError": null,
+        "timestampStatus": [
+          3720,
+          3720,
+          0,
+          0,
+          0
+        ],
+        "uploadBytes": 23158260,
+        "uploadCpuMs": 13.632874999999999,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "voxelGpuMs": {
+          "count": 3600,
+          "max": 4.797334,
+          "over833": 0,
+          "p50": 0.065458,
+          "p95": 0.329125,
+          "p99": 1.180791
+        },
+        "warmup": 120
+      },
+      "quads": 665529,
+      "radius": 8,
+      "residentChunks": 1083,
+      "residentVoxels": 35487744,
+      "seed": 19,
+      "visibleChunks": 289,
+      "verifiedChunks": 289
+    }
+  ],
+  "pilot": [
+    {
+      "run": 1,
+      "build": "candidate",
+      "sha256": "02ad0f6a0ba7b5572832e0dde42a73dc2f85b6f017192179cfe92b86d2313536",
+      "p99Within833": false,
+      "center": [
+        0,
+        0
+      ],
+      "commits": 0,
+      "dirty": true,
+      "editedChunks": 0,
+      "file": null,
+      "lightBytes": 9469952,
+      "profile": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "chunkBufferBytes": 37765120,
+        "deviceType": "IntegratedGpu",
+        "displayClock": false,
+        "elapsedMs": 1272.087667,
+        "frames": 360,
+        "geometryLightHash": "a9f2e2cf994fe68515835715ab463053054a9cad50a7c7b666fbe7acc9b4a87d",
+        "gpuComplete": true,
+        "initializationMs": 79.617834,
+        "offscreenFps": 282.9993634393124,
+        "overview": true,
+        "presented": 0,
+        "presentedFps": null,
+        "serial": true,
+        "submitAndWaitMs": {
+          "count": 360,
+          "max": 19.46975,
+          "over833": 12,
+          "p50": 2.947125,
+          "p95": 7.264042,
+          "p99": 11.396542
+        },
+        "timestampError": null,
+        "timestampStatus": [
+          480,
+          480,
+          0,
+          0,
+          0
+        ],
+        "uploadBytes": 23158260,
+        "uploadCpuMs": 9.732833,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "voxelGpuMs": {
+          "count": 360,
+          "max": 8.492958,
+          "over833": 1,
+          "p50": 1.96475,
+          "p95": 4.78175,
+          "p99": 6.250917
+        },
+        "warmup": 120
+      },
+      "quads": 665529,
+      "radius": 8,
+      "residentChunks": 1083,
+      "residentVoxels": 35487744,
+      "seed": 19,
+      "visibleChunks": 289,
+      "verifiedChunks": 289
+    }
+  ],
+  "ab": [
+    {
+      "run": 1,
+      "build": "baseline",
+      "sha256": "744fe43520a60581ed40a66f6faf3cd05564959103a7a8a327fea1c85d3b8237",
+      "p99Within833": true,
+      "center": [
+        0,
+        0
+      ],
+      "commits": 0,
+      "dirty": true,
+      "editedChunks": 0,
+      "file": null,
+      "lightBytes": 9469952,
+      "profile": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "chunkBufferBytes": 37765120,
+        "deviceType": "IntegratedGpu",
+        "displayClock": false,
+        "frames": 3600,
+        "geometryLightHash": "a9f2e2cf994fe68515835715ab463053054a9cad50a7c7b666fbe7acc9b4a87d",
+        "gpuComplete": true,
+        "initializationMs": 65.907541,
+        "presented": 0,
+        "presentedFps": null,
+        "serial": true,
+        "submitAndWaitMs": {
+          "count": 3600,
+          "max": 20.788833,
+          "over833": 4,
+          "p50": 0.605042,
+          "p95": 2.948625,
+          "p99": 4.842125
+        },
+        "timestampError": null,
+        "timestampStatus": [
+          3720,
+          3720,
+          0,
+          0,
+          0
+        ],
+        "uploadBytes": 23158260,
+        "uploadCpuMs": 7.443292,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "voxelGpuMs": {
+          "count": 3600,
+          "max": 5.613917,
+          "over833": 0,
+          "p50": 0.246708,
+          "p95": 1.539833,
+          "p99": 3.760167
+        },
+        "warmup": 120
+      },
+      "quads": 665529,
+      "radius": 8,
+      "residentChunks": 1083,
+      "residentVoxels": 35487744,
+      "seed": 19,
+      "visibleChunks": 289,
+      "verifiedChunks": 289
+    },
+    {
+      "run": 1,
+      "build": "candidate",
+      "sha256": "02ad0f6a0ba7b5572832e0dde42a73dc2f85b6f017192179cfe92b86d2313536",
+      "p99Within833": true,
+      "center": [
+        0,
+        0
+      ],
+      "commits": 0,
+      "dirty": true,
+      "editedChunks": 0,
+      "file": null,
+      "lightBytes": 9469952,
+      "profile": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "chunkBufferBytes": 37765120,
+        "deviceType": "IntegratedGpu",
+        "displayClock": false,
+        "elapsedMs": 3301.701208,
+        "frames": 3600,
+        "geometryLightHash": "a9f2e2cf994fe68515835715ab463053054a9cad50a7c7b666fbe7acc9b4a87d",
+        "gpuComplete": true,
+        "initializationMs": 61.0295,
+        "offscreenFps": 1090.3469978680155,
+        "overview": false,
+        "presented": 0,
+        "presentedFps": null,
+        "serial": true,
+        "submitAndWaitMs": {
+          "count": 3600,
+          "max": 14.350042,
+          "over833": 4,
+          "p50": 0.579167,
+          "p95": 2.9449170000000002,
+          "p99": 5.189042
+        },
+        "timestampError": null,
+        "timestampStatus": [
+          3720,
+          3720,
+          0,
+          0,
+          0
+        ],
+        "uploadBytes": 23158260,
+        "uploadCpuMs": 5.838583,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "voxelGpuMs": {
+          "count": 3600,
+          "max": 8.473792,
+          "over833": 1,
+          "p50": 0.1965,
+          "p95": 1.477125,
+          "p99": 3.803334
+        },
+        "warmup": 120
+      },
+      "quads": 665529,
+      "radius": 8,
+      "residentChunks": 1083,
+      "residentVoxels": 35487744,
+      "seed": 19,
+      "visibleChunks": 289,
+      "verifiedChunks": 289
+    },
+    {
+      "run": 2,
+      "build": "candidate",
+      "sha256": "02ad0f6a0ba7b5572832e0dde42a73dc2f85b6f017192179cfe92b86d2313536",
+      "p99Within833": true,
+      "center": [
+        0,
+        0
+      ],
+      "commits": 0,
+      "dirty": true,
+      "editedChunks": 0,
+      "file": null,
+      "lightBytes": 9469952,
+      "profile": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "chunkBufferBytes": 37765120,
+        "deviceType": "IntegratedGpu",
+        "displayClock": false,
+        "elapsedMs": 3498.96125,
+        "frames": 3600,
+        "geometryLightHash": "a9f2e2cf994fe68515835715ab463053054a9cad50a7c7b666fbe7acc9b4a87d",
+        "gpuComplete": true,
+        "initializationMs": 56.523625,
+        "offscreenFps": 1028.8767845028292,
+        "overview": false,
+        "presented": 0,
+        "presentedFps": null,
+        "serial": true,
+        "submitAndWaitMs": {
+          "count": 3600,
+          "max": 11.033709,
+          "over833": 2,
+          "p50": 0.647958,
+          "p95": 2.9277499999999996,
+          "p99": 4.7681249999999995
+        },
+        "timestampError": null,
+        "timestampStatus": [
+          3720,
+          3720,
+          0,
+          0,
+          0
+        ],
+        "uploadBytes": 23158260,
+        "uploadCpuMs": 7.834084,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "voxelGpuMs": {
+          "count": 3600,
+          "max": 10.663792,
+          "over833": 1,
+          "p50": 0.246459,
+          "p95": 1.524833,
+          "p99": 3.756167
+        },
+        "warmup": 120
+      },
+      "quads": 665529,
+      "radius": 8,
+      "residentChunks": 1083,
+      "residentVoxels": 35487744,
+      "seed": 19,
+      "visibleChunks": 289,
+      "verifiedChunks": 289
+    },
+    {
+      "run": 2,
+      "build": "baseline",
+      "sha256": "744fe43520a60581ed40a66f6faf3cd05564959103a7a8a327fea1c85d3b8237",
+      "p99Within833": false,
+      "center": [
+        0,
+        0
+      ],
+      "commits": 0,
+      "dirty": true,
+      "editedChunks": 0,
+      "file": null,
+      "lightBytes": 9469952,
+      "profile": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "chunkBufferBytes": 37765120,
+        "deviceType": "IntegratedGpu",
+        "displayClock": false,
+        "frames": 3600,
+        "geometryLightHash": "a9f2e2cf994fe68515835715ab463053054a9cad50a7c7b666fbe7acc9b4a87d",
+        "gpuComplete": true,
+        "initializationMs": 57.001833000000005,
+        "presented": 0,
+        "presentedFps": null,
+        "serial": true,
+        "submitAndWaitMs": {
+          "count": 3600,
+          "max": 30.782917,
+          "over833": 122,
+          "p50": 1.228875,
+          "p95": 6.7078750000000005,
+          "p99": 13.373625
+        },
+        "timestampError": null,
+        "timestampStatus": [
+          3720,
+          3720,
+          0,
+          0,
+          0
+        ],
+        "uploadBytes": 23158260,
+        "uploadCpuMs": 6.890917,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "voxelGpuMs": {
+          "count": 3600,
+          "max": 5.5265,
+          "over833": 0,
+          "p50": 0.289458,
+          "p95": 2.285375,
+          "p99": 4.031416
+        },
+        "warmup": 120
+      },
+      "quads": 665529,
+      "radius": 8,
+      "residentChunks": 1083,
+      "residentVoxels": 35487744,
+      "seed": 19,
+      "visibleChunks": 289,
+      "verifiedChunks": 289
+    },
+    {
+      "run": 3,
+      "build": "baseline",
+      "sha256": "744fe43520a60581ed40a66f6faf3cd05564959103a7a8a327fea1c85d3b8237",
+      "p99Within833": false,
+      "center": [
+        0,
+        0
+      ],
+      "commits": 0,
+      "dirty": true,
+      "editedChunks": 0,
+      "file": null,
+      "lightBytes": 9469952,
+      "profile": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "chunkBufferBytes": 37765120,
+        "deviceType": "IntegratedGpu",
+        "displayClock": false,
+        "frames": 3600,
+        "geometryLightHash": "a9f2e2cf994fe68515835715ab463053054a9cad50a7c7b666fbe7acc9b4a87d",
+        "gpuComplete": true,
+        "initializationMs": 93.406792,
+        "presented": 0,
+        "presentedFps": null,
+        "serial": true,
+        "submitAndWaitMs": {
+          "count": 3600,
+          "max": 71.327875,
+          "over833": 368,
+          "p50": 1.4854589999999999,
+          "p95": 12.806916999999999,
+          "p99": 20.371958
+        },
+        "timestampError": null,
+        "timestampStatus": [
+          3720,
+          3720,
+          0,
+          0,
+          0
+        ],
+        "uploadBytes": 23158260,
+        "uploadCpuMs": 23.997999999999998,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "voxelGpuMs": {
+          "count": 3600,
+          "max": 6.356958,
+          "over833": 0,
+          "p50": 0.29,
+          "p95": 2.201083,
+          "p99": 3.869208
+        },
+        "warmup": 120
+      },
+      "quads": 665529,
+      "radius": 8,
+      "residentChunks": 1083,
+      "residentVoxels": 35487744,
+      "seed": 19,
+      "visibleChunks": 289,
+      "verifiedChunks": 289
+    },
+    {
+      "run": 3,
+      "build": "candidate",
+      "sha256": "02ad0f6a0ba7b5572832e0dde42a73dc2f85b6f017192179cfe92b86d2313536",
+      "p99Within833": true,
+      "center": [
+        0,
+        0
+      ],
+      "commits": 0,
+      "dirty": true,
+      "editedChunks": 0,
+      "file": null,
+      "lightBytes": 9469952,
+      "profile": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "chunkBufferBytes": 37765120,
+        "deviceType": "IntegratedGpu",
+        "displayClock": false,
+        "elapsedMs": 5114.419083,
+        "frames": 3600,
+        "geometryLightHash": "a9f2e2cf994fe68515835715ab463053054a9cad50a7c7b666fbe7acc9b4a87d",
+        "gpuComplete": true,
+        "initializationMs": 69.643208,
+        "offscreenFps": 703.8922586469632,
+        "overview": false,
+        "presented": 0,
+        "presentedFps": null,
+        "serial": true,
+        "submitAndWaitMs": {
+          "count": 3600,
+          "max": 44.804207999999996,
+          "over833": 35,
+          "p50": 0.773041,
+          "p95": 4.670040999999999,
+          "p99": 8.162709000000001
+        },
+        "timestampError": null,
+        "timestampStatus": [
+          3720,
+          3720,
+          0,
+          0,
+          0
+        ],
+        "uploadBytes": 23158260,
+        "uploadCpuMs": 26.064958,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "voxelGpuMs": {
+          "count": 3600,
+          "max": 6.101416,
+          "over833": 0,
+          "p50": 0.255167,
+          "p95": 1.897666,
+          "p99": 3.83325
+        },
+        "warmup": 120
+      },
+      "quads": 665529,
+      "radius": 8,
+      "residentChunks": 1083,
+      "residentVoxels": 35487744,
+      "seed": 19,
+      "visibleChunks": 289,
+      "verifiedChunks": 289
+    },
+    {
+      "run": 4,
+      "build": "candidate",
+      "sha256": "02ad0f6a0ba7b5572832e0dde42a73dc2f85b6f017192179cfe92b86d2313536",
+      "p99Within833": false,
+      "center": [
+        0,
+        0
+      ],
+      "commits": 0,
+      "dirty": true,
+      "editedChunks": 0,
+      "file": null,
+      "lightBytes": 9469952,
+      "profile": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "chunkBufferBytes": 37765120,
+        "deviceType": "IntegratedGpu",
+        "displayClock": false,
+        "elapsedMs": 5758.5625,
+        "frames": 3600,
+        "geometryLightHash": "a9f2e2cf994fe68515835715ab463053054a9cad50a7c7b666fbe7acc9b4a87d",
+        "gpuComplete": true,
+        "initializationMs": 55.737458,
+        "offscreenFps": 625.1560176693403,
+        "overview": false,
+        "presented": 0,
+        "presentedFps": null,
+        "serial": true,
+        "submitAndWaitMs": {
+          "count": 3600,
+          "max": 18.412083,
+          "over833": 43,
+          "p50": 0.988,
+          "p95": 4.801,
+          "p99": 8.481125
+        },
+        "timestampError": null,
+        "timestampStatus": [
+          3720,
+          3720,
+          0,
+          0,
+          0
+        ],
+        "uploadBytes": 23158260,
+        "uploadCpuMs": 7.2965,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "voxelGpuMs": {
+          "count": 3600,
+          "max": 5.749583,
+          "over833": 0,
+          "p50": 0.287584,
+          "p95": 2.079542,
+          "p99": 3.853375
+        },
+        "warmup": 120
+      },
+      "quads": 665529,
+      "radius": 8,
+      "residentChunks": 1083,
+      "residentVoxels": 35487744,
+      "seed": 19,
+      "visibleChunks": 289,
+      "verifiedChunks": 289
+    },
+    {
+      "run": 4,
+      "build": "baseline",
+      "sha256": "744fe43520a60581ed40a66f6faf3cd05564959103a7a8a327fea1c85d3b8237",
+      "p99Within833": true,
+      "center": [
+        0,
+        0
+      ],
+      "commits": 0,
+      "dirty": true,
+      "editedChunks": 0,
+      "file": null,
+      "lightBytes": 9469952,
+      "profile": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "chunkBufferBytes": 37765120,
+        "deviceType": "IntegratedGpu",
+        "displayClock": false,
+        "frames": 3600,
+        "geometryLightHash": "a9f2e2cf994fe68515835715ab463053054a9cad50a7c7b666fbe7acc9b4a87d",
+        "gpuComplete": true,
+        "initializationMs": 42.614,
+        "presented": 0,
+        "presentedFps": null,
+        "serial": true,
+        "submitAndWaitMs": {
+          "count": 3600,
+          "max": 19.410625,
+          "over833": 7,
+          "p50": 1.0667090000000001,
+          "p95": 4.149500000000001,
+          "p99": 5.611167
+        },
+        "timestampError": null,
+        "timestampStatus": [
+          3720,
+          3720,
+          0,
+          0,
+          0
+        ],
+        "uploadBytes": 23158260,
+        "uploadCpuMs": 5.105583,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "voxelGpuMs": {
+          "count": 3600,
+          "max": 6.272292,
+          "over833": 0,
+          "p50": 0.289,
+          "p95": 2.882916,
+          "p99": 4.356
+        },
+        "warmup": 120
+      },
+      "quads": 665529,
+      "radius": 8,
+      "residentChunks": 1083,
+      "residentVoxels": 35487744,
+      "seed": 19,
+      "visibleChunks": 289,
+      "verifiedChunks": 289
+    }
+  ],
+  "serial": [
+    {
+      "run": 1,
+      "build": "candidate",
+      "sha256": "02ad0f6a0ba7b5572832e0dde42a73dc2f85b6f017192179cfe92b86d2313536",
+      "p99Within833": false,
+      "center": [
+        0,
+        0
+      ],
+      "commits": 0,
+      "dirty": true,
+      "editedChunks": 0,
+      "file": null,
+      "lightBytes": 9469952,
+      "profile": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "chunkBufferBytes": 37765120,
+        "deviceType": "IntegratedGpu",
+        "displayClock": false,
+        "elapsedMs": 17623.974707999998,
+        "frames": 3600,
+        "geometryLightHash": "a9f2e2cf994fe68515835715ab463053054a9cad50a7c7b666fbe7acc9b4a87d",
+        "gpuComplete": true,
+        "initializationMs": 62.791875,
+        "offscreenFps": 204.26720190229634,
+        "overview": true,
+        "presented": 0,
+        "presentedFps": null,
+        "serial": true,
+        "submitAndWaitMs": {
+          "count": 3600,
+          "max": 348.329417,
+          "over833": 388,
+          "p50": 3.183375,
+          "p95": 12.992833000000001,
+          "p99": 26.047708
+        },
+        "timestampError": null,
+        "timestampStatus": [
+          3720,
+          3720,
+          0,
+          0,
+          0
+        ],
+        "uploadBytes": 23158260,
+        "uploadCpuMs": 6.654834,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "voxelGpuMs": {
+          "count": 3600,
+          "max": 22.399625,
+          "over833": 42,
+          "p50": 2.165667,
+          "p95": 4.917375,
+          "p99": 8.558
+        },
+        "warmup": 120
+      },
+      "quads": 665529,
+      "radius": 8,
+      "residentChunks": 1083,
+      "residentVoxels": 35487744,
+      "seed": 19,
+      "visibleChunks": 289,
+      "verifiedChunks": 289
+    },
+    {
+      "run": 2,
+      "build": "candidate",
+      "sha256": "02ad0f6a0ba7b5572832e0dde42a73dc2f85b6f017192179cfe92b86d2313536",
+      "p99Within833": false,
+      "center": [
+        0,
+        0
+      ],
+      "commits": 0,
+      "dirty": true,
+      "editedChunks": 0,
+      "file": null,
+      "lightBytes": 9469952,
+      "profile": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "chunkBufferBytes": 37765120,
+        "deviceType": "IntegratedGpu",
+        "displayClock": false,
+        "elapsedMs": 14436.655042,
+        "frames": 3600,
+        "geometryLightHash": "a9f2e2cf994fe68515835715ab463053054a9cad50a7c7b666fbe7acc9b4a87d",
+        "gpuComplete": true,
+        "initializationMs": 69.99954199999999,
+        "offscreenFps": 249.36524350873938,
+        "overview": true,
+        "presented": 0,
+        "presentedFps": null,
+        "serial": true,
+        "submitAndWaitMs": {
+          "count": 3600,
+          "max": 52.462500000000006,
+          "over833": 295,
+          "p50": 2.9387499999999998,
+          "p95": 10.711541,
+          "p99": 17.919375000000002
+        },
+        "timestampError": null,
+        "timestampStatus": [
+          3720,
+          3720,
+          0,
+          0,
+          0
+        ],
+        "uploadBytes": 23158260,
+        "uploadCpuMs": 8.711666999999998,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "voxelGpuMs": {
+          "count": 3600,
+          "max": 15.9135,
+          "over833": 49,
+          "p50": 1.739542,
+          "p95": 5.579125,
+          "p99": 8.692958
+        },
+        "warmup": 120
+      },
+      "quads": 665529,
+      "radius": 8,
+      "residentChunks": 1083,
+      "residentVoxels": 35487744,
+      "seed": 19,
+      "visibleChunks": 289,
+      "verifiedChunks": 289
+    },
+    {
+      "run": 3,
+      "build": "candidate",
+      "sha256": "02ad0f6a0ba7b5572832e0dde42a73dc2f85b6f017192179cfe92b86d2313536",
+      "p99Within833": false,
+      "center": [
+        0,
+        0
+      ],
+      "commits": 0,
+      "dirty": true,
+      "editedChunks": 0,
+      "file": null,
+      "lightBytes": 9469952,
+      "profile": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "chunkBufferBytes": 37765120,
+        "deviceType": "IntegratedGpu",
+        "displayClock": false,
+        "elapsedMs": 15519.295790999999,
+        "frames": 3600,
+        "geometryLightHash": "a9f2e2cf994fe68515835715ab463053054a9cad50a7c7b666fbe7acc9b4a87d",
+        "gpuComplete": true,
+        "initializationMs": 213.344625,
+        "offscreenFps": 231.96928832864464,
+        "overview": true,
+        "presented": 0,
+        "presentedFps": null,
+        "serial": true,
+        "submitAndWaitMs": {
+          "count": 3600,
+          "max": 196.848666,
+          "over833": 271,
+          "p50": 3.240875,
+          "p95": 10.135666,
+          "p99": 18.931334
+        },
+        "timestampError": null,
+        "timestampStatus": [
+          3720,
+          3720,
+          0,
+          0,
+          0
+        ],
+        "uploadBytes": 23158260,
+        "uploadCpuMs": 10.574,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "voxelGpuMs": {
+          "count": 3600,
+          "max": 15.160333,
+          "over833": 30,
+          "p50": 2.275208,
+          "p95": 5.546584,
+          "p99": 7.696792
+        },
+        "warmup": 120
+      },
+      "quads": 665529,
+      "radius": 8,
+      "residentChunks": 1083,
+      "residentVoxels": 35487744,
+      "seed": 19,
+      "visibleChunks": 289,
+      "verifiedChunks": 289
+    }
+  ],
+  "p": [
+    {
+      "run": 1,
+      "build": "candidate",
+      "sha256": "10454a6bb0f2420be746cf989623138f36f183abf3769a9d12c46a1b24c885fa",
+      "p99Within833": true,
+      "center": [
+        0,
+        0
+      ],
+      "commits": 0,
+      "dirty": true,
+      "editedChunks": 0,
+      "file": null,
+      "lightBytes": 9469952,
+      "profile": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "chunkBufferBytes": 37765120,
+        "completionIntervalMs": {
+          "count": 3600,
+          "max": 14.210708,
+          "over833": 2,
+          "p50": 1.3111659999999998,
+          "p95": 2.958917,
+          "p99": 3.674417
+        },
+        "deviceType": "IntegratedGpu",
+        "displayClock": false,
+        "elapsedMs": 5978.470916,
+        "frames": 3600,
+        "geometryLightHash": "a9f2e2cf994fe68515835715ab463053054a9cad50a7c7b666fbe7acc9b4a87d",
+        "gpuComplete": true,
+        "initializationMs": 56.482917,
+        "offscreenFps": 602.160661242899,
+        "overview": true,
+        "presented": 0,
+        "presentedFps": null,
+        "serial": false,
+        "submitAndWaitMs": {
+          "count": 3600,
+          "max": 17.151875,
+          "over833": 4,
+          "p50": 3.3792079999999998,
+          "p95": 4.690958,
+          "p99": 5.6124160000000005
+        },
+        "timestampError": null,
+        "timestampStatus": [
+          3720,
+          3720,
+          0,
+          0,
+          0
+        ],
+        "uploadBytes": 23158260,
+        "uploadCpuMs": 6.59875,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "voxelGpuMs": {
+          "count": 3600,
+          "max": 13.588333,
+          "over833": 3,
+          "p50": 1.452959,
+          "p95": 3.267583,
+          "p99": 3.478084
+        },
+        "warmup": 120
+      },
+      "quads": 665529,
+      "radius": 8,
+      "residentChunks": 1083,
+      "residentVoxels": 35487744,
+      "seed": 19,
+      "visibleChunks": 289,
+      "verifiedChunks": 289
+    },
+    {
+      "run": 2,
+      "build": "candidate",
+      "sha256": "10454a6bb0f2420be746cf989623138f36f183abf3769a9d12c46a1b24c885fa",
+      "p99Within833": true,
+      "center": [
+        0,
+        0
+      ],
+      "commits": 0,
+      "dirty": true,
+      "editedChunks": 0,
+      "file": null,
+      "lightBytes": 9469952,
+      "profile": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "chunkBufferBytes": 37765120,
+        "completionIntervalMs": {
+          "count": 3600,
+          "max": 15.407709,
+          "over833": 3,
+          "p50": 1.318125,
+          "p95": 3.226083,
+          "p99": 3.693208
+        },
+        "deviceType": "IntegratedGpu",
+        "displayClock": false,
+        "elapsedMs": 6042.321291,
+        "frames": 3600,
+        "geometryLightHash": "a9f2e2cf994fe68515835715ab463053054a9cad50a7c7b666fbe7acc9b4a87d",
+        "gpuComplete": true,
+        "initializationMs": 82.221958,
+        "offscreenFps": 595.7975133434526,
+        "overview": true,
+        "presented": 0,
+        "presentedFps": null,
+        "serial": false,
+        "submitAndWaitMs": {
+          "count": 3600,
+          "max": 16.619417000000002,
+          "over833": 6,
+          "p50": 3.4194999999999998,
+          "p95": 4.709375,
+          "p99": 5.693290999999999
+        },
+        "timestampError": null,
+        "timestampStatus": [
+          3720,
+          3720,
+          0,
+          0,
+          0
+        ],
+        "uploadBytes": 23158260,
+        "uploadCpuMs": 6.891083,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "voxelGpuMs": {
+          "count": 3600,
+          "max": 4.590208,
+          "over833": 0,
+          "p50": 1.458333,
+          "p95": 3.395333,
+          "p99": 3.486084
+        },
+        "warmup": 120
+      },
+      "quads": 665529,
+      "radius": 8,
+      "residentChunks": 1083,
+      "residentVoxels": 35487744,
+      "seed": 19,
+      "visibleChunks": 289,
+      "verifiedChunks": 289
+    },
+    {
+      "run": 3,
+      "build": "candidate",
+      "sha256": "10454a6bb0f2420be746cf989623138f36f183abf3769a9d12c46a1b24c885fa",
+      "p99Within833": true,
+      "center": [
+        0,
+        0
+      ],
+      "commits": 0,
+      "dirty": true,
+      "editedChunks": 0,
+      "file": null,
+      "lightBytes": 9469952,
+      "profile": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "chunkBufferBytes": 37765120,
+        "completionIntervalMs": {
+          "count": 3600,
+          "max": 7.720584,
+          "over833": 0,
+          "p50": 1.307541,
+          "p95": 2.9932909999999997,
+          "p99": 3.583125
+        },
+        "deviceType": "IntegratedGpu",
+        "displayClock": false,
+        "elapsedMs": 6006.762084,
+        "frames": 3600,
+        "geometryLightHash": "a9f2e2cf994fe68515835715ab463053054a9cad50a7c7b666fbe7acc9b4a87d",
+        "gpuComplete": true,
+        "initializationMs": 62.282334,
+        "offscreenFps": 599.3245528384074,
+        "overview": true,
+        "presented": 0,
+        "presentedFps": null,
+        "serial": false,
+        "submitAndWaitMs": {
+          "count": 3600,
+          "max": 9.438749999999999,
+          "over833": 3,
+          "p50": 3.429041,
+          "p95": 4.704125,
+          "p99": 5.625417
+        },
+        "timestampError": null,
+        "timestampStatus": [
+          3720,
+          3720,
+          0,
+          0,
+          0
+        ],
+        "uploadBytes": 23158260,
+        "uploadCpuMs": 7.358207999999999,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "voxelGpuMs": {
+          "count": 3600,
+          "max": 5.462875,
+          "over833": 0,
+          "p50": 1.450167,
+          "p95": 3.3275,
+          "p99": 3.481834
+        },
+        "warmup": 120
+      },
+      "quads": 665529,
+      "radius": 8,
+      "residentChunks": 1083,
+      "residentVoxels": 35487744,
+      "seed": 19,
+      "visibleChunks": 289,
+      "verifiedChunks": 289
+    }
+  ]
+}

@@ -1,0 +1,816 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "studio-rig",
+      "parent": null,
+      "name": "CeilingRig",
+      "active": true,
+      "translation": [
+        0,
+        4.23,
+        -0.2
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.light.v1": {
+          "direction": [
+            -0.43,
+            0.68,
+            0.72
+          ],
+          "intensity": 1.13
+        },
+        "editor.camera.v1": {
+          "legacy": false,
+          "perspective": true,
+          "target": [
+            0,
+            1.43,
+            0
+          ],
+          "distance": 5.25,
+          "yaw": 0.17,
+          "pitch": 0.16
+        },
+        "game.audio-listener.v1": {},
+        "game.audio-bus.v1": {
+          "bus": 0,
+          "gain": 0.62
+        }
+      }
+    },
+    {
+      "id": "floor",
+      "parent": null,
+      "name": "Arc Gallery",
+      "active": true,
+      "translation": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "gallery",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        }
+      }
+    },
+    {
+      "id": "turntable",
+      "parent": null,
+      "name": "DisplayTurntable",
+      "active": true,
+      "translation": [
+        0,
+        0.328,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "plinth",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.angular-motion.v1": {
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "radians_per_second": 0.38
+        },
+        "game.audio-source.v1": {
+          "asset": "studio-chime",
+          "bus": 0,
+          "gain": 0.28,
+          "looping": true,
+          "spatial": true,
+          "near": 1.4,
+          "far": 14.0
+        }
+      }
+    },
+    {
+      "id": "pendant-lamp",
+      "parent": null,
+      "name": "SuspendedPendantLamp",
+      "active": true,
+      "translation": [
+        0.13,
+        3.14,
+        -0.2
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "pendant",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.physics-joint.v1": {
+          "target": "studio-rig",
+          "target_anchor": [
+            0.0,
+            -0.1,
+            0.0
+          ],
+          "local_anchor": [
+            0.0,
+            0.1,
+            0.0
+          ],
+          "kind": {
+            "type": "distance_spring",
+            "rest_length": 0.85,
+            "stiffness": 28.0,
+            "damping": 4.5
+          }
+        }
+      }
+    },
+    {
+      "id": "sculpture",
+      "parent": "turntable",
+      "name": "Amber Seed",
+      "active": true,
+      "translation": [
+        0,
+        1.27,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        0.255,
+        0.255,
+        0.255
+      ],
+      "components": {
+        "editor.model.v1": "sculpture-mesh",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            0.6444279,
+            0.1878309,
+            1
+          ],
+          "lit": true
+        },
+        "game.angular-motion.v1": {
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "radians_per_second": -0.82
+        }
+      }
+    },
+    {
+      "id": "jade-loop",
+      "parent": "turntable",
+      "name": "Trefoil / Jade",
+      "active": true,
+      "translation": [
+        0,
+        1.28,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "trefoil",
+        "editor.material.v1": {
+          "tint": [
+            0.0241505,
+            0.9385783,
+            0.6939078,
+            1
+          ],
+          "lit": true
+        },
+        "game.group.v1": "jade"
+      }
+    },
+    {
+      "id": "jade-select",
+      "parent": null,
+      "name": "Jade Select",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.275,
+            0.8777778
+          ],
+          "size": [
+            0.1416667,
+            0.0777778
+          ],
+          "color": [
+            0.010336,
+            0.0629958,
+            0.0578198,
+            1
+          ],
+          "layer": 4,
+          "enabled": true,
+          "action": "voxy.scene.switch",
+          "text": {
+            "font": "interface",
+            "content": "JADE",
+            "size": 16,
+            "color": [
+              0.5209651,
+              1.0,
+              0.8878815,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        },
+        "game.switch.v1": {
+          "enable": [
+            "jade"
+          ],
+          "disable": [
+            "copper",
+            "pearl"
+          ]
+        }
+      }
+    },
+    {
+      "id": "jade-indicator",
+      "parent": null,
+      "name": "Jade Indicator",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.275,
+            0.9555556
+          ],
+          "size": [
+            0.1416667,
+            0.0074074
+          ],
+          "color": [
+            0.0241505,
+            0.9385783,
+            0.6939078,
+            1
+          ],
+          "layer": 3,
+          "enabled": true
+        },
+        "game.group.v1": "jade"
+      }
+    },
+    {
+      "id": "copper-loop",
+      "parent": "turntable",
+      "name": "Trefoil / Copper",
+      "active": false,
+      "translation": [
+        0,
+        1.28,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "trefoil",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            0.3277269,
+            0.0865058,
+            1
+          ],
+          "lit": true
+        },
+        "game.group.v1": "copper"
+      }
+    },
+    {
+      "id": "copper-select",
+      "parent": null,
+      "name": "Copper Select",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.4291667,
+            0.8777778
+          ],
+          "size": [
+            0.1416667,
+            0.0777778
+          ],
+          "color": [
+            0.2581849,
+            0.0528598,
+            0.0185007,
+            1
+          ],
+          "layer": 4,
+          "enabled": true,
+          "action": "voxy.scene.switch",
+          "text": {
+            "font": "interface",
+            "content": "COPPER",
+            "size": 16,
+            "color": [
+              1.0,
+              0.7757876,
+              0.4451456,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        },
+        "game.switch.v1": {
+          "enable": [
+            "copper"
+          ],
+          "disable": [
+            "jade",
+            "pearl"
+          ]
+        }
+      }
+    },
+    {
+      "id": "copper-indicator",
+      "parent": null,
+      "name": "Copper Indicator",
+      "active": false,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.4291667,
+            0.9555556
+          ],
+          "size": [
+            0.1416667,
+            0.0074074
+          ],
+          "color": [
+            1.0,
+            0.3277269,
+            0.0865058,
+            1
+          ],
+          "layer": 3,
+          "enabled": true
+        },
+        "game.group.v1": "copper"
+      }
+    },
+    {
+      "id": "pearl-loop",
+      "parent": "turntable",
+      "name": "Trefoil / Pearl",
+      "active": false,
+      "translation": [
+        0,
+        1.28,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "trefoil",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            0.9473714,
+            0.7530329,
+            1
+          ],
+          "lit": true
+        },
+        "game.group.v1": "pearl"
+      }
+    },
+    {
+      "id": "pearl-select",
+      "parent": null,
+      "name": "Pearl Select",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.5833333,
+            0.8777778
+          ],
+          "size": [
+            0.1416667,
+            0.0777778
+          ],
+          "color": [
+            1.0,
+            0.8468489,
+            0.630781,
+            1
+          ],
+          "layer": 4,
+          "enabled": true,
+          "action": "voxy.scene.switch",
+          "text": {
+            "font": "interface",
+            "content": "PEARL",
+            "size": 16,
+            "color": [
+              0.0395435,
+              0.021228,
+              0.0231519,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        },
+        "game.switch.v1": {
+          "enable": [
+            "pearl"
+          ],
+          "disable": [
+            "jade",
+            "copper"
+          ]
+        }
+      }
+    },
+    {
+      "id": "pearl-indicator",
+      "parent": null,
+      "name": "Pearl Indicator",
+      "active": false,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.5833333,
+            0.9555556
+          ],
+          "size": [
+            0.1416667,
+            0.0074074
+          ],
+          "color": [
+            1.0,
+            0.9473714,
+            0.7530329,
+            1
+          ],
+          "layer": 3,
+          "enabled": true
+        },
+        "game.group.v1": "pearl"
+      }
+    },
+    {
+      "id": "ui-closeup-btn",
+      "parent": null,
+      "name": "InspectCloseupButton",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.0208333,
+            0.0333333
+          ],
+          "size": [
+            0.1510417,
+            0.0666667
+          ],
+          "color": [
+            0.0185007,
+            0.0129745,
+            0.0152062,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "action": "voxy.scene.load:closeup.scene.json",
+          "text": {
+            "font": "interface",
+            "content": "DETAIL   >",
+            "size": 15,
+            "color": [
+              1.0,
+              0.730483,
+              0.3515932,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        }
+      }
+    },
+    {
+      "id": "ui-welcome-banner",
+      "parent": null,
+      "name": "WelcomeBanner",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.6791667,
+            0.0333333
+          ],
+          "size": [
+            0.3,
+            0.0666667
+          ],
+          "color": [
+            0.0319026,
+            0.021228,
+            0.021228,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "action": "voxy.ui.hide",
+          "text": {
+            "font": "interface",
+            "content": "TREFOIL    /    MATERIAL STUDY     X",
+            "size": 14,
+            "color": [
+              1.0,
+              0.7913758,
+              0.4910032,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        }
+      }
+    }
+  ],
+  "instances": []
+}

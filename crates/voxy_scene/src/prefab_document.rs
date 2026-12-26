@@ -33,6 +33,8 @@ pub struct ObjectOverride {
     pub name: Option<String>,
     pub active: Option<bool>,
     pub translation: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precise_translation_bits: Option<[u64; 3]>,
     pub rotation: Option<[f32; 4]>,
     pub scale: Option<[f32; 3]>,
     /// Some replaces/adds a registered component; None removes it.
@@ -60,6 +62,12 @@ impl ObjectOverride {
         }
         if let Some(value) = self.translation {
             object.translation = value;
+            object.precise_translation_bits = self.precise_translation_bits;
+            object.checked_precise_translation()?;
+        } else if self.precise_translation_bits.is_some() {
+            return Err(invalid(
+                "precise translation override requires a translation",
+            ));
         }
         if let Some(value) = self.rotation {
             object.rotation = value;
@@ -308,7 +316,7 @@ impl<F: FnMut(&str) -> Result<PrefabSceneDocument, DocumentError>> Expansion<'_,
     }
 
     fn expand(&mut self, source: &PrefabSceneDocument) -> Result<Vec<SceneObject>, DocumentError> {
-        if source.version != 1 {
+        if source.version != PrefabSceneDocument::CURRENT_VERSION {
             return Err(invalid("unsupported prefab scene version"));
         }
         if source.objects.len() > self.limits.max_objects {
@@ -363,6 +371,52 @@ impl<F: FnMut(&str) -> Result<PrefabSceneDocument, DocumentError>> Expansion<'_,
     }
 }
 impl PrefabSceneDocument {
+    pub const MIN_SUPPORTED_VERSION: u32 = 1;
+    pub const CURRENT_VERSION: u32 = 1;
+
+    /// Parses, upgrades document envelope version, and migrates component payloads and instance overrides.
+    /// # Errors
+    /// Rejects unsupported versions, missing migration steps, conflicting overrides, or invalid JSON.
+    pub fn from_json_migrated(
+        text: &str,
+        registry: &ComponentRegistry,
+    ) -> Result<(Self, crate::SceneMigrationReport), DocumentError> {
+        Self::from_json_migrated_with_chain(
+            text,
+            registry,
+            &crate::DocumentMigrationChain::prefab_builtin(),
+        )
+    }
+
+    /// Parses, upgrades with a caller-supplied document migration chain, and migrates component payloads and overrides.
+    /// # Errors
+    /// Rejects unsupported versions, missing migration steps, conflicting overrides, or invalid JSON.
+    pub fn from_json_migrated_with_chain(
+        text: &str,
+        registry: &ComponentRegistry,
+        chain: &crate::DocumentMigrationChain,
+    ) -> Result<(Self, crate::SceneMigrationReport), DocumentError> {
+        let (raw, original_version, target_version) = chain.upgrade_json(text)?;
+        let mut doc: Self = serde_json::from_value(raw)?;
+        let mut migrated_components = 0usize;
+        for object in &mut doc.objects {
+            migrated_components += registry.migrate_component_map(&mut object.components)?;
+        }
+        for instance in &mut doc.instances {
+            for override_entry in instance.overrides.values_mut() {
+                migrated_components += registry.migrate_override_components(override_entry)?;
+            }
+        }
+        Ok((
+            doc,
+            crate::SceneMigrationReport {
+                original_version,
+                target_version,
+                migrated_components,
+            },
+        ))
+    }
+
     /// Source revisions are resolved by the caller's existing asset pipeline.
     /// The caller must keep observations/revision validation around publication.
     /// # Errors
@@ -417,6 +471,19 @@ pub fn read_prefab_scene_file(
     let text = crate::file::read_text(path, max_bytes)?;
     serde_json::from_str(&text).map_err(|error| DocumentError::from(error).into())
 }
+
+/// Reads and migrates a prefab authoring composition without modifying disk files.
+/// # Errors
+/// Reports quotas, IO, migration errors, and malformed/unknown JSON fields.
+pub fn read_prefab_scene_file_migrated(
+    path: &std::path::Path,
+    max_bytes: usize,
+    registry: &ComponentRegistry,
+) -> Result<(PrefabSceneDocument, crate::SceneMigrationReport), crate::SceneFileError> {
+    let text = crate::file::read_text(path, max_bytes)?;
+    PrefabSceneDocument::from_json_migrated(&text, registry).map_err(Into::into)
+}
+
 /// Validates the full dependency expansion before atomic authoring-file replacement.
 /// Instance links and overrides are saved intact, rather than baking the flat graph.
 /// # Errors
@@ -430,6 +497,13 @@ pub fn save_prefab_scene_file(
     max_bytes: usize,
     resolve: impl FnMut(&str) -> Result<PrefabSceneDocument, DocumentError>,
 ) -> Result<(), crate::SceneFileError> {
+    if document.version != PrefabSceneDocument::CURRENT_VERSION {
+        return Err(DocumentError::Invalid(format!(
+            "refusing to save unmigrated prefab version {}",
+            document.version
+        ))
+        .into());
+    }
     let text = serde_json::to_string_pretty(document).map_err(DocumentError::from)?;
     if text.len() > max_bytes {
         return Err(crate::SceneFileError::TooLarge);
@@ -475,7 +549,10 @@ impl PrefabSceneDocument {
     /// Rejects invalid edited documents, malformed derived IDs and reference
     /// codecs unable to reverse instance links. Final expansion validates topology.
     // Authoring changes are exact; a tolerance would silently discard small edits.
-    #[allow(clippy::float_cmp)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn capture_edits(
         &self,
         baseline: &SceneDocument,
@@ -547,8 +624,11 @@ impl PrefabSceneDocument {
                 if old.active != new.active {
                     overrides.active = Some(new.active);
                 }
-                if old.translation != new.translation {
+                if old.translation != new.translation
+                    || old.precise_translation_bits != new.precise_translation_bits
+                {
                     overrides.translation = Some(new.translation);
+                    overrides.precise_translation_bits = new.precise_translation_bits;
                 }
                 if old.rotation != new.rotation {
                     overrides.rotation = Some(new.rotation);
@@ -693,5 +773,206 @@ impl PrefabSceneDocument {
             .cloned()
             .collect();
         Ok(result)
+    }
+}
+
+/// Detects whether internal (non-external) `ParentOverride` links within an instance override map form a cycle.
+#[must_use]
+pub fn has_parent_override_cycle(overrides: &BTreeMap<ObjectId, ObjectOverride>) -> bool {
+    for start in overrides.keys() {
+        let mut current = start;
+        let mut steps = 0usize;
+        while let Some(ov) = overrides.get(current) {
+            let Some(parent_ov) = &ov.parent else {
+                break;
+            };
+            if parent_ov.external {
+                break;
+            }
+            let Some(next) = &parent_ov.parent else {
+                break;
+            };
+            if next == start {
+                return true;
+            }
+            current = next;
+            steps += 1;
+            if steps > overrides.len() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+impl PrefabSceneDocument {
+    /// Applies a host `PrefabInstance`'s overrides back into this prefab asset while
+    /// preserving any nested `PrefabInstance` links inside `self` and retaining external
+    /// host-scene parent overrides (`ParentOverride { external: true, .. }`) for the instance.
+    ///
+    /// # Errors
+    /// Rejects stale target IDs, missing overridden components, cycles, or invalid transforms/codecs.
+    pub fn apply_instance_overrides(
+        &self,
+        overrides: &BTreeMap<ObjectId, ObjectOverride>,
+        registry: &ComponentRegistry,
+        limits: PrefabLimits,
+        capacity: usize,
+        mut resolve: impl FnMut(&str) -> Result<Self, DocumentError>,
+    ) -> Result<(Self, BTreeMap<ObjectId, ObjectOverride>), DocumentError> {
+        let baseline = self.instance_baseline(registry, limits, &mut resolve)?;
+        let mut expanded = self.expand(registry, limits, &mut resolve)?.document;
+        let known: BTreeSet<ObjectId> = expanded.objects.iter().map(|o| o.id.clone()).collect();
+
+        let mut applicable = BTreeMap::new();
+        let mut retained = BTreeMap::new();
+        for (target, ov) in overrides {
+            if !known.contains(target) {
+                return Err(invalid(format!(
+                    "missing prefab override target {}",
+                    target.0
+                )));
+            }
+            let mut to_apply = ov.clone();
+            if ov.parent.as_ref().is_some_and(|p| p.external) {
+                retained.insert(
+                    target.clone(),
+                    ObjectOverride {
+                        parent: ov.parent.clone(),
+                        ..ObjectOverride::default()
+                    },
+                );
+                to_apply.parent = None;
+            }
+            applicable.insert(target.clone(), to_apply);
+        }
+
+        expanded
+            .objects
+            .retain(|obj| !applicable.get(&obj.id).is_some_and(|ov| ov.deleted));
+        for obj in &mut expanded.objects {
+            if let Some(ov) = applicable.get(&obj.id) {
+                for (schema, val) in &ov.components {
+                    if val.is_none() && !obj.components.contains_key(schema) {
+                        return Err(invalid(format!("missing overridden component {schema}")));
+                    }
+                }
+                ov.apply(obj, registry)?;
+                if let Some(parent_ov) = &ov.parent {
+                    obj.parent.clone_from(&parent_ov.parent);
+                }
+            }
+        }
+
+        let updated = self.capture_edits(&baseline, &expanded, registry, capacity)?;
+        updated.expand(registry, limits, &mut resolve)?;
+        Ok((updated, retained))
+    }
+}
+
+#[cfg(test)]
+mod prefab_cycle_tests {
+    use super::*;
+
+    #[test]
+    fn detects_internal_parent_override_cycles_and_allows_external_or_dag() {
+        let mut overrides = BTreeMap::new();
+        overrides.insert(
+            ObjectId("a".into()),
+            ObjectOverride {
+                parent: Some(ParentOverride {
+                    external: false,
+                    parent: Some(ObjectId("b".into())),
+                }),
+                ..ObjectOverride::default()
+            },
+        );
+        overrides.insert(
+            ObjectId("b".into()),
+            ObjectOverride {
+                parent: Some(ParentOverride {
+                    external: false,
+                    parent: Some(ObjectId("a".into())),
+                }),
+                ..ObjectOverride::default()
+            },
+        );
+        assert!(has_parent_override_cycle(&overrides));
+
+        overrides.get_mut(&ObjectId("b".into())).unwrap().parent = Some(ParentOverride {
+            external: true,
+            parent: Some(ObjectId("a".into())),
+        });
+        assert!(!has_parent_override_cycle(&overrides));
+    }
+
+    #[test]
+    fn apply_instance_overrides_bakes_edits_preserves_nested_links_and_retains_external_parent() {
+        let mut registry = ComponentRegistry::default();
+        registry.register::<u32>("test.num.v1").unwrap();
+        let leaf: PrefabSceneDocument = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "objects": [{
+                "id": "leaf-node", "parent": null, "name": "Leaf", "active": true,
+                "translation": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0],
+                "components": { "test.num.v1": 1 }
+            }],
+            "instances": []
+        }))
+        .unwrap();
+        let composite: PrefabSceneDocument = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "objects": [{
+                "id": "root", "parent": null, "name": "Root", "active": true,
+                "translation": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0],
+                "components": { "test.num.v1": 10 }
+            }],
+            "instances": [{
+                "id": "sub", "asset": "leaf", "parent": "root", "overrides": {}
+            }]
+        }))
+        .unwrap();
+        let nested_leaf_id =
+            instance_object_id(&ObjectId("sub".into()), &ObjectId("leaf-node".into()));
+        let mut overrides = BTreeMap::new();
+        overrides.insert(
+            ObjectId("root".into()),
+            ObjectOverride {
+                name: Some("Updated Root".into()),
+                parent: Some(ParentOverride {
+                    parent: Some(ObjectId("host-anchor".into())),
+                    external: true,
+                }),
+                ..ObjectOverride::default()
+            },
+        );
+        overrides.insert(
+            nested_leaf_id,
+            ObjectOverride {
+                scale: Some([2.0, 2.0, 2.0]),
+                ..ObjectOverride::default()
+            },
+        );
+
+        let (updated, retained) = composite
+            .apply_instance_overrides(&overrides, &registry, PrefabLimits::default(), 64, |a| {
+                assert_eq!(a, "leaf");
+                Ok(leaf.clone())
+            })
+            .unwrap();
+        assert_eq!(updated.objects[0].name, "Updated Root");
+        assert!(updated.objects[0].parent.is_none());
+        assert_eq!(
+            updated.instances[0].overrides[&ObjectId("leaf-node".into())].scale,
+            Some([2.0, 2.0, 2.0])
+        );
+        assert_eq!(retained.len(), 1);
+        assert!(
+            retained[&ObjectId("root".into())]
+                .parent
+                .as_ref()
+                .unwrap()
+                .external
+        );
     }
 }

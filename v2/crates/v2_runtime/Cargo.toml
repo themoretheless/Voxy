@@ -1,0 +1,20 @@
+[package]
+name = "v2_runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wgpu.workspace = true
+winit.workspace = true
+pollster.workspace = true
+v2_math = { path = "../v2_math" }
+v2_ecs = { path = "../v2_ecs" }
+v2_audio = { path = "../v2_audio" }
+v2_world = { path = "../v2_world" }
+v2_physics = { path = "../v2_physics" }
+v2_ui = { path = "../v2_ui" }
+v2_render = { path = "../v2_render" }
+
+[lints]
+workspace = true

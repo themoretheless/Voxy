@@ -102,7 +102,15 @@ impl CudaGravityD3d12Graphics {
             timeout: None,
         })?;
         // SAFETY: Constructor checks LUID/node identity and graphics completion.
-        let mut mapping = unsafe { self.storage.import_cuda(&self.compute, 0, self.words) }?;
+        let mut mapping = match unsafe { self.storage.import_cuda(&self.compute, 0, self.words) } {
+            Ok(mapping) => mapping,
+            Err(err) => {
+                if self.compute.synchronize().is_ok() {
+                    self.graphics_ready = true;
+                }
+                return Err(err);
+            }
+        };
         let result = self.job.write_render_view(&mut mapping);
         mapping.release()?;
         // Drain CUDA even after import/conversion errors. CUDA writes do not

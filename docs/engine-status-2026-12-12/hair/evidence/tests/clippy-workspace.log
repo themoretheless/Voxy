@@ -1,0 +1,28 @@
+# command: cargo clippy --locked --workspace --all-targets -- -D warnings
+# cwd: /Users/themoretheless/Documents/Sources/voxy
+# utc: 2026-12-16T23:08:10Z
+# git head: 7636fcd2eddfafb9430d20d679d00b3610c88d91 (dirty=508)
+
+    Blocking waiting for file lock on build directory
+   Compiling wgpu-hal v30.0.1 (/Users/themoretheless/Documents/Sources/voxy/vendor/wgpu-hal)
+   Compiling wgpu v30.0.1 (/Users/themoretheless/Documents/Sources/voxy/vendor/wgpu)
+    Checking wgpu-core-deps-apple v30.0.1
+    Checking wgpu-core v30.0.1
+    Checking voxy_gpu_core v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_gpu_core)
+    Checking voxy_water v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_water)
+    Checking egui-wgpu v0.36.2
+    Checking voxy_render v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_render)
+    Checking voxy_cuda v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_cuda)
+    Checking voxy_gpu v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_gpu)
+    Checking voxy_model v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_model)
+    Checking voxy_scene_host v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_scene_host)
+    Checking voxy_shell v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_shell)
+    Checking voxy_model_runtime v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_model_runtime)
+    Checking voxy_demos v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_demos)
+    Checking voxy_web v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_web)
+    Checking voxy_native_player v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_native_player)
+    Checking voxy_editor v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_editor)
+    Checking voxy_app v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_app)
+    Checking voxy_ray_probe v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_ray_probe)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 30.32s
+EXIT=0

@@ -1,0 +1,3382 @@
+{
+  "sha256": {
+    "before": "7af8add15ac205b532a22e51afdf6e8d0cb1abe5029f6cb16d7c0ce5c55571ff",
+    "after": "8d53f38970aab8026fb97942a84f2a072d2e73583a9be19e0a6c94be467edae4"
+  },
+  "pairs": 6,
+  "games": {
+    "sky-relay": {
+      "samples": [
+        {
+          "before": {
+            "edit": {
+              "intervals": 120,
+              "submittedFpsX10": 600,
+              "submissionP99Us": 17866,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "play": {
+              "intervals": 120,
+              "submittedFpsX10": 600,
+              "submissionP99Us": 17100,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "viewport": [
+              2560,
+              1600
+            ],
+            "captures": {
+              "scene": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd",
+              "edit-profile": "b4ee2ac1aef984e218fea0272c7a10a145d2d862f2556d01fc9155d48a91a535",
+              "play": "39838792c08a6416384f76c81e1e20dfc3a8843dbde789cdc1feaa274a634d3d",
+              "play-profile": "ce063331c096f0320baae2acb0d05a99e48e991fa642c5b62124b6e7be16c223",
+              "stopped": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd"
+            },
+            "scene": "5a4cedf4b4fc3dda12dc34c808692a24fd4914580d00cf3ceafc4074ff763915",
+            "timings": {
+              "edit-control": {
+                "frame": 261,
+                "mean": {
+                  "assetIoPollUs": 17,
+                  "physicsMotionUs": 0,
+                  "animationUs": 2,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 9,
+                  "uiLayoutUs": 9,
+                  "renderSubmitUs": 306,
+                  "surfaceAcquireUs": 15553,
+                  "totalCpuUs": 15909
+                },
+                "p95": {
+                  "assetIoPollUs": 25,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 11,
+                  "uiLayoutUs": 11,
+                  "renderSubmitUs": 366,
+                  "surfaceAcquireUs": 16543,
+                  "totalCpuUs": 16879
+                },
+                "p99": {
+                  "assetIoPollUs": 29,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 14,
+                  "uiLayoutUs": 19,
+                  "renderSubmitUs": 380,
+                  "surfaceAcquireUs": 17535,
+                  "totalCpuUs": 17845
+                }
+              },
+              "edit-profile": {
+                "frame": 519,
+                "mean": {
+                  "assetIoPollUs": 17,
+                  "physicsMotionUs": 0,
+                  "animationUs": 2,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 9,
+                  "uiLayoutUs": 772,
+                  "renderSubmitUs": 295,
+                  "surfaceAcquireUs": 14785,
+                  "totalCpuUs": 15895
+                },
+                "p95": {
+                  "assetIoPollUs": 25,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 834,
+                  "renderSubmitUs": 356,
+                  "surfaceAcquireUs": 16249,
+                  "totalCpuUs": 17343
+                },
+                "p99": {
+                  "assetIoPollUs": 27,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 17,
+                  "uiLayoutUs": 860,
+                  "renderSubmitUs": 377,
+                  "surfaceAcquireUs": 17102,
+                  "totalCpuUs": 18179
+                }
+              },
+              "play-control": {
+                "frame": 767,
+                "mean": {
+                  "assetIoPollUs": 27,
+                  "physicsMotionUs": 68,
+                  "animationUs": 2,
+                  "triggersBehaviorsUs": 11,
+                  "audioUs": 46,
+                  "sceneExtractionUs": 8,
+                  "uiLayoutUs": 30,
+                  "renderSubmitUs": 304,
+                  "surfaceAcquireUs": 15323,
+                  "totalCpuUs": 15838
+                },
+                "p95": {
+                  "assetIoPollUs": 36,
+                  "physicsMotionUs": 102,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 18,
+                  "audioUs": 92,
+                  "sceneExtractionUs": 10,
+                  "uiLayoutUs": 36,
+                  "renderSubmitUs": 370,
+                  "surfaceAcquireUs": 16106,
+                  "totalCpuUs": 16598
+                },
+                "p99": {
+                  "assetIoPollUs": 42,
+                  "physicsMotionUs": 120,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 20,
+                  "audioUs": 107,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 43,
+                  "renderSubmitUs": 388,
+                  "surfaceAcquireUs": 16180,
+                  "totalCpuUs": 16675
+                }
+              },
+              "play-profile": {
+                "frame": 1027,
+                "mean": {
+                  "assetIoPollUs": 28,
+                  "physicsMotionUs": 68,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 11,
+                  "audioUs": 43,
+                  "sceneExtractionUs": 8,
+                  "uiLayoutUs": 360,
+                  "renderSubmitUs": 305,
+                  "surfaceAcquireUs": 15049,
+                  "totalCpuUs": 15895
+                },
+                "p95": {
+                  "assetIoPollUs": 41,
+                  "physicsMotionUs": 96,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 16,
+                  "audioUs": 77,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 426,
+                  "renderSubmitUs": 380,
+                  "surfaceAcquireUs": 15809,
+                  "totalCpuUs": 16634
+                },
+                "p99": {
+                  "assetIoPollUs": 45,
+                  "physicsMotionUs": 106,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 20,
+                  "audioUs": 79,
+                  "sceneExtractionUs": 15,
+                  "uiLayoutUs": 444,
+                  "renderSubmitUs": 400,
+                  "surfaceAcquireUs": 16083,
+                  "totalCpuUs": 16863
+                }
+              }
+            }
+          },
+          "after": {
+            "edit": {
+              "intervals": 120,
+              "submittedFpsX10": 600,
+              "submissionP99Us": 16998,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "play": {
+              "intervals": 120,
+              "submittedFpsX10": 355,
+              "submissionP99Us": 24502,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": null,
+              "displayP99Us": null,
+              "missing": 0,
+              "skipped": 3,
+              "invalid": 0
+            },
+            "viewport": [
+              2560,
+              1600
+            ],
+            "captures": {
+              "scene": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd",
+              "edit-profile": "d569775f5d1c6fdc4db2a0b8640bbca48f56aec9baed3be2b657d332258462eb",
+              "play": "98ef3eb9af2aa03d7a13447468c67c379617b16a16b0f043f2cc035a94b50365",
+              "play-profile": "8aba1741cc6a67b7be7105315b27323d5e870633b9afd1cd39a9b6bcfd967c21",
+              "stopped": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd"
+            },
+            "scene": "5a4cedf4b4fc3dda12dc34c808692a24fd4914580d00cf3ceafc4074ff763915",
+            "timings": {
+              "edit-control": {
+                "frame": 258,
+                "mean": {
+                  "assetIoPollUs": 18,
+                  "physicsMotionUs": 0,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 9,
+                  "uiLayoutUs": 9,
+                  "renderSubmitUs": 304,
+                  "surfaceAcquireUs": 15514,
+                  "totalCpuUs": 15870
+                },
+                "p95": {
+                  "assetIoPollUs": 25,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 12,
+                  "renderSubmitUs": 345,
+                  "surfaceAcquireUs": 16273,
+                  "totalCpuUs": 16635
+                },
+                "p99": {
+                  "assetIoPollUs": 30,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 15,
+                  "uiLayoutUs": 13,
+                  "renderSubmitUs": 381,
+                  "surfaceAcquireUs": 16334,
+                  "totalCpuUs": 16664
+                }
+              },
+              "edit-profile": {
+                "frame": 520,
+                "mean": {
+                  "assetIoPollUs": 21,
+                  "physicsMotionUs": 0,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 11,
+                  "uiLayoutUs": 175,
+                  "renderSubmitUs": 380,
+                  "surfaceAcquireUs": 14968,
+                  "totalCpuUs": 15573
+                },
+                "p95": {
+                  "assetIoPollUs": 30,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 17,
+                  "uiLayoutUs": 1069,
+                  "renderSubmitUs": 470,
+                  "surfaceAcquireUs": 16163,
+                  "totalCpuUs": 16619
+                },
+                "p99": {
+                  "assetIoPollUs": 34,
+                  "physicsMotionUs": 0,
+                  "animationUs": 13,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 19,
+                  "uiLayoutUs": 1112,
+                  "renderSubmitUs": 550,
+                  "surfaceAcquireUs": 16320,
+                  "totalCpuUs": 16695
+                }
+              },
+              "play-control": {
+                "frame": 758,
+                "mean": {
+                  "assetIoPollUs": 26,
+                  "physicsMotionUs": 69,
+                  "animationUs": 2,
+                  "triggersBehaviorsUs": 11,
+                  "audioUs": 46,
+                  "sceneExtractionUs": 9,
+                  "uiLayoutUs": 31,
+                  "renderSubmitUs": 313,
+                  "surfaceAcquireUs": 14748,
+                  "totalCpuUs": 15276
+                },
+                "p95": {
+                  "assetIoPollUs": 37,
+                  "physicsMotionUs": 102,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 16,
+                  "audioUs": 82,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 39,
+                  "renderSubmitUs": 377,
+                  "surfaceAcquireUs": 16146,
+                  "totalCpuUs": 16615
+                },
+                "p99": {
+                  "assetIoPollUs": 40,
+                  "physicsMotionUs": 145,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 21,
+                  "audioUs": 140,
+                  "sceneExtractionUs": 15,
+                  "uiLayoutUs": 42,
+                  "renderSubmitUs": 394,
+                  "surfaceAcquireUs": 16218,
+                  "totalCpuUs": 16670
+                }
+              },
+              "play-profile": {
+                "frame": 1027,
+                "mean": {
+                  "assetIoPollUs": 31,
+                  "physicsMotionUs": 81,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 13,
+                  "audioUs": 57,
+                  "sceneExtractionUs": 11,
+                  "uiLayoutUs": 106,
+                  "renderSubmitUs": 373,
+                  "surfaceAcquireUs": 14556,
+                  "totalCpuUs": 15251
+                },
+                "p95": {
+                  "assetIoPollUs": 44,
+                  "physicsMotionUs": 127,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 20,
+                  "audioUs": 99,
+                  "sceneExtractionUs": 15,
+                  "uiLayoutUs": 514,
+                  "renderSubmitUs": 436,
+                  "surfaceAcquireUs": 15992,
+                  "totalCpuUs": 16594
+                },
+                "p99": {
+                  "assetIoPollUs": 67,
+                  "physicsMotionUs": 211,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 33,
+                  "audioUs": 180,
+                  "sceneExtractionUs": 20,
+                  "uiLayoutUs": 562,
+                  "renderSubmitUs": 474,
+                  "surfaceAcquireUs": 16091,
+                  "totalCpuUs": 16624
+                }
+              }
+            }
+          }
+        },
+        {
+          "after": {
+            "edit": {
+              "intervals": 120,
+              "submittedFpsX10": 581,
+              "submissionP99Us": 43001,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 585,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "play": {
+              "intervals": 120,
+              "submittedFpsX10": 590,
+              "submissionP99Us": 33569,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 590,
+              "displayP99Us": 33333,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "viewport": [
+              2560,
+              1600
+            ],
+            "captures": {
+              "scene": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd",
+              "edit-profile": "3f1310e92e25897d2858c715525b100c525950e59a4af52da33cf22a430cbbd4",
+              "play": "38eadf9a8c945c3b22333f3524be094a2aef448a0ce19946c059d20efad21da9",
+              "play-profile": "2c577005ebf60fa00e95bb471a883324af26bdba63ee36ed4d64a60da5e9c20c",
+              "stopped": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd"
+            },
+            "scene": "5a4cedf4b4fc3dda12dc34c808692a24fd4914580d00cf3ceafc4074ff763915",
+            "timings": {
+              "edit-control": {
+                "frame": 252,
+                "mean": {
+                  "assetIoPollUs": 18,
+                  "physicsMotionUs": 0,
+                  "animationUs": 2,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 8,
+                  "uiLayoutUs": 9,
+                  "renderSubmitUs": 314,
+                  "surfaceAcquireUs": 15133,
+                  "totalCpuUs": 15498
+                },
+                "p95": {
+                  "assetIoPollUs": 26,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 11,
+                  "uiLayoutUs": 11,
+                  "renderSubmitUs": 366,
+                  "surfaceAcquireUs": 16265,
+                  "totalCpuUs": 16615
+                },
+                "p99": {
+                  "assetIoPollUs": 35,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 16,
+                  "uiLayoutUs": 15,
+                  "renderSubmitUs": 389,
+                  "surfaceAcquireUs": 27444,
+                  "totalCpuUs": 27834
+                }
+              },
+              "edit-profile": {
+                "frame": 518,
+                "mean": {
+                  "assetIoPollUs": 21,
+                  "physicsMotionUs": 0,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 10,
+                  "uiLayoutUs": 161,
+                  "renderSubmitUs": 368,
+                  "surfaceAcquireUs": 14610,
+                  "totalCpuUs": 15187
+                },
+                "p95": {
+                  "assetIoPollUs": 30,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 15,
+                  "uiLayoutUs": 1039,
+                  "renderSubmitUs": 431,
+                  "surfaceAcquireUs": 16171,
+                  "totalCpuUs": 16591
+                },
+                "p99": {
+                  "assetIoPollUs": 37,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 17,
+                  "uiLayoutUs": 1118,
+                  "renderSubmitUs": 464,
+                  "surfaceAcquireUs": 16245,
+                  "totalCpuUs": 16625
+                }
+              },
+              "play-control": {
+                "frame": 769,
+                "mean": {
+                  "assetIoPollUs": 31,
+                  "physicsMotionUs": 86,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 13,
+                  "audioUs": 60,
+                  "sceneExtractionUs": 11,
+                  "uiLayoutUs": 39,
+                  "renderSubmitUs": 386,
+                  "surfaceAcquireUs": 15108,
+                  "totalCpuUs": 15758
+                },
+                "p95": {
+                  "assetIoPollUs": 45,
+                  "physicsMotionUs": 132,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 20,
+                  "audioUs": 106,
+                  "sceneExtractionUs": 15,
+                  "uiLayoutUs": 50,
+                  "renderSubmitUs": 455,
+                  "surfaceAcquireUs": 15988,
+                  "totalCpuUs": 16605
+                },
+                "p99": {
+                  "assetIoPollUs": 50,
+                  "physicsMotionUs": 151,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 23,
+                  "audioUs": 116,
+                  "sceneExtractionUs": 19,
+                  "uiLayoutUs": 60,
+                  "renderSubmitUs": 489,
+                  "surfaceAcquireUs": 16075,
+                  "totalCpuUs": 16670
+                }
+              },
+              "play-profile": {
+                "frame": 1032,
+                "mean": {
+                  "assetIoPollUs": 30,
+                  "physicsMotionUs": 82,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 13,
+                  "audioUs": 59,
+                  "sceneExtractionUs": 10,
+                  "uiLayoutUs": 102,
+                  "renderSubmitUs": 360,
+                  "surfaceAcquireUs": 15413,
+                  "totalCpuUs": 16090
+                },
+                "p95": {
+                  "assetIoPollUs": 39,
+                  "physicsMotionUs": 121,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 18,
+                  "audioUs": 115,
+                  "sceneExtractionUs": 14,
+                  "uiLayoutUs": 470,
+                  "renderSubmitUs": 408,
+                  "surfaceAcquireUs": 17080,
+                  "totalCpuUs": 17832
+                },
+                "p99": {
+                  "assetIoPollUs": 53,
+                  "physicsMotionUs": 176,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 25,
+                  "audioUs": 190,
+                  "sceneExtractionUs": 21,
+                  "uiLayoutUs": 526,
+                  "renderSubmitUs": 438,
+                  "surfaceAcquireUs": 32710,
+                  "totalCpuUs": 33329
+                }
+              }
+            }
+          },
+          "before": {
+            "edit": {
+              "intervals": 120,
+              "submittedFpsX10": 600,
+              "submissionP99Us": 21277,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "play": {
+              "intervals": 120,
+              "submittedFpsX10": 600,
+              "submissionP99Us": 24148,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "viewport": [
+              2560,
+              1600
+            ],
+            "captures": {
+              "scene": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd",
+              "edit-profile": "9010bb7c71c12018c92a0faf13395fa0048d09b8caa87d1c996b8ac6ab4de2d6",
+              "play": "6ca8757652be848be40ec2b8be90d9776ab78d2a221b248a975423f0c4c13426",
+              "play-profile": "654e7d3634df3adcdee9dac39aa27bceff8e959ec7c072455c14ff5765656dfe",
+              "stopped": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd"
+            },
+            "scene": "5a4cedf4b4fc3dda12dc34c808692a24fd4914580d00cf3ceafc4074ff763915",
+            "timings": {
+              "edit-control": {
+                "frame": 259,
+                "mean": {
+                  "assetIoPollUs": 23,
+                  "physicsMotionUs": 0,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 11,
+                  "uiLayoutUs": 11,
+                  "renderSubmitUs": 419,
+                  "surfaceAcquireUs": 14997,
+                  "totalCpuUs": 15480
+                },
+                "p95": {
+                  "assetIoPollUs": 38,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 15,
+                  "uiLayoutUs": 17,
+                  "renderSubmitUs": 538,
+                  "surfaceAcquireUs": 16702,
+                  "totalCpuUs": 17208
+                },
+                "p99": {
+                  "assetIoPollUs": 48,
+                  "physicsMotionUs": 0,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 18,
+                  "uiLayoutUs": 18,
+                  "renderSubmitUs": 615,
+                  "surfaceAcquireUs": 17439,
+                  "totalCpuUs": 17962
+                }
+              },
+              "edit-profile": {
+                "frame": 521,
+                "mean": {
+                  "assetIoPollUs": 24,
+                  "physicsMotionUs": 0,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 1215,
+                  "renderSubmitUs": 453,
+                  "surfaceAcquireUs": 13632,
+                  "totalCpuUs": 15357
+                },
+                "p95": {
+                  "assetIoPollUs": 35,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 18,
+                  "uiLayoutUs": 1358,
+                  "renderSubmitUs": 555,
+                  "surfaceAcquireUs": 15690,
+                  "totalCpuUs": 17383
+                },
+                "p99": {
+                  "assetIoPollUs": 44,
+                  "physicsMotionUs": 0,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 37,
+                  "uiLayoutUs": 1441,
+                  "renderSubmitUs": 723,
+                  "surfaceAcquireUs": 16613,
+                  "totalCpuUs": 18277
+                }
+              },
+              "play-control": {
+                "frame": 761,
+                "mean": {
+                  "assetIoPollUs": 32,
+                  "physicsMotionUs": 79,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 13,
+                  "audioUs": 51,
+                  "sceneExtractionUs": 10,
+                  "uiLayoutUs": 34,
+                  "renderSubmitUs": 370,
+                  "surfaceAcquireUs": 14850,
+                  "totalCpuUs": 15462
+                },
+                "p95": {
+                  "assetIoPollUs": 42,
+                  "physicsMotionUs": 116,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 20,
+                  "audioUs": 87,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 46,
+                  "renderSubmitUs": 477,
+                  "surfaceAcquireUs": 16472,
+                  "totalCpuUs": 17064
+                },
+                "p99": {
+                  "assetIoPollUs": 54,
+                  "physicsMotionUs": 172,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 48,
+                  "audioUs": 132,
+                  "sceneExtractionUs": 17,
+                  "uiLayoutUs": 56,
+                  "renderSubmitUs": 519,
+                  "surfaceAcquireUs": 16815,
+                  "totalCpuUs": 17503
+                }
+              },
+              "play-profile": {
+                "frame": 1029,
+                "mean": {
+                  "assetIoPollUs": 36,
+                  "physicsMotionUs": 98,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 16,
+                  "audioUs": 72,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 555,
+                  "renderSubmitUs": 448,
+                  "surfaceAcquireUs": 14059,
+                  "totalCpuUs": 15321
+                },
+                "p95": {
+                  "assetIoPollUs": 55,
+                  "physicsMotionUs": 155,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 28,
+                  "audioUs": 137,
+                  "sceneExtractionUs": 16,
+                  "uiLayoutUs": 650,
+                  "renderSubmitUs": 565,
+                  "surfaceAcquireUs": 15982,
+                  "totalCpuUs": 17371
+                },
+                "p99": {
+                  "assetIoPollUs": 101,
+                  "physicsMotionUs": 197,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 35,
+                  "audioUs": 200,
+                  "sceneExtractionUs": 32,
+                  "uiLayoutUs": 692,
+                  "renderSubmitUs": 698,
+                  "surfaceAcquireUs": 16509,
+                  "totalCpuUs": 17909
+                }
+              }
+            }
+          }
+        },
+        {
+          "before": {
+            "edit": {
+              "intervals": 120,
+              "submittedFpsX10": 600,
+              "submissionP99Us": 16811,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "play": {
+              "intervals": 120,
+              "submittedFpsX10": 600,
+              "submissionP99Us": 20053,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "viewport": [
+              2560,
+              1600
+            ],
+            "captures": {
+              "scene": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd",
+              "edit-profile": "09257a7da6b4a17e7850a2241c4ca0ac75f36f3543195d2f6660e6b8d07a6757",
+              "play": "909a2c909557d37b7199764ab0c6e2a41d59744ec357d92e4884e38a0c070883",
+              "play-profile": "df5494559cdd4e149a774a01140882f4fe9fabf2303be50a629feea0191a66d4",
+              "stopped": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd"
+            },
+            "scene": "5a4cedf4b4fc3dda12dc34c808692a24fd4914580d00cf3ceafc4074ff763915",
+            "timings": {
+              "edit-control": {
+                "frame": 263,
+                "mean": {
+                  "assetIoPollUs": 22,
+                  "physicsMotionUs": 0,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 10,
+                  "uiLayoutUs": 12,
+                  "renderSubmitUs": 415,
+                  "surfaceAcquireUs": 15240,
+                  "totalCpuUs": 15720
+                },
+                "p95": {
+                  "assetIoPollUs": 30,
+                  "physicsMotionUs": 0,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 14,
+                  "uiLayoutUs": 17,
+                  "renderSubmitUs": 478,
+                  "surfaceAcquireUs": 16153,
+                  "totalCpuUs": 16597
+                },
+                "p99": {
+                  "assetIoPollUs": 41,
+                  "physicsMotionUs": 0,
+                  "animationUs": 8,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 16,
+                  "uiLayoutUs": 22,
+                  "renderSubmitUs": 506,
+                  "surfaceAcquireUs": 16227,
+                  "totalCpuUs": 16651
+                }
+              },
+              "edit-profile": {
+                "frame": 523,
+                "mean": {
+                  "assetIoPollUs": 18,
+                  "physicsMotionUs": 0,
+                  "animationUs": 2,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 9,
+                  "uiLayoutUs": 781,
+                  "renderSubmitUs": 322,
+                  "surfaceAcquireUs": 14610,
+                  "totalCpuUs": 15755
+                },
+                "p95": {
+                  "assetIoPollUs": 24,
+                  "physicsMotionUs": 0,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 11,
+                  "uiLayoutUs": 859,
+                  "renderSubmitUs": 376,
+                  "surfaceAcquireUs": 15508,
+                  "totalCpuUs": 16602
+                },
+                "p99": {
+                  "assetIoPollUs": 27,
+                  "physicsMotionUs": 0,
+                  "animationUs": 9,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 888,
+                  "renderSubmitUs": 396,
+                  "surfaceAcquireUs": 15571,
+                  "totalCpuUs": 16640
+                }
+              },
+              "play-control": {
+                "frame": 777,
+                "mean": {
+                  "assetIoPollUs": 28,
+                  "physicsMotionUs": 91,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 12,
+                  "audioUs": 49,
+                  "sceneExtractionUs": 9,
+                  "uiLayoutUs": 32,
+                  "renderSubmitUs": 342,
+                  "surfaceAcquireUs": 14978,
+                  "totalCpuUs": 15563
+                },
+                "p95": {
+                  "assetIoPollUs": 39,
+                  "physicsMotionUs": 122,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 17,
+                  "audioUs": 92,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 42,
+                  "renderSubmitUs": 404,
+                  "surfaceAcquireUs": 16326,
+                  "totalCpuUs": 16913
+                },
+                "p99": {
+                  "assetIoPollUs": 44,
+                  "physicsMotionUs": 231,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 26,
+                  "audioUs": 109,
+                  "sceneExtractionUs": 16,
+                  "uiLayoutUs": 53,
+                  "renderSubmitUs": 474,
+                  "surfaceAcquireUs": 21890,
+                  "totalCpuUs": 22431
+                }
+              },
+              "play-profile": {
+                "frame": 1037,
+                "mean": {
+                  "assetIoPollUs": 98,
+                  "physicsMotionUs": 97,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 12,
+                  "audioUs": 65,
+                  "sceneExtractionUs": 10,
+                  "uiLayoutUs": 451,
+                  "renderSubmitUs": 361,
+                  "surfaceAcquireUs": 14708,
+                  "totalCpuUs": 15825
+                },
+                "p95": {
+                  "assetIoPollUs": 40,
+                  "physicsMotionUs": 119,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 15,
+                  "audioUs": 68,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 494,
+                  "renderSubmitUs": 413,
+                  "surfaceAcquireUs": 16061,
+                  "totalCpuUs": 17112
+                },
+                "p99": {
+                  "assetIoPollUs": 1567,
+                  "physicsMotionUs": 833,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 18,
+                  "audioUs": 276,
+                  "sceneExtractionUs": 19,
+                  "uiLayoutUs": 573,
+                  "renderSubmitUs": 467,
+                  "surfaceAcquireUs": 18889,
+                  "totalCpuUs": 19939
+                }
+              }
+            }
+          },
+          "after": {
+            "edit": {
+              "intervals": 120,
+              "submittedFpsX10": 600,
+              "submissionP99Us": 17724,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "play": {
+              "intervals": 120,
+              "submittedFpsX10": 600,
+              "submissionP99Us": 17680,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "viewport": [
+              2560,
+              1600
+            ],
+            "captures": {
+              "scene": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd",
+              "edit-profile": "a91d0abfef90131cf33ba31a9d4a21e31dcb0cacb54ab2531919243e3370f2bd",
+              "play": "b77db3a25116be769b692a9ad4064ccacbab40dd9a1a8f9a25a2381e44bc9c5e",
+              "play-profile": "017d3fc9493bb6ce1b9b0d900cdc2a93908fd5e5b1f1fbc2d458fd9cfb2569ed",
+              "stopped": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd"
+            },
+            "scene": "5a4cedf4b4fc3dda12dc34c808692a24fd4914580d00cf3ceafc4074ff763915",
+            "timings": {
+              "edit-control": {
+                "frame": 253,
+                "mean": {
+                  "assetIoPollUs": 18,
+                  "physicsMotionUs": 0,
+                  "animationUs": 2,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 9,
+                  "uiLayoutUs": 9,
+                  "renderSubmitUs": 310,
+                  "surfaceAcquireUs": 15670,
+                  "totalCpuUs": 16033
+                },
+                "p95": {
+                  "assetIoPollUs": 25,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 11,
+                  "uiLayoutUs": 12,
+                  "renderSubmitUs": 355,
+                  "surfaceAcquireUs": 17012,
+                  "totalCpuUs": 17352
+                },
+                "p99": {
+                  "assetIoPollUs": 26,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 15,
+                  "renderSubmitUs": 377,
+                  "surfaceAcquireUs": 17831,
+                  "totalCpuUs": 18230
+                }
+              },
+              "edit-profile": {
+                "frame": 513,
+                "mean": {
+                  "assetIoPollUs": 18,
+                  "physicsMotionUs": 0,
+                  "animationUs": 2,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 9,
+                  "uiLayoutUs": 129,
+                  "renderSubmitUs": 297,
+                  "surfaceAcquireUs": 15456,
+                  "totalCpuUs": 15926
+                },
+                "p95": {
+                  "assetIoPollUs": 25,
+                  "physicsMotionUs": 0,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 11,
+                  "uiLayoutUs": 776,
+                  "renderSubmitUs": 340,
+                  "surfaceAcquireUs": 16532,
+                  "totalCpuUs": 16932
+                },
+                "p99": {
+                  "assetIoPollUs": 28,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 799,
+                  "renderSubmitUs": 351,
+                  "surfaceAcquireUs": 17098,
+                  "totalCpuUs": 17466
+                }
+              },
+              "play-control": {
+                "frame": 765,
+                "mean": {
+                  "assetIoPollUs": 30,
+                  "physicsMotionUs": 76,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 11,
+                  "audioUs": 47,
+                  "sceneExtractionUs": 9,
+                  "uiLayoutUs": 32,
+                  "renderSubmitUs": 353,
+                  "surfaceAcquireUs": 15004,
+                  "totalCpuUs": 15586
+                },
+                "p95": {
+                  "assetIoPollUs": 42,
+                  "physicsMotionUs": 111,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 17,
+                  "audioUs": 97,
+                  "sceneExtractionUs": 14,
+                  "uiLayoutUs": 43,
+                  "renderSubmitUs": 424,
+                  "surfaceAcquireUs": 16663,
+                  "totalCpuUs": 17199
+                },
+                "p99": {
+                  "assetIoPollUs": 48,
+                  "physicsMotionUs": 202,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 26,
+                  "audioUs": 130,
+                  "sceneExtractionUs": 18,
+                  "uiLayoutUs": 49,
+                  "renderSubmitUs": 473,
+                  "surfaceAcquireUs": 16824,
+                  "totalCpuUs": 17388
+                }
+              },
+              "play-profile": {
+                "frame": 1024,
+                "mean": {
+                  "assetIoPollUs": 28,
+                  "physicsMotionUs": 76,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 11,
+                  "audioUs": 48,
+                  "sceneExtractionUs": 9,
+                  "uiLayoutUs": 92,
+                  "renderSubmitUs": 326,
+                  "surfaceAcquireUs": 15175,
+                  "totalCpuUs": 15786
+                },
+                "p95": {
+                  "assetIoPollUs": 38,
+                  "physicsMotionUs": 113,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 16,
+                  "audioUs": 79,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 436,
+                  "renderSubmitUs": 376,
+                  "surfaceAcquireUs": 16622,
+                  "totalCpuUs": 17196
+                },
+                "p99": {
+                  "assetIoPollUs": 43,
+                  "physicsMotionUs": 122,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 19,
+                  "audioUs": 95,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 452,
+                  "renderSubmitUs": 406,
+                  "surfaceAcquireUs": 16753,
+                  "totalCpuUs": 17547
+                }
+              }
+            }
+          }
+        },
+        {
+          "after": {
+            "edit": {
+              "intervals": 120,
+              "submittedFpsX10": 599,
+              "submissionP99Us": 26542,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "play": {
+              "intervals": 120,
+              "submittedFpsX10": 600,
+              "submissionP99Us": 22426,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "viewport": [
+              2560,
+              1600
+            ],
+            "captures": {
+              "scene": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd",
+              "edit-profile": "156c391f488a76ac8382bb5b61c1d154fa4dd5cd7917719b12f7dd4424e232ed",
+              "play": "d7405376ab9de23c76e98609aa8aff40efd6caf84e1f4eb729615136c0769b61",
+              "play-profile": "19cc36f7e40b0003e92aa3183347ca995c9a178d13046a920e294f0708a94258",
+              "stopped": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd"
+            },
+            "scene": "5a4cedf4b4fc3dda12dc34c808692a24fd4914580d00cf3ceafc4074ff763915",
+            "timings": {
+              "edit-control": {
+                "frame": 255,
+                "mean": {
+                  "assetIoPollUs": 19,
+                  "physicsMotionUs": 0,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 9,
+                  "uiLayoutUs": 9,
+                  "renderSubmitUs": 313,
+                  "surfaceAcquireUs": 15504,
+                  "totalCpuUs": 15871
+                },
+                "p95": {
+                  "assetIoPollUs": 26,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 11,
+                  "renderSubmitUs": 356,
+                  "surfaceAcquireUs": 16711,
+                  "totalCpuUs": 17078
+                },
+                "p99": {
+                  "assetIoPollUs": 28,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 14,
+                  "renderSubmitUs": 377,
+                  "surfaceAcquireUs": 17430,
+                  "totalCpuUs": 17789
+                }
+              },
+              "edit-profile": {
+                "frame": 524,
+                "mean": {
+                  "assetIoPollUs": 22,
+                  "physicsMotionUs": 0,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 11,
+                  "uiLayoutUs": 170,
+                  "renderSubmitUs": 390,
+                  "surfaceAcquireUs": 14651,
+                  "totalCpuUs": 15262
+                },
+                "p95": {
+                  "assetIoPollUs": 32,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 14,
+                  "uiLayoutUs": 1099,
+                  "renderSubmitUs": 470,
+                  "surfaceAcquireUs": 20251,
+                  "totalCpuUs": 20776
+                },
+                "p99": {
+                  "assetIoPollUs": 49,
+                  "physicsMotionUs": 0,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 21,
+                  "uiLayoutUs": 1177,
+                  "renderSubmitUs": 526,
+                  "surfaceAcquireUs": 20845,
+                  "totalCpuUs": 21555
+                }
+              },
+              "play-control": {
+                "frame": 768,
+                "mean": {
+                  "assetIoPollUs": 36,
+                  "physicsMotionUs": 88,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 14,
+                  "audioUs": 63,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 43,
+                  "renderSubmitUs": 439,
+                  "surfaceAcquireUs": 14557,
+                  "totalCpuUs": 15279
+                },
+                "p95": {
+                  "assetIoPollUs": 51,
+                  "physicsMotionUs": 163,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 26,
+                  "audioUs": 132,
+                  "sceneExtractionUs": 20,
+                  "uiLayoutUs": 58,
+                  "renderSubmitUs": 586,
+                  "surfaceAcquireUs": 20515,
+                  "totalCpuUs": 21162
+                },
+                "p99": {
+                  "assetIoPollUs": 88,
+                  "physicsMotionUs": 267,
+                  "animationUs": 8,
+                  "triggersBehaviorsUs": 36,
+                  "audioUs": 193,
+                  "sceneExtractionUs": 30,
+                  "uiLayoutUs": 71,
+                  "renderSubmitUs": 676,
+                  "surfaceAcquireUs": 21546,
+                  "totalCpuUs": 22186
+                }
+              },
+              "play-profile": {
+                "frame": 1037,
+                "mean": {
+                  "assetIoPollUs": 34,
+                  "physicsMotionUs": 91,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 14,
+                  "audioUs": 67,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 133,
+                  "renderSubmitUs": 441,
+                  "surfaceAcquireUs": 14911,
+                  "totalCpuUs": 15729
+                },
+                "p95": {
+                  "assetIoPollUs": 45,
+                  "physicsMotionUs": 154,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 23,
+                  "audioUs": 145,
+                  "sceneExtractionUs": 15,
+                  "uiLayoutUs": 611,
+                  "renderSubmitUs": 546,
+                  "surfaceAcquireUs": 20186,
+                  "totalCpuUs": 20985
+                },
+                "p99": {
+                  "assetIoPollUs": 53,
+                  "physicsMotionUs": 180,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 25,
+                  "audioUs": 149,
+                  "sceneExtractionUs": 27,
+                  "uiLayoutUs": 809,
+                  "renderSubmitUs": 659,
+                  "surfaceAcquireUs": 20842,
+                  "totalCpuUs": 22084
+                }
+              }
+            }
+          },
+          "before": {
+            "edit": {
+              "intervals": 120,
+              "submittedFpsX10": 598,
+              "submissionP99Us": 23392,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "play": {
+              "intervals": 120,
+              "submittedFpsX10": 600,
+              "submissionP99Us": 23165,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "viewport": [
+              2560,
+              1600
+            ],
+            "captures": {
+              "scene": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd",
+              "edit-profile": "85d5ad100a6e90d3e0e09598e5135b5b5d5d5ed3a4ad825747475a4057216faf",
+              "play": "292c58c1c505ffca944f9c4a9366657a61aad87ada8c5876277c267f1b8b3869",
+              "play-profile": "5a80a7f70d34ac92985d5f90c9fa6a441e14e97c45e39af2d376361fc81be854",
+              "stopped": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd"
+            },
+            "scene": "5a4cedf4b4fc3dda12dc34c808692a24fd4914580d00cf3ceafc4074ff763915",
+            "timings": {
+              "edit-control": {
+                "frame": 253,
+                "mean": {
+                  "assetIoPollUs": 31,
+                  "physicsMotionUs": 0,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 14,
+                  "renderSubmitUs": 498,
+                  "surfaceAcquireUs": 15467,
+                  "totalCpuUs": 16048
+                },
+                "p95": {
+                  "assetIoPollUs": 38,
+                  "physicsMotionUs": 0,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 18,
+                  "uiLayoutUs": 21,
+                  "renderSubmitUs": 579,
+                  "surfaceAcquireUs": 21571,
+                  "totalCpuUs": 22154
+                },
+                "p99": {
+                  "assetIoPollUs": 46,
+                  "physicsMotionUs": 0,
+                  "animationUs": 11,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 33,
+                  "uiLayoutUs": 27,
+                  "renderSubmitUs": 905,
+                  "surfaceAcquireUs": 22480,
+                  "totalCpuUs": 23073
+                }
+              },
+              "edit-profile": {
+                "frame": 513,
+                "mean": {
+                  "assetIoPollUs": 26,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 1418,
+                  "renderSubmitUs": 449,
+                  "surfaceAcquireUs": 13850,
+                  "totalCpuUs": 15782
+                },
+                "p95": {
+                  "assetIoPollUs": 40,
+                  "physicsMotionUs": 0,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 18,
+                  "uiLayoutUs": 1784,
+                  "renderSubmitUs": 567,
+                  "surfaceAcquireUs": 19569,
+                  "totalCpuUs": 21234
+                },
+                "p99": {
+                  "assetIoPollUs": 48,
+                  "physicsMotionUs": 0,
+                  "animationUs": 8,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 25,
+                  "uiLayoutUs": 4546,
+                  "renderSubmitUs": 644,
+                  "surfaceAcquireUs": 21180,
+                  "totalCpuUs": 23023
+                }
+              },
+              "play-control": {
+                "frame": 764,
+                "mean": {
+                  "assetIoPollUs": 40,
+                  "physicsMotionUs": 110,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 18,
+                  "audioUs": 84,
+                  "sceneExtractionUs": 14,
+                  "uiLayoutUs": 54,
+                  "renderSubmitUs": 491,
+                  "surfaceAcquireUs": 15133,
+                  "totalCpuUs": 15972
+                },
+                "p95": {
+                  "assetIoPollUs": 55,
+                  "physicsMotionUs": 192,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 33,
+                  "audioUs": 173,
+                  "sceneExtractionUs": 24,
+                  "uiLayoutUs": 93,
+                  "renderSubmitUs": 626,
+                  "surfaceAcquireUs": 19486,
+                  "totalCpuUs": 20096
+                },
+                "p99": {
+                  "assetIoPollUs": 77,
+                  "physicsMotionUs": 267,
+                  "animationUs": 10,
+                  "triggersBehaviorsUs": 46,
+                  "audioUs": 215,
+                  "sceneExtractionUs": 31,
+                  "uiLayoutUs": 125,
+                  "renderSubmitUs": 764,
+                  "surfaceAcquireUs": 22423,
+                  "totalCpuUs": 23150
+                }
+              },
+              "play-profile": {
+                "frame": 1021,
+                "mean": {
+                  "assetIoPollUs": 37,
+                  "physicsMotionUs": 99,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 16,
+                  "audioUs": 74,
+                  "sceneExtractionUs": 11,
+                  "uiLayoutUs": 563,
+                  "renderSubmitUs": 454,
+                  "surfaceAcquireUs": 14411,
+                  "totalCpuUs": 15693
+                },
+                "p95": {
+                  "assetIoPollUs": 49,
+                  "physicsMotionUs": 162,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 25,
+                  "audioUs": 131,
+                  "sceneExtractionUs": 14,
+                  "uiLayoutUs": 632,
+                  "renderSubmitUs": 555,
+                  "surfaceAcquireUs": 17746,
+                  "totalCpuUs": 18920
+                },
+                "p99": {
+                  "assetIoPollUs": 65,
+                  "physicsMotionUs": 170,
+                  "animationUs": 29,
+                  "triggersBehaviorsUs": 34,
+                  "audioUs": 147,
+                  "sceneExtractionUs": 16,
+                  "uiLayoutUs": 690,
+                  "renderSubmitUs": 632,
+                  "surfaceAcquireUs": 21823,
+                  "totalCpuUs": 23002
+                }
+              }
+            }
+          }
+        },
+        {
+          "before": {
+            "edit": {
+              "intervals": 120,
+              "submittedFpsX10": 599,
+              "submissionP99Us": 26292,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "play": {
+              "intervals": 120,
+              "submittedFpsX10": 586,
+              "submissionP99Us": 46078,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 585,
+              "displayP99Us": 33334,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "viewport": [
+              2560,
+              1600
+            ],
+            "captures": {
+              "scene": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd",
+              "edit-profile": "d80c251716bb1c3dc9a67af25d8ef0ea5f2ddcb6caac30c5b5381ff9bff30c02",
+              "play": "07444804a69c77051db2285101b4c74bc1281f0d5c0deeabd1341509eb1dd6ee",
+              "play-profile": "d78e5b29d524e18d572d2183560644b4adad08ef5479a92c758767360a17cf93",
+              "stopped": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd"
+            },
+            "scene": "5a4cedf4b4fc3dda12dc34c808692a24fd4914580d00cf3ceafc4074ff763915",
+            "timings": {
+              "edit-control": {
+                "frame": 257,
+                "mean": {
+                  "assetIoPollUs": 24,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 12,
+                  "renderSubmitUs": 425,
+                  "surfaceAcquireUs": 15289,
+                  "totalCpuUs": 15782
+                },
+                "p95": {
+                  "assetIoPollUs": 35,
+                  "physicsMotionUs": 0,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 18,
+                  "uiLayoutUs": 18,
+                  "renderSubmitUs": 537,
+                  "surfaceAcquireUs": 16513,
+                  "totalCpuUs": 16989
+                },
+                "p99": {
+                  "assetIoPollUs": 49,
+                  "physicsMotionUs": 0,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 29,
+                  "uiLayoutUs": 25,
+                  "renderSubmitUs": 578,
+                  "surfaceAcquireUs": 16798,
+                  "totalCpuUs": 17328
+                }
+              },
+              "edit-profile": {
+                "frame": 522,
+                "mean": {
+                  "assetIoPollUs": 29,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 1305,
+                  "renderSubmitUs": 466,
+                  "surfaceAcquireUs": 13520,
+                  "totalCpuUs": 15355
+                },
+                "p95": {
+                  "assetIoPollUs": 36,
+                  "physicsMotionUs": 0,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 18,
+                  "uiLayoutUs": 1483,
+                  "renderSubmitUs": 605,
+                  "surfaceAcquireUs": 15666,
+                  "totalCpuUs": 17553
+                },
+                "p99": {
+                  "assetIoPollUs": 134,
+                  "physicsMotionUs": 0,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 26,
+                  "uiLayoutUs": 1717,
+                  "renderSubmitUs": 693,
+                  "surfaceAcquireUs": 16095,
+                  "totalCpuUs": 17872
+                }
+              },
+              "play-control": {
+                "frame": 772,
+                "mean": {
+                  "assetIoPollUs": 30,
+                  "physicsMotionUs": 78,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 13,
+                  "audioUs": 54,
+                  "sceneExtractionUs": 10,
+                  "uiLayoutUs": 36,
+                  "renderSubmitUs": 362,
+                  "surfaceAcquireUs": 15254,
+                  "totalCpuUs": 15860
+                },
+                "p95": {
+                  "assetIoPollUs": 43,
+                  "physicsMotionUs": 117,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 19,
+                  "audioUs": 90,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 46,
+                  "renderSubmitUs": 440,
+                  "surfaceAcquireUs": 16608,
+                  "totalCpuUs": 17179
+                },
+                "p99": {
+                  "assetIoPollUs": 54,
+                  "physicsMotionUs": 145,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 27,
+                  "audioUs": 109,
+                  "sceneExtractionUs": 21,
+                  "uiLayoutUs": 55,
+                  "renderSubmitUs": 471,
+                  "surfaceAcquireUs": 17041,
+                  "totalCpuUs": 17643
+                }
+              },
+              "play-profile": {
+                "frame": 1039,
+                "mean": {
+                  "assetIoPollUs": 30,
+                  "physicsMotionUs": 72,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 12,
+                  "audioUs": 48,
+                  "sceneExtractionUs": 10,
+                  "uiLayoutUs": 421,
+                  "renderSubmitUs": 365,
+                  "surfaceAcquireUs": 14194,
+                  "totalCpuUs": 15174
+                },
+                "p95": {
+                  "assetIoPollUs": 41,
+                  "physicsMotionUs": 128,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 20,
+                  "audioUs": 114,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 509,
+                  "renderSubmitUs": 474,
+                  "surfaceAcquireUs": 16372,
+                  "totalCpuUs": 17344
+                },
+                "p99": {
+                  "assetIoPollUs": 68,
+                  "physicsMotionUs": 170,
+                  "animationUs": 12,
+                  "triggersBehaviorsUs": 27,
+                  "audioUs": 169,
+                  "sceneExtractionUs": 15,
+                  "uiLayoutUs": 595,
+                  "renderSubmitUs": 552,
+                  "surfaceAcquireUs": 19285,
+                  "totalCpuUs": 19990
+                }
+              }
+            }
+          },
+          "after": {
+            "edit": {
+              "intervals": 120,
+              "submittedFpsX10": 600,
+              "submissionP99Us": 16863,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "play": {
+              "intervals": 120,
+              "submittedFpsX10": 600,
+              "submissionP99Us": 16824,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "viewport": [
+              2560,
+              1600
+            ],
+            "captures": {
+              "scene": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd",
+              "edit-profile": "bcee8ad4b5f537d4eb1539dd78652ccd932db53babfe44d9f613d9fbc02d472c",
+              "play": "c6e885fd2c6e104f39b19b007538fdd8ef297988b87922f01f0849319241f799",
+              "play-profile": "d04f02758956e65125042ccc33e48b11391ca5b0fedd1110c57803b3541dac01",
+              "stopped": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd"
+            },
+            "scene": "5a4cedf4b4fc3dda12dc34c808692a24fd4914580d00cf3ceafc4074ff763915",
+            "timings": {
+              "edit-control": {
+                "frame": 261,
+                "mean": {
+                  "assetIoPollUs": 28,
+                  "physicsMotionUs": 0,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 11,
+                  "uiLayoutUs": 11,
+                  "renderSubmitUs": 436,
+                  "surfaceAcquireUs": 14878,
+                  "totalCpuUs": 15383
+                },
+                "p95": {
+                  "assetIoPollUs": 31,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 16,
+                  "uiLayoutUs": 17,
+                  "renderSubmitUs": 504,
+                  "surfaceAcquireUs": 16705,
+                  "totalCpuUs": 17212
+                },
+                "p99": {
+                  "assetIoPollUs": 49,
+                  "physicsMotionUs": 0,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 24,
+                  "uiLayoutUs": 24,
+                  "renderSubmitUs": 1387,
+                  "surfaceAcquireUs": 16996,
+                  "totalCpuUs": 18039
+                }
+              },
+              "edit-profile": {
+                "frame": 520,
+                "mean": {
+                  "assetIoPollUs": 23,
+                  "physicsMotionUs": 0,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 11,
+                  "uiLayoutUs": 207,
+                  "renderSubmitUs": 445,
+                  "surfaceAcquireUs": 15039,
+                  "totalCpuUs": 15745
+                },
+                "p95": {
+                  "assetIoPollUs": 34,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 15,
+                  "uiLayoutUs": 1188,
+                  "renderSubmitUs": 501,
+                  "surfaceAcquireUs": 16139,
+                  "totalCpuUs": 16600
+                },
+                "p99": {
+                  "assetIoPollUs": 40,
+                  "physicsMotionUs": 0,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 17,
+                  "uiLayoutUs": 1276,
+                  "renderSubmitUs": 566,
+                  "surfaceAcquireUs": 16182,
+                  "totalCpuUs": 16660
+                }
+              },
+              "play-control": {
+                "frame": 772,
+                "mean": {
+                  "assetIoPollUs": 34,
+                  "physicsMotionUs": 99,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 16,
+                  "audioUs": 73,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 45,
+                  "renderSubmitUs": 450,
+                  "surfaceAcquireUs": 15011,
+                  "totalCpuUs": 15766
+                },
+                "p95": {
+                  "assetIoPollUs": 45,
+                  "physicsMotionUs": 153,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 24,
+                  "audioUs": 129,
+                  "sceneExtractionUs": 15,
+                  "uiLayoutUs": 52,
+                  "renderSubmitUs": 521,
+                  "surfaceAcquireUs": 15865,
+                  "totalCpuUs": 16604
+                },
+                "p99": {
+                  "assetIoPollUs": 50,
+                  "physicsMotionUs": 170,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 28,
+                  "audioUs": 146,
+                  "sceneExtractionUs": 21,
+                  "uiLayoutUs": 59,
+                  "renderSubmitUs": 536,
+                  "surfaceAcquireUs": 15950,
+                  "totalCpuUs": 16741
+                }
+              },
+              "play-profile": {
+                "frame": 1030,
+                "mean": {
+                  "assetIoPollUs": 30,
+                  "physicsMotionUs": 80,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 13,
+                  "audioUs": 52,
+                  "sceneExtractionUs": 11,
+                  "uiLayoutUs": 102,
+                  "renderSubmitUs": 400,
+                  "surfaceAcquireUs": 15083,
+                  "totalCpuUs": 15793
+                },
+                "p95": {
+                  "assetIoPollUs": 44,
+                  "physicsMotionUs": 117,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 20,
+                  "audioUs": 89,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 468,
+                  "renderSubmitUs": 459,
+                  "surfaceAcquireUs": 16004,
+                  "totalCpuUs": 16641
+                },
+                "p99": {
+                  "assetIoPollUs": 46,
+                  "physicsMotionUs": 135,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 24,
+                  "audioUs": 105,
+                  "sceneExtractionUs": 17,
+                  "uiLayoutUs": 507,
+                  "renderSubmitUs": 488,
+                  "surfaceAcquireUs": 16034,
+                  "totalCpuUs": 16706
+                }
+              }
+            }
+          }
+        },
+        {
+          "after": {
+            "edit": {
+              "intervals": 120,
+              "submittedFpsX10": 600,
+              "submissionP99Us": 16918,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "play": {
+              "intervals": 120,
+              "submittedFpsX10": 600,
+              "submissionP99Us": 23450,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "viewport": [
+              2560,
+              1600
+            ],
+            "captures": {
+              "scene": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd",
+              "edit-profile": "57ef6d23059bde534cc994d5436709650ce5bf74a30d1c28889f4077c42f3ea9",
+              "play": "323254e511d6767ba7214345800c66557118c139f6de35ea5f4de39a0ddf8b61",
+              "play-profile": "2b730c66cc4dad71cb3eb915606146a6673c18f77de761444c2aed348870b603",
+              "stopped": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd"
+            },
+            "scene": "5a4cedf4b4fc3dda12dc34c808692a24fd4914580d00cf3ceafc4074ff763915",
+            "timings": {
+              "edit-control": {
+                "frame": 256,
+                "mean": {
+                  "assetIoPollUs": 25,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 12,
+                  "renderSubmitUs": 524,
+                  "surfaceAcquireUs": 15160,
+                  "totalCpuUs": 15754
+                },
+                "p95": {
+                  "assetIoPollUs": 35,
+                  "physicsMotionUs": 0,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 18,
+                  "uiLayoutUs": 19,
+                  "renderSubmitUs": 573,
+                  "surfaceAcquireUs": 16120,
+                  "totalCpuUs": 16663
+                },
+                "p99": {
+                  "assetIoPollUs": 42,
+                  "physicsMotionUs": 0,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 21,
+                  "uiLayoutUs": 21,
+                  "renderSubmitUs": 2661,
+                  "surfaceAcquireUs": 16243,
+                  "totalCpuUs": 16754
+                }
+              },
+              "edit-profile": {
+                "frame": 517,
+                "mean": {
+                  "assetIoPollUs": 26,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 218,
+                  "renderSubmitUs": 503,
+                  "surfaceAcquireUs": 14979,
+                  "totalCpuUs": 15760
+                },
+                "p95": {
+                  "assetIoPollUs": 35,
+                  "physicsMotionUs": 0,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 17,
+                  "uiLayoutUs": 1374,
+                  "renderSubmitUs": 588,
+                  "surfaceAcquireUs": 15974,
+                  "totalCpuUs": 16519
+                },
+                "p99": {
+                  "assetIoPollUs": 39,
+                  "physicsMotionUs": 0,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 24,
+                  "uiLayoutUs": 1514,
+                  "renderSubmitUs": 616,
+                  "surfaceAcquireUs": 16040,
+                  "totalCpuUs": 16709
+                }
+              },
+              "play-control": {
+                "frame": 768,
+                "mean": {
+                  "assetIoPollUs": 35,
+                  "physicsMotionUs": 92,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 16,
+                  "audioUs": 63,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 68,
+                  "renderSubmitUs": 442,
+                  "surfaceAcquireUs": 14905,
+                  "totalCpuUs": 15658
+                },
+                "p95": {
+                  "assetIoPollUs": 49,
+                  "physicsMotionUs": 148,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 26,
+                  "audioUs": 106,
+                  "sceneExtractionUs": 16,
+                  "uiLayoutUs": 58,
+                  "renderSubmitUs": 540,
+                  "surfaceAcquireUs": 16686,
+                  "totalCpuUs": 17487
+                },
+                "p99": {
+                  "assetIoPollUs": 66,
+                  "physicsMotionUs": 168,
+                  "animationUs": 10,
+                  "triggersBehaviorsUs": 41,
+                  "audioUs": 162,
+                  "sceneExtractionUs": 18,
+                  "uiLayoutUs": 88,
+                  "renderSubmitUs": 606,
+                  "surfaceAcquireUs": 20685,
+                  "totalCpuUs": 21278
+                }
+              },
+              "play-profile": {
+                "frame": 1030,
+                "mean": {
+                  "assetIoPollUs": 38,
+                  "physicsMotionUs": 118,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 17,
+                  "audioUs": 93,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 143,
+                  "renderSubmitUs": 509,
+                  "surfaceAcquireUs": 14788,
+                  "totalCpuUs": 15747
+                },
+                "p95": {
+                  "assetIoPollUs": 49,
+                  "physicsMotionUs": 170,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 25,
+                  "audioUs": 148,
+                  "sceneExtractionUs": 17,
+                  "uiLayoutUs": 646,
+                  "renderSubmitUs": 595,
+                  "surfaceAcquireUs": 21923,
+                  "totalCpuUs": 22665
+                },
+                "p99": {
+                  "assetIoPollUs": 55,
+                  "physicsMotionUs": 513,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 28,
+                  "audioUs": 222,
+                  "sceneExtractionUs": 19,
+                  "uiLayoutUs": 710,
+                  "renderSubmitUs": 680,
+                  "surfaceAcquireUs": 22516,
+                  "totalCpuUs": 23206
+                }
+              }
+            }
+          },
+          "before": {
+            "edit": {
+              "intervals": 120,
+              "submittedFpsX10": 599,
+              "submissionP99Us": 17686,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "play": {
+              "intervals": 120,
+              "submittedFpsX10": 600,
+              "submissionP99Us": 18545,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "viewport": [
+              2560,
+              1600
+            ],
+            "captures": {
+              "scene": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd",
+              "edit-profile": "4f1dd4400517a29b68732d14d59bf943e3fbe863bf76c49fe9694bc4c5504fa7",
+              "play": "cf890e160c0bec410b0f33a84876a6178aa4cd11ca7024e0a597ade87a0a1c7c",
+              "play-profile": "b3813784d476275b4d7ed67985f0663df24ab7ddc2d015efe64fb250aa7a04e8",
+              "stopped": "395847c8d97d53a2132e109420ab0b067f6a3f69d70fe5c011efaafdb620f3fd"
+            },
+            "scene": "5a4cedf4b4fc3dda12dc34c808692a24fd4914580d00cf3ceafc4074ff763915",
+            "timings": {
+              "edit-control": {
+                "frame": 256,
+                "mean": {
+                  "assetIoPollUs": 27,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 14,
+                  "uiLayoutUs": 13,
+                  "renderSubmitUs": 504,
+                  "surfaceAcquireUs": 15229,
+                  "totalCpuUs": 15809
+                },
+                "p95": {
+                  "assetIoPollUs": 37,
+                  "physicsMotionUs": 0,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 16,
+                  "uiLayoutUs": 16,
+                  "renderSubmitUs": 609,
+                  "surfaceAcquireUs": 17036,
+                  "totalCpuUs": 17831
+                },
+                "p99": {
+                  "assetIoPollUs": 43,
+                  "physicsMotionUs": 0,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 27,
+                  "uiLayoutUs": 25,
+                  "renderSubmitUs": 830,
+                  "surfaceAcquireUs": 17644,
+                  "totalCpuUs": 18218
+                }
+              },
+              "edit-profile": {
+                "frame": 511,
+                "mean": {
+                  "assetIoPollUs": 25,
+                  "physicsMotionUs": 0,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 1084,
+                  "renderSubmitUs": 443,
+                  "surfaceAcquireUs": 14195,
+                  "totalCpuUs": 15780
+                },
+                "p95": {
+                  "assetIoPollUs": 34,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 19,
+                  "uiLayoutUs": 1342,
+                  "renderSubmitUs": 555,
+                  "surfaceAcquireUs": 15605,
+                  "totalCpuUs": 17227
+                },
+                "p99": {
+                  "assetIoPollUs": 61,
+                  "physicsMotionUs": 0,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 22,
+                  "uiLayoutUs": 1815,
+                  "renderSubmitUs": 591,
+                  "surfaceAcquireUs": 15863,
+                  "totalCpuUs": 17496
+                }
+              },
+              "play-control": {
+                "frame": 763,
+                "mean": {
+                  "assetIoPollUs": 42,
+                  "physicsMotionUs": 116,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 17,
+                  "audioUs": 91,
+                  "sceneExtractionUs": 14,
+                  "uiLayoutUs": 52,
+                  "renderSubmitUs": 537,
+                  "surfaceAcquireUs": 14810,
+                  "totalCpuUs": 15709
+                },
+                "p95": {
+                  "assetIoPollUs": 55,
+                  "physicsMotionUs": 201,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 30,
+                  "audioUs": 175,
+                  "sceneExtractionUs": 22,
+                  "uiLayoutUs": 63,
+                  "renderSubmitUs": 655,
+                  "surfaceAcquireUs": 16861,
+                  "totalCpuUs": 17817
+                },
+                "p99": {
+                  "assetIoPollUs": 80,
+                  "physicsMotionUs": 223,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 33,
+                  "audioUs": 199,
+                  "sceneExtractionUs": 28,
+                  "uiLayoutUs": 68,
+                  "renderSubmitUs": 792,
+                  "surfaceAcquireUs": 17798,
+                  "totalCpuUs": 18493
+                }
+              },
+              "play-profile": {
+                "frame": 1021,
+                "mean": {
+                  "assetIoPollUs": 94,
+                  "physicsMotionUs": 164,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 18,
+                  "audioUs": 92,
+                  "sceneExtractionUs": 14,
+                  "uiLayoutUs": 698,
+                  "renderSubmitUs": 534,
+                  "surfaceAcquireUs": 14095,
+                  "totalCpuUs": 15739
+                },
+                "p95": {
+                  "assetIoPollUs": 51,
+                  "physicsMotionUs": 197,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 28,
+                  "audioUs": 174,
+                  "sceneExtractionUs": 18,
+                  "uiLayoutUs": 770,
+                  "renderSubmitUs": 683,
+                  "surfaceAcquireUs": 15913,
+                  "totalCpuUs": 17461
+                },
+                "p99": {
+                  "assetIoPollUs": 320,
+                  "physicsMotionUs": 2144,
+                  "animationUs": 8,
+                  "triggersBehaviorsUs": 30,
+                  "audioUs": 185,
+                  "sceneExtractionUs": 23,
+                  "uiLayoutUs": 885,
+                  "renderSubmitUs": 772,
+                  "surfaceAcquireUs": 17005,
+                  "totalCpuUs": 18322
+                }
+              }
+            }
+          }
+        }
+      ],
+      "summary": {
+        "edit-profile": {
+          "ui_mean_us": {
+            "before": 1149.5,
+            "after": 172.5,
+            "wins": 6,
+            "change_percent": -84.99347542409743
+          },
+          "ui_p99_us": {
+            "before": 1579.0,
+            "after": 1147.5,
+            "wins": 5,
+            "change_percent": -27.327422419252688
+          },
+          "cpu_p99_us": {
+            "before": 18025.5,
+            "after": 16702.0,
+            "wins": 5,
+            "change_percent": -7.3423760783334675
+          },
+          "acquire_p99_us": {
+            "before": 16354.0,
+            "after": 16282.5,
+            "wins": 3,
+            "change_percent": -0.43720190779014123
+          }
+        },
+        "edit-control": {
+          "ui_mean_us": {
+            "before": 12.0,
+            "after": 9.0,
+            "wins": 5,
+            "change_percent": -25.0
+          },
+          "ui_p99_us": {
+            "before": 23.5,
+            "after": 15.0,
+            "wins": 6,
+            "change_percent": -36.170212765957444
+          },
+          "cpu_p99_us": {
+            "before": 17903.5,
+            "after": 17914.0,
+            "wins": 3,
+            "change_percent": 0.058647750439866364
+          },
+          "acquire_p99_us": {
+            "before": 17487.0,
+            "after": 17213.0,
+            "wins": 3,
+            "change_percent": -1.5668782524160818
+          }
+        },
+        "play-profile": {
+          "ui_mean_us": {
+            "before": 503.0,
+            "after": 104.0,
+            "wins": 6,
+            "change_percent": -79.32405566600397
+          },
+          "ui_p99_us": {
+            "before": 642.5,
+            "after": 544.0,
+            "wins": 4,
+            "change_percent": -15.330739299610896
+          },
+          "cpu_p99_us": {
+            "before": 19130.5,
+            "after": 19815.5,
+            "wins": 4,
+            "change_percent": 3.580669611353593
+          },
+          "acquire_p99_us": {
+            "before": 17947.0,
+            "after": 18797.5,
+            "wins": 3,
+            "change_percent": 4.7389535855574705
+          }
+        },
+        "play-control": {
+          "ui_mean_us": {
+            "before": 35.0,
+            "after": 41.0,
+            "wins": 1,
+            "change_percent": 17.14285714285715
+          },
+          "ui_p99_us": {
+            "before": 55.5,
+            "after": 59.5,
+            "wins": 3,
+            "change_percent": 7.2072072072072
+          },
+          "cpu_p99_us": {
+            "before": 18068.0,
+            "after": 17064.5,
+            "wins": 5,
+            "change_percent": -5.554018153641794
+          },
+          "acquire_p99_us": {
+            "before": 17419.5,
+            "after": 16521.0,
+            "wins": 4,
+            "change_percent": -5.158012572117454
+          }
+        }
+      }
+    },
+    "river-run": {
+      "samples": [
+        {
+          "before": {
+            "edit": {
+              "intervals": 120,
+              "submittedFpsX10": 458,
+              "submissionP99Us": 50443,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 456,
+              "displayP99Us": 50000,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "play": {
+              "intervals": 120,
+              "submittedFpsX10": 518,
+              "submissionP99Us": 34280,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 518,
+              "displayP99Us": 33334,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "viewport": [
+              2560,
+              1600
+            ],
+            "captures": {
+              "scene": "d4b7bed10d8cacab13d80057dfc441d8892b3e082d9279f2dcadbfe85af322ea",
+              "edit-profile": "50279a0253c904f001b8d82cc8bec99cb81da38d70d597d9a5fb45bf3188b071",
+              "play": "099bd0d6cad3fd6a99a33f19ed52cc6647c69de84df9933541d27e2183932833",
+              "play-profile": "87db86de6bf97a65406c5358fc5dc2840b9b2a86d4f6c88cd8f2b6bd9e67c99d",
+              "stopped": "d4b7bed10d8cacab13d80057dfc441d8892b3e082d9279f2dcadbfe85af322ea"
+            },
+            "scene": "586969456376e6cd77e964b68363bc0ace575dfa66852444e18402b5e53fa58f",
+            "timings": {
+              "edit-control": {
+                "frame": 249,
+                "mean": {
+                  "assetIoPollUs": 36,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 14,
+                  "uiLayoutUs": 17,
+                  "renderSubmitUs": 1043,
+                  "surfaceAcquireUs": 18090,
+                  "totalCpuUs": 19224
+                },
+                "p95": {
+                  "assetIoPollUs": 48,
+                  "physicsMotionUs": 0,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 20,
+                  "uiLayoutUs": 25,
+                  "renderSubmitUs": 1352,
+                  "surfaceAcquireUs": 32626,
+                  "totalCpuUs": 33878
+                },
+                "p99": {
+                  "assetIoPollUs": 57,
+                  "physicsMotionUs": 0,
+                  "animationUs": 8,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 25,
+                  "uiLayoutUs": 29,
+                  "renderSubmitUs": 1657,
+                  "surfaceAcquireUs": 49151,
+                  "totalCpuUs": 50182
+                }
+              },
+              "edit-profile": {
+                "frame": 502,
+                "mean": {
+                  "assetIoPollUs": 36,
+                  "physicsMotionUs": 0,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 15,
+                  "uiLayoutUs": 1742,
+                  "renderSubmitUs": 1129,
+                  "surfaceAcquireUs": 17717,
+                  "totalCpuUs": 20664
+                },
+                "p95": {
+                  "assetIoPollUs": 53,
+                  "physicsMotionUs": 0,
+                  "animationUs": 8,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 21,
+                  "uiLayoutUs": 1869,
+                  "renderSubmitUs": 1472,
+                  "surfaceAcquireUs": 31135,
+                  "totalCpuUs": 34304
+                },
+                "p99": {
+                  "assetIoPollUs": 63,
+                  "physicsMotionUs": 0,
+                  "animationUs": 9,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 29,
+                  "uiLayoutUs": 2004,
+                  "renderSubmitUs": 1677,
+                  "surfaceAcquireUs": 46162,
+                  "totalCpuUs": 49261
+                }
+              },
+              "play-control": {
+                "frame": 734,
+                "mean": {
+                  "assetIoPollUs": 68,
+                  "physicsMotionUs": 361,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 26,
+                  "audioUs": 99,
+                  "sceneExtractionUs": 17,
+                  "uiLayoutUs": 61,
+                  "renderSubmitUs": 1110,
+                  "surfaceAcquireUs": 14681,
+                  "totalCpuUs": 16455
+                },
+                "p95": {
+                  "assetIoPollUs": 69,
+                  "physicsMotionUs": 533,
+                  "animationUs": 8,
+                  "triggersBehaviorsUs": 38,
+                  "audioUs": 173,
+                  "sceneExtractionUs": 21,
+                  "uiLayoutUs": 72,
+                  "renderSubmitUs": 1315,
+                  "surfaceAcquireUs": 21411,
+                  "totalCpuUs": 23161
+                },
+                "p99": {
+                  "assetIoPollUs": 532,
+                  "physicsMotionUs": 1121,
+                  "animationUs": 9,
+                  "triggersBehaviorsUs": 51,
+                  "audioUs": 200,
+                  "sceneExtractionUs": 27,
+                  "uiLayoutUs": 77,
+                  "renderSubmitUs": 1468,
+                  "surfaceAcquireUs": 32102,
+                  "totalCpuUs": 33968
+                }
+              },
+              "play-profile": {
+                "frame": 996,
+                "mean": {
+                  "assetIoPollUs": 50,
+                  "physicsMotionUs": 529,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 29,
+                  "audioUs": 107,
+                  "sceneExtractionUs": 17,
+                  "uiLayoutUs": 779,
+                  "renderSubmitUs": 1245,
+                  "surfaceAcquireUs": 15402,
+                  "totalCpuUs": 18191
+                },
+                "p95": {
+                  "assetIoPollUs": 71,
+                  "physicsMotionUs": 764,
+                  "animationUs": 8,
+                  "triggersBehaviorsUs": 42,
+                  "audioUs": 193,
+                  "sceneExtractionUs": 24,
+                  "uiLayoutUs": 888,
+                  "renderSubmitUs": 1592,
+                  "surfaceAcquireUs": 30696,
+                  "totalCpuUs": 33555
+                },
+                "p99": {
+                  "assetIoPollUs": 179,
+                  "physicsMotionUs": 1092,
+                  "animationUs": 9,
+                  "triggersBehaviorsUs": 54,
+                  "audioUs": 200,
+                  "sceneExtractionUs": 31,
+                  "uiLayoutUs": 993,
+                  "renderSubmitUs": 2188,
+                  "surfaceAcquireUs": 31113,
+                  "totalCpuUs": 34088
+                }
+              }
+            }
+          },
+          "after": {
+            "edit": {
+              "intervals": 120,
+              "submittedFpsX10": 599,
+              "submissionP99Us": 18610,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 600,
+              "displayP99Us": 16667,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "play": {
+              "intervals": 120,
+              "submittedFpsX10": 464,
+              "submissionP99Us": 50032,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 465,
+              "displayP99Us": 50000,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "viewport": [
+              2560,
+              1600
+            ],
+            "captures": {
+              "scene": "d4b7bed10d8cacab13d80057dfc441d8892b3e082d9279f2dcadbfe85af322ea",
+              "edit-profile": "7afff4daf4edbee787b8cf7830b2d88863d57543d1d5b0942b7e87ce39d91fa6",
+              "play": "49103099271f116fcf775866f9fd6dce691e52a2d17c1ddb471fc5bcaaa73047",
+              "play-profile": "e79dfc518a61ce79b5a48633c124c8b63eaf046f99487ba971c0a0eed40ce8bd",
+              "stopped": "d4b7bed10d8cacab13d80057dfc441d8892b3e082d9279f2dcadbfe85af322ea"
+            },
+            "scene": "586969456376e6cd77e964b68363bc0ace575dfa66852444e18402b5e53fa58f",
+            "timings": {
+              "edit-control": {
+                "frame": 254,
+                "mean": {
+                  "assetIoPollUs": 44,
+                  "physicsMotionUs": 0,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 15,
+                  "renderSubmitUs": 777,
+                  "surfaceAcquireUs": 14850,
+                  "totalCpuUs": 15726
+                },
+                "p95": {
+                  "assetIoPollUs": 44,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 15,
+                  "uiLayoutUs": 22,
+                  "renderSubmitUs": 904,
+                  "surfaceAcquireUs": 16002,
+                  "totalCpuUs": 16836
+                },
+                "p99": {
+                  "assetIoPollUs": 509,
+                  "physicsMotionUs": 0,
+                  "animationUs": 9,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 25,
+                  "uiLayoutUs": 28,
+                  "renderSubmitUs": 971,
+                  "surfaceAcquireUs": 16085,
+                  "totalCpuUs": 16957
+                }
+              },
+              "edit-profile": {
+                "frame": 514,
+                "mean": {
+                  "assetIoPollUs": 25,
+                  "physicsMotionUs": 0,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 168,
+                  "renderSubmitUs": 756,
+                  "surfaceAcquireUs": 14820,
+                  "totalCpuUs": 15800
+                },
+                "p95": {
+                  "assetIoPollUs": 32,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 1070,
+                  "renderSubmitUs": 913,
+                  "surfaceAcquireUs": 15820,
+                  "totalCpuUs": 16737
+                },
+                "p99": {
+                  "assetIoPollUs": 36,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 17,
+                  "uiLayoutUs": 1099,
+                  "renderSubmitUs": 967,
+                  "surfaceAcquireUs": 15966,
+                  "totalCpuUs": 17100
+                }
+              },
+              "play-control": {
+                "frame": 764,
+                "mean": {
+                  "assetIoPollUs": 40,
+                  "physicsMotionUs": 190,
+                  "animationUs": 3,
+                  "triggersBehaviorsUs": 14,
+                  "audioUs": 48,
+                  "sceneExtractionUs": 12,
+                  "uiLayoutUs": 39,
+                  "renderSubmitUs": 732,
+                  "surfaceAcquireUs": 14687,
+                  "totalCpuUs": 15785
+                },
+                "p95": {
+                  "assetIoPollUs": 45,
+                  "physicsMotionUs": 315,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 23,
+                  "audioUs": 92,
+                  "sceneExtractionUs": 16,
+                  "uiLayoutUs": 46,
+                  "renderSubmitUs": 856,
+                  "surfaceAcquireUs": 15614,
+                  "totalCpuUs": 16646
+                },
+                "p99": {
+                  "assetIoPollUs": 49,
+                  "physicsMotionUs": 317,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 24,
+                  "audioUs": 103,
+                  "sceneExtractionUs": 17,
+                  "uiLayoutUs": 53,
+                  "renderSubmitUs": 917,
+                  "surfaceAcquireUs": 15996,
+                  "totalCpuUs": 16920
+                }
+              },
+              "play-profile": {
+                "frame": 1025,
+                "mean": {
+                  "assetIoPollUs": 55,
+                  "physicsMotionUs": 432,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 24,
+                  "audioUs": 95,
+                  "sceneExtractionUs": 15,
+                  "uiLayoutUs": 169,
+                  "renderSubmitUs": 992,
+                  "surfaceAcquireUs": 18379,
+                  "totalCpuUs": 20188
+                },
+                "p95": {
+                  "assetIoPollUs": 56,
+                  "physicsMotionUs": 704,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 38,
+                  "audioUs": 167,
+                  "sceneExtractionUs": 18,
+                  "uiLayoutUs": 692,
+                  "renderSubmitUs": 1246,
+                  "surfaceAcquireUs": 32654,
+                  "totalCpuUs": 34373
+                },
+                "p99": {
+                  "assetIoPollUs": 399,
+                  "physicsMotionUs": 893,
+                  "animationUs": 9,
+                  "triggersBehaviorsUs": 46,
+                  "audioUs": 223,
+                  "sceneExtractionUs": 24,
+                  "uiLayoutUs": 720,
+                  "renderSubmitUs": 1857,
+                  "surfaceAcquireUs": 48320,
+                  "totalCpuUs": 49851
+                }
+              }
+            }
+          }
+        },
+        {
+          "after": {
+            "edit": {
+              "intervals": 120,
+              "submittedFpsX10": 589,
+              "submissionP99Us": 33616,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 585,
+              "displayP99Us": 33333,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "play": {
+              "intervals": 120,
+              "submittedFpsX10": 474,
+              "submissionP99Us": 34516,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 477,
+              "displayP99Us": 33334,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "viewport": [
+              2560,
+              1600
+            ],
+            "captures": {
+              "scene": "d4b7bed10d8cacab13d80057dfc441d8892b3e082d9279f2dcadbfe85af322ea",
+              "edit-profile": "36c4e104087ab6c0986d78fe52b30480b6e8d8d2c4da12d926e95359243abebf",
+              "play": "251fc539387052745f652c660e598cc7ae0c57c834f9559b06a9f1981373e912",
+              "play-profile": "df735dacd6f06c36e7b048618407fc1662e8d31f0ece8bf61b5f0fa5e7b953d2",
+              "stopped": "d4b7bed10d8cacab13d80057dfc441d8892b3e082d9279f2dcadbfe85af322ea"
+            },
+            "scene": "586969456376e6cd77e964b68363bc0ace575dfa66852444e18402b5e53fa58f",
+            "timings": {
+              "edit-control": {
+                "frame": 244,
+                "mean": {
+                  "assetIoPollUs": 29,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 19,
+                  "uiLayoutUs": 15,
+                  "renderSubmitUs": 869,
+                  "surfaceAcquireUs": 17895,
+                  "totalCpuUs": 18848
+                },
+                "p95": {
+                  "assetIoPollUs": 41,
+                  "physicsMotionUs": 0,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 17,
+                  "uiLayoutUs": 21,
+                  "renderSubmitUs": 1009,
+                  "surfaceAcquireUs": 32237,
+                  "totalCpuUs": 33242
+                },
+                "p99": {
+                  "assetIoPollUs": 47,
+                  "physicsMotionUs": 0,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 37,
+                  "uiLayoutUs": 31,
+                  "renderSubmitUs": 1224,
+                  "surfaceAcquireUs": 48774,
+                  "totalCpuUs": 49896
+                }
+              },
+              "edit-profile": {
+                "frame": 503,
+                "mean": {
+                  "assetIoPollUs": 36,
+                  "physicsMotionUs": 0,
+                  "animationUs": 4,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 227,
+                  "renderSubmitUs": 959,
+                  "surfaceAcquireUs": 15227,
+                  "totalCpuUs": 16482
+                },
+                "p95": {
+                  "assetIoPollUs": 38,
+                  "physicsMotionUs": 0,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 15,
+                  "uiLayoutUs": 1443,
+                  "renderSubmitUs": 1347,
+                  "surfaceAcquireUs": 16346,
+                  "totalCpuUs": 17790
+                },
+                "p99": {
+                  "assetIoPollUs": 44,
+                  "physicsMotionUs": 0,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 40,
+                  "uiLayoutUs": 1580,
+                  "renderSubmitUs": 2474,
+                  "surfaceAcquireUs": 39079,
+                  "totalCpuUs": 42411
+                }
+              },
+              "play-control": {
+                "frame": 737,
+                "mean": {
+                  "assetIoPollUs": 46,
+                  "physicsMotionUs": 362,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 25,
+                  "audioUs": 96,
+                  "sceneExtractionUs": 17,
+                  "uiLayoutUs": 56,
+                  "renderSubmitUs": 1009,
+                  "surfaceAcquireUs": 17759,
+                  "totalCpuUs": 19399
+                },
+                "p95": {
+                  "assetIoPollUs": 64,
+                  "physicsMotionUs": 544,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 39,
+                  "audioUs": 171,
+                  "sceneExtractionUs": 24,
+                  "uiLayoutUs": 73,
+                  "renderSubmitUs": 1190,
+                  "surfaceAcquireUs": 31821,
+                  "totalCpuUs": 33390
+                },
+                "p99": {
+                  "assetIoPollUs": 73,
+                  "physicsMotionUs": 731,
+                  "animationUs": 8,
+                  "triggersBehaviorsUs": 44,
+                  "audioUs": 198,
+                  "sceneExtractionUs": 29,
+                  "uiLayoutUs": 77,
+                  "renderSubmitUs": 1272,
+                  "surfaceAcquireUs": 32289,
+                  "totalCpuUs": 33785
+                }
+              },
+              "play-profile": {
+                "frame": 1003,
+                "mean": {
+                  "assetIoPollUs": 42,
+                  "physicsMotionUs": 425,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 23,
+                  "audioUs": 94,
+                  "sceneExtractionUs": 16,
+                  "uiLayoutUs": 169,
+                  "renderSubmitUs": 996,
+                  "surfaceAcquireUs": 17940,
+                  "totalCpuUs": 19733
+                },
+                "p95": {
+                  "assetIoPollUs": 55,
+                  "physicsMotionUs": 786,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 41,
+                  "audioUs": 194,
+                  "sceneExtractionUs": 20,
+                  "uiLayoutUs": 692,
+                  "renderSubmitUs": 1262,
+                  "surfaceAcquireUs": 32127,
+                  "totalCpuUs": 33628
+                },
+                "p99": {
+                  "assetIoPollUs": 67,
+                  "physicsMotionUs": 879,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 46,
+                  "audioUs": 220,
+                  "sceneExtractionUs": 25,
+                  "uiLayoutUs": 741,
+                  "renderSubmitUs": 1520,
+                  "surfaceAcquireUs": 32566,
+                  "totalCpuUs": 34138
+                }
+              }
+            }
+          },
+          "before": {
+            "edit": {
+              "intervals": 120,
+              "submittedFpsX10": 567,
+              "submissionP99Us": 34140,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 567,
+              "displayP99Us": 33334,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "play": {
+              "intervals": 120,
+              "submittedFpsX10": 529,
+              "submissionP99Us": 38724,
+              "surfaceRetries": 0,
+              "displayClock": true,
+              "displayFpsX10": 526,
+              "displayP99Us": 33334,
+              "missing": 0,
+              "skipped": 0,
+              "invalid": 0
+            },
+            "viewport": [
+              2560,
+              1600
+            ],
+            "captures": {
+              "scene": "d4b7bed10d8cacab13d80057dfc441d8892b3e082d9279f2dcadbfe85af322ea",
+              "edit-profile": "e9bbc8190e19c32125a3e01755efb50fc4a82a53f44a3311121e99adb0f1ec55",
+              "play": "3c03de6512698f1a857e520c5a119c7c15465020ac16a66afd5c659c1b47df77",
+              "play-profile": "c148def8f7fe1bdc756689ebb8e80429d3296a544463adaac1ee9d955cb6546a",
+              "stopped": "d4b7bed10d8cacab13d80057dfc441d8892b3e082d9279f2dcadbfe85af322ea"
+            },
+            "scene": "586969456376e6cd77e964b68363bc0ace575dfa66852444e18402b5e53fa58f",
+            "timings": {
+              "edit-control": {
+                "frame": 261,
+                "mean": {
+                  "assetIoPollUs": 34,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 15,
+                  "renderSubmitUs": 1008,
+                  "surfaceAcquireUs": 16911,
+                  "totalCpuUs": 18003
+                },
+                "p95": {
+                  "assetIoPollUs": 46,
+                  "physicsMotionUs": 0,
+                  "animationUs": 6,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 15,
+                  "uiLayoutUs": 20,
+                  "renderSubmitUs": 1188,
+                  "surfaceAcquireUs": 32133,
+                  "totalCpuUs": 33236
+                },
+                "p99": {
+                  "assetIoPollUs": 91,
+                  "physicsMotionUs": 0,
+                  "animationUs": 9,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 20,
+                  "uiLayoutUs": 27,
+                  "renderSubmitUs": 1255,
+                  "surfaceAcquireUs": 32892,
+                  "totalCpuUs": 34535
+                }
+              },
+              "edit-profile": {
+                "frame": 536,
+                "mean": {
+                  "assetIoPollUs": 32,
+                  "physicsMotionUs": 0,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 13,
+                  "uiLayoutUs": 1712,
+                  "renderSubmitUs": 1271,
+                  "surfaceAcquireUs": 13466,
+                  "totalCpuUs": 16516
+                },
+                "p95": {
+                  "assetIoPollUs": 41,
+                  "physicsMotionUs": 0,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 16,
+                  "uiLayoutUs": 1870,
+                  "renderSubmitUs": 1690,
+                  "surfaceAcquireUs": 14676,
+                  "totalCpuUs": 19363
+                },
+                "p99": {
+                  "assetIoPollUs": 46,
+                  "physicsMotionUs": 0,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 0,
+                  "audioUs": 0,
+                  "sceneExtractionUs": 19,
+                  "uiLayoutUs": 2405,
+                  "renderSubmitUs": 3973,
+                  "surfaceAcquireUs": 30358,
+                  "totalCpuUs": 33689
+                }
+              },
+              "play-control": {
+                "frame": 789,
+                "mean": {
+                  "assetIoPollUs": 50,
+                  "physicsMotionUs": 354,
+                  "animationUs": 12,
+                  "triggersBehaviorsUs": 26,
+                  "audioUs": 109,
+                  "sceneExtractionUs": 18,
+                  "uiLayoutUs": 74,
+                  "renderSubmitUs": 1153,
+                  "surfaceAcquireUs": 16496,
+                  "totalCpuUs": 18346
+                },
+                "p95": {
+                  "assetIoPollUs": 78,
+                  "physicsMotionUs": 748,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 54,
+                  "audioUs": 274,
+                  "sceneExtractionUs": 24,
+                  "uiLayoutUs": 82,
+                  "renderSubmitUs": 1422,
+                  "surfaceAcquireUs": 35884,
+                  "totalCpuUs": 37261
+                },
+                "p99": {
+                  "assetIoPollUs": 96,
+                  "physicsMotionUs": 807,
+                  "animationUs": 10,
+                  "triggersBehaviorsUs": 57,
+                  "audioUs": 288,
+                  "sceneExtractionUs": 36,
+                  "uiLayoutUs": 93,
+                  "renderSubmitUs": 1946,
+                  "surfaceAcquireUs": 43731,
+                  "totalCpuUs": 45553
+                }
+              },
+              "play-profile": {
+                "frame": 1054,
+                "mean": {
+                  "assetIoPollUs": 50,
+                  "physicsMotionUs": 406,
+                  "animationUs": 5,
+                  "triggersBehaviorsUs": 23,
+                  "audioUs": 95,
+                  "sceneExtractionUs": 16,
+                  "uiLayoutUs": 684,
+                  "renderSubmitUs": 1069,
+                  "surfaceAcquireUs": 15881,
+                  "totalCpuUs": 18262
+                },
+                "p95": {
+                  "assetIoPollUs": 60,
+                  "physicsMotionUs": 893,
+                  "animationUs": 7,
+                  "triggersBehaviorsUs": 48,
+                  "audioUs": 247,
+                  "sceneExtractionUs": 19,
+                  "uiLayoutUs": 788,
+                  "renderSubmitUs": 1431,
+                  "surfaceAcquireUs": 31399,
+                  "totalCpuUs": 33453
+                },
+                "p99": {
+                  "assetIoPollUs": 79,
+                  "physicsMotionUs": 1119,
+                  "animationUs": 8,
+                  "triggersBehaviorsUs": 60,
+                  "audioUs": 294,
+                  "sceneExtractionUs": 25,
+                  "uiLayoutUs": 846,
+                  "renderSubmitUs": 1554,
+                  "surfaceAcquireUs": 42609,
+                  "totalCpuUs": 45128
+                }
+              }
+            }
+          }
+        }
+      ],
+      "summary": {
+        "edit-profile": {
+          "ui_mean_us": {
+            "before": 1727.0,
+            "after": 197.5,
+            "wins": 2,
+            "change_percent": -88.56398378691372
+          },
+          "ui_p99_us": {
+            "before": 2204.5,
+            "after": 1339.5,
+            "wins": 2,
+            "change_percent": -39.23792243139034
+          },
+          "cpu_p99_us": {
+            "before": 41475.0,
+            "after": 29755.5,
+            "wins": 1,
+            "change_percent": -28.256781193490056
+          },
+          "acquire_p99_us": {
+            "before": 38260.0,
+            "after": 27522.5,
+            "wins": 1,
+            "change_percent": -28.064558285415576
+          }
+        },
+        "edit-control": {
+          "ui_mean_us": {
+            "before": 16.0,
+            "after": 15.0,
+            "wins": 1,
+            "change_percent": -6.25
+          },
+          "ui_p99_us": {
+            "before": 28.0,
+            "after": 29.5,
+            "wins": 1,
+            "change_percent": 5.35714285714286
+          },
+          "cpu_p99_us": {
+            "before": 42358.5,
+            "after": 33426.5,
+            "wins": 1,
+            "change_percent": -21.08667681811207
+          },
+          "acquire_p99_us": {
+            "before": 41021.5,
+            "after": 32429.5,
+            "wins": 1,
+            "change_percent": -20.945114147459254
+          }
+        },
+        "play-profile": {
+          "ui_mean_us": {
+            "before": 731.5,
+            "after": 169.0,
+            "wins": 2,
+            "change_percent": -76.89678742310322
+          },
+          "ui_p99_us": {
+            "before": 919.5,
+            "after": 730.5,
+            "wins": 2,
+            "change_percent": -20.55464926590538
+          },
+          "cpu_p99_us": {
+            "before": 39608.0,
+            "after": 41994.5,
+            "wins": 1,
+            "change_percent": 6.025297919612194
+          },
+          "acquire_p99_us": {
+            "before": 36861.0,
+            "after": 40443.0,
+            "wins": 1,
+            "change_percent": 9.717587694311058
+          }
+        },
+        "play-control": {
+          "ui_mean_us": {
+            "before": 67.5,
+            "after": 47.5,
+            "wins": 2,
+            "change_percent": -29.629629629629626
+          },
+          "ui_p99_us": {
+            "before": 85.0,
+            "after": 65.0,
+            "wins": 2,
+            "change_percent": -23.529411764705888
+          },
+          "cpu_p99_us": {
+            "before": 39760.5,
+            "after": 25352.5,
+            "wins": 2,
+            "change_percent": -36.23696885099533
+          },
+          "acquire_p99_us": {
+            "before": 37916.5,
+            "after": 24142.5,
+            "wins": 2,
+            "change_percent": -36.32719264700065
+          }
+        }
+      }
+    }
+  },
+  "complete": false
+}

@@ -12,12 +12,47 @@ __pycache__/
 
 .DS_Store
 
+# Imported-artifact caches generated inside project folders
+**/.voxy-cache/
+
 /assets/environments/bistro/cache/
 
-# Run outputs and local tooling state
+# Run outputs, local packages and local tooling state
 /artifacts/*
-!/artifacts/rig-constant-parents-2026-10-03/
 !/artifacts/character-bind-pose-2026-10-07/
+!/artifacts/character-bind-pose-2026-10-07/**
+!/artifacts/rig-constant-parents-2026-10-03/
+!/artifacts/rig-constant-parents-2026-10-03/**
+/docs/body-film-*-state.json
+/docs/architecture-performance/
+/.research/
+*.vpak
+# Small, versioned browser and replay fixtures.
+!/docs/engine-status-2026-11-11/web-project-package/**/*.vpak
+!/docs/engine-status-2026-12-12/dynamics/assembly.vpak
+!/docs/engine-status-2026-12-12/dynamics/scaled.vpak
+!/docs/engine-status-2026-12-12/sessions/preliminary.vpak
+!/docs/engine-status-2026-12-12/retarget/*.vpak
+!/docs/engine-status-2026-12-12/vmodel/browser-vmodel.vpak
+!/docs/engine-status-2026-12-12/vmodel/skinned/browser-skinned-vmodel.vpak
+!/docs/engine-status-2026-12-12/vmodel/morph/morph-mixed.vpak
+!/docs/engine-status-2026-12-12/vmodel/morph-lod/browser-morph-lod-vmodel.vpak
+!/docs/engine-status-2026-12-12/vmodel/parts/browser-model-parts.vpak
+!/docs/engine-status-2026-12-12/vmodel/textured/browser-textured-vmodel.vpak
+!/docs/engine-status-2026-12-12/vmodel/parts-lod/browser-parts-lod.vpak
+!/docs/engine-status-2026-12-12/vmodel/scenes/browser-scenes.vpak
+!/docs/engine-status-2026-12-12/vmodel/decals/browser-decals.vpak
+!/docs/engine-status-2026-12-12/vmodel/decals/browser-decals-exit.vpak
+!/docs/engine-status-2026-12-12/vmodel/decals/browser-decals-over-budget.vpak
+!/docs/engine-status-2026-12-12/vmodel/decals/browser-decals-byte-budget.vpak
+!/docs/engine-status-2026-12-12/vmodel/decals/browser-decals-walk.vpak
+!/docs/engine-status-2026-12-12/navigation/browser-navigation.vpak
+!/docs/engine-status-2026-12-12/audio/browser-audio.vpak
+*.vprobes.tmp
+*_skipped.face
+*_skipped.node
+*.profdata
+/lcov.info
 /rag.duckdb
 /rag.pid
 

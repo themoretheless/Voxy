@@ -1,7 +1,15 @@
 //! Actual prepared-body skin binding parity; not a full-game FPS benchmark.
+#[expect(
+    dead_code,
+    reason = "module is shared with voxy_demos; this example only builds PreparedNormals"
+)]
 #[path = "../../voxy_demos/src/surface_normals.rs"]
 mod surface_normals;
 use voxy_render::{SceneRenderer, SurfaceDeformationWeight};
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     pollster::block_on(async {
         let asset = voxy_render::ObjAsset::parse(
@@ -31,7 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let vertex = b["vertex"].as_u64().unwrap() as usize;
             let triangle = b["triangle"].as_u64().unwrap() as usize;
             let weights: [f64; 3] = serde_json::from_value(b["weights"].clone())?;
-            bindings.push(physics::skin::SurfaceBinding {
+            bindings.push(physics_bio::skin::SurfaceBinding {
                 vertex,
                 triangle,
                 weights,
@@ -43,7 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 });
             }
         }
-        let embedding = physics::skin::SkinEmbedding::new(
+        let embedding = physics_bio::skin::SkinEmbedding::new(
             mesh.vertices().len(),
             nodes.len(),
             triangles,

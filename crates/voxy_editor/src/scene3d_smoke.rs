@@ -9,7 +9,10 @@ pub(super) struct Smoke {
     ticks: u64,
 }
 impl App {
-    #[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub(super) fn scene3d_acceptance(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
         let Some(mut smoke) = self.scene3d_smoke.take() else {
             return Ok(false);
@@ -257,9 +260,10 @@ impl App {
                     let graphics = self.graphics.as_mut().ok_or("missing graphics")?;
                     let budget = graphics.residency_cache.budget;
                     graphics.residency_cache.budget = graphics.residency_cache.live_bytes();
-                    let rejected = crate::ModelGraphics::upload(
+                    let rejected = crate::ModelGraphics::upload_on(
                         &graphics.renderer,
-                        &graphics.host,
+                        &graphics.device,
+                        &graphics.queue,
                         &candidate,
                         &mut graphics.residency_cache,
                     )
@@ -276,9 +280,10 @@ impl App {
                     let geometry_budget = graphics.residency_cache.geometry_budget;
                     graphics.residency_cache.geometry_budget =
                         graphics.residency_cache.geometry_live;
-                    let rejected = crate::ModelGraphics::upload(
+                    let rejected = crate::ModelGraphics::upload_on(
                         &graphics.renderer,
-                        &graphics.host,
+                        &graphics.device,
+                        &graphics.queue,
                         asset.value(),
                         &mut graphics.residency_cache,
                     )

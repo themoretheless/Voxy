@@ -1,0 +1,310 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "camera",
+      "parent": null,
+      "name": "Camera",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.camera.v1": {
+          "legacy": false,
+          "perspective": true,
+          "target": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "distance": 6.5,
+          "yaw": 0.0,
+          "pitch": 0.0
+        }
+      }
+    },
+    {
+      "id": "burn",
+      "parent": null,
+      "name": "Burn quadrants",
+      "active": true,
+      "translation": [
+        -3.6,
+        1.25,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            2.0,
+            2.0
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-burn"
+        }
+      }
+    },
+    {
+      "id": "soot",
+      "parent": null,
+      "name": "Soot magenta",
+      "active": true,
+      "translation": [
+        -0.9,
+        1.25,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            2.0,
+            2.0
+          ],
+          "color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-soot"
+        }
+      }
+    },
+    {
+      "id": "untextured",
+      "parent": null,
+      "name": "Untextured yellow",
+      "active": true,
+      "translation": [
+        1.8,
+        1.25,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            2.0,
+            2.0
+          ],
+          "color": [
+            1.0,
+            1.0,
+            0.0,
+            1.0
+          ],
+          "fade": true
+        }
+      }
+    },
+    {
+      "id": "missing",
+      "parent": null,
+      "name": "Missing texture blue",
+      "active": true,
+      "translation": [
+        -3.6,
+        -1.35,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            2.0,
+            2.0
+          ],
+          "color": [
+            0.2,
+            0.4,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-missing"
+        }
+      }
+    },
+    {
+      "id": "broken",
+      "parent": null,
+      "name": "Broken texture green",
+      "active": true,
+      "translation": [
+        3.0,
+        -1.35,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            1.8,
+            1.8
+          ],
+          "color": [
+            0.2,
+            1.0,
+            0.2,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-broken"
+        }
+      }
+    },
+    {
+      "id": "trigger",
+      "parent": null,
+      "name": "Trigger decal",
+      "active": true,
+      "translation": [
+        0.5,
+        -1.35,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box-trigger.v1": {
+          "half_extents": [
+            1.1,
+            0.9,
+            1.0
+          ]
+        },
+        "game.trigger-decal-3d.v1": {
+          "decal": {
+            "size": [
+              2.0,
+              2.0
+            ],
+            "color": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ],
+            "lifetime": 0.75,
+            "fade": true,
+            "texture": "decal-trigger"
+          },
+          "despawn_on_exit": true
+        }
+      }
+    },
+    {
+      "id": "collider",
+      "parent": null,
+      "name": "Trigger collider",
+      "active": true,
+      "translation": [
+        0.5,
+        -1.35,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            0.25,
+            0.25,
+            0.25
+          ]
+        }
+      }
+    }
+  ]
+}

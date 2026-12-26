@@ -28,9 +28,28 @@ impl ShadowDrawMask {
     }
 }
 
-/// What one shadow raster depended on: geometry identity and revision plus the
-/// light clip-from-model transform bits.
-type ShadowKey = (u64, u64, [u32; 16]);
+/// An immutable light clip-from-model binding. Keep one per fixed
+/// transform and attach the current caster geometry when recording a frame.
+#[derive(Debug)]
+pub struct ShadowTransform {
+    device: wgpu::Device,
+    bindings: wgpu::BindGroup,
+}
+
+impl ShadowTransform {
+    /// # Errors
+    /// Rejects geometry from a different device.
+    pub fn draw<'a>(&self, geometry: &'a SceneGeometry) -> Result<ShadowDraw<'a>, SceneError> {
+        if !geometry.belongs_to(&self.device) {
+            return Err(SceneError::DeviceMismatch);
+        }
+        Ok(ShadowDraw {
+            device: self.device.clone(),
+            geometry,
+            bindings: self.bindings.clone(),
+        })
+    }
+}
 
 #[derive(Debug)]
 pub struct ShadowMap {
@@ -39,8 +58,6 @@ pub struct ShadowMap {
     view: wgpu::TextureView,
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
-    /// Keys of the draws the retained depth texture currently holds.
-    encoded: std::sync::Mutex<Vec<ShadowKey>>,
 }
 /// Immutable light-camera snapshot borrowing the current opaque geometry.
 #[derive(Debug)]
@@ -48,17 +65,39 @@ pub struct ShadowDraw<'a> {
     device: wgpu::Device,
     geometry: &'a SceneGeometry,
     bindings: wgpu::BindGroup,
-    key: ShadowKey,
 }
+/// One opaque depth pass preceding the scene. An empty draw list must still
+/// clear its map so the next frame cannot inherit a vanished caster.
+#[derive(Debug)]
+pub struct ShadowPass<'a> {
+    pub map: &'a ShadowMap,
+    pub draws: Vec<ShadowDraw<'a>>,
+}
+
+/// Record the shadow passes in order and forward the first timestamp to the scene.
+/// # Errors
+/// Rejects invalid geometry or incompatible resources.
+pub fn encode_shadow_passes<'t>(
+    encoder: &mut wgpu::CommandEncoder,
+    passes: &[ShadowPass<'_>],
+    mut timing: Option<crate::FrameTimestamps<'t>>,
+) -> Result<Option<crate::FrameTimestamps<'t>>, SceneError> {
+    for pass in passes {
+        pass.map.encode_timed(encoder, &pass.draws, timing)?;
+        timing = timing.map(crate::FrameTimestamps::after_start);
+    }
+    Ok(timing)
+}
+
 impl ShadowMap {
     pub(crate) fn belongs_to(&self, device: &wgpu::Device) -> bool {
         &self.device == device
     }
-    /// Create single-sample conventional depth, cleared to 1 and using Less.
-    /// The map is retained until explicitly replaced; no automatic resizing.
-    /// # Errors
-    /// Rejects zero dimensions or dimensions exceeding device texture limits.
-    pub fn new(device: &wgpu::Device, width: u32, height: u32) -> Result<Self, SceneError> {
+    fn depth(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+    ) -> Result<(wgpu::Texture, wgpu::TextureView), SceneError> {
         let limit = device.limits().max_texture_dimension_2d;
         if width == 0 || height == 0 || width > limit || height > limit {
             return Err(SceneError::InvalidGeometry);
@@ -80,19 +119,32 @@ impl ShadowMap {
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("shadow light transform"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(64),
-                },
-                count: None,
-            }],
-        });
+        Ok((texture, view))
+    }
+
+    /// An independent map of another size sharing this one's compiled pipeline.
+    /// # Errors
+    /// Rejects zero dimensions or dimensions exceeding device texture limits.
+    pub fn with_size(&self, width: u32, height: u32) -> Result<Self, SceneError> {
+        let (texture, view) = Self::depth(&self.device, width, height)?;
+        Ok(Self {
+            device: self.device.clone(),
+            texture,
+            view,
+            layout: self.layout.clone(),
+            pipeline: self.pipeline.clone(),
+        })
+    }
+
+    /// Create single-sample conventional depth, cleared to 1 and using Less.
+    /// The map is retained until explicitly replaced; no automatic resizing.
+    /// # Errors
+    /// Rejects zero dimensions or dimensions exceeding device texture limits.
+    pub fn new(device: &wgpu::Device, width: u32, height: u32) -> Result<Self, SceneError> {
+        let (texture, view) = Self::depth(device, width, height)?;
+        let layout = voxy_gpu_core::BindGroupLayoutBuilder::new(Some("shadow light transform"))
+            .uniform_buffer_sized(0, wgpu::ShaderStages::VERTEX, Some(64))
+            .build(device);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("shadow depth layout"),
             bind_group_layouts: &[Some(&layout)],
@@ -103,6 +155,7 @@ impl ShadowMap {
             source: wgpu::ShaderSource::Wgsl(include_str!("shadow_depth.wgsl").into()),
         });
         let attributes = wgpu::vertex_attr_array![0 => Float32x3];
+        crate::pipeline_count::note();
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("opaque shadow depth"),
             layout: Some(&pipeline_layout),
@@ -138,7 +191,6 @@ impl ShadowMap {
             view,
             layout,
             pipeline,
-            encoded: std::sync::Mutex::new(Vec::new()),
         })
     }
     /// Prepare an opaque draw with a finite light clip-from-model matrix.
@@ -153,6 +205,19 @@ impl ShadowMap {
         if !geometry.belongs_to(&self.device) {
             return Err(SceneError::DeviceMismatch);
         }
+        let transform = self.prepare_transform(clip_from_model)?;
+        Ok(ShadowDraw {
+            device: transform.device,
+            geometry,
+            bindings: transform.bindings,
+        })
+    }
+
+    /// Allocate an immutable light matrix independently of the geometry.
+    /// Changing the mesh, skin pose or index LOD does not change this matrix.
+    /// # Errors
+    /// Rejects nonfinite light clip-from-model transforms.
+    pub fn prepare_transform(&self, clip_from_model: Mat4) -> Result<ShadowTransform, SceneError> {
         if !clip_from_model.is_finite() {
             return Err(SceneError::InvalidTransform);
         }
@@ -163,26 +228,15 @@ impl ShadowMap {
                 contents: bytemuck::cast_slice(&clip_from_model.to_cols_array()),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
-        let bindings = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("shadow draw"),
-            layout: &self.layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform.as_entire_binding(),
-            }],
-        });
-        let (identity, revision) = geometry.shadow_key();
-        Ok(ShadowDraw {
+        let bindings = voxy_gpu_core::BindGroupBuilder::new(Some("shadow draw"), &self.layout)
+            .buffer(0, &uniform)
+            .build(&self.device);
+        Ok(ShadowTransform {
             device: self.device.clone(),
-            geometry,
             bindings,
-            key: (
-                identity,
-                revision,
-                clip_from_model.to_cols_array().map(f32::to_bits),
-            ),
         })
     }
+
     /// Clear and rasterize all supplied opaque triangles. Encode before map consumers.
     /// This stage ignores texture alpha/transmission and supplies no comparison bias.
     /// # Errors
@@ -192,22 +246,24 @@ impl ShadowMap {
         encoder: &mut wgpu::CommandEncoder,
         draws: &[ShadowDraw<'_>],
     ) -> Result<(), SceneError> {
+        self.encode_timed(encoder, draws, None)
+    }
+
+    fn encode_timed(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        draws: &[ShadowDraw<'_>],
+        timing: Option<crate::FrameTimestamps<'_>>,
+    ) -> Result<(), SceneError> {
         if draws.iter().any(|draw| draw.device != self.device) {
             return Err(SceneError::DeviceMismatch);
         }
-        // The depth texture is retained, so an identical draw list (same geometry
-        // allocations, no vertex/index writes since, same light transforms) already
-        // holds this raster and the pass is skipped.
-        let keys: Vec<ShadowKey> = draws.iter().map(|draw| draw.key).collect();
-        let mut encoded = self
-            .encoded
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !keys.is_empty() && *encoded == keys {
-            return Ok(());
-        }
+        // A compute skinning pass may have rewritten the same vertex allocation.
+        // Also, a previous encoder can be discarded or submitted out of order.
+        // Recording commands is not evidence that the texture contains a raster.
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("opaque shadow raster"),
+            timestamp_writes: timing.and_then(|t| t.writes(true, false)),
             color_attachments: &[],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &self.view,
@@ -224,8 +280,6 @@ impl ShadowMap {
             pass.set_bind_group(0, &draw.bindings, &[]);
             draw.geometry.encode_shadow_geometry(&mut pass);
         }
-        drop(pass);
-        *encoded = keys;
         Ok(())
     }
     #[must_use]
@@ -235,5 +289,88 @@ impl ShadowMap {
     #[must_use]
     pub fn view(&self) -> &wgpu::TextureView {
         &self.view
+    }
+}
+
+/// Snaps a light-space orthographic cascade center `[cx, cy]` to exact shadow-map texel increments
+/// so sub-texel camera panning does not cause shadow-edge shimmering.
+///
+/// Returns `(snapped_min_xy, snapped_max_xy)`. Returns `None` if `world_extent <= 0.0`,
+/// `resolution == 0`, or inputs are non-finite.
+#[must_use]
+pub fn snap_cascade_ortho_bounds(
+    light_space_center_xy: [f32; 2],
+    world_extent: f32,
+    resolution: u32,
+) -> Option<([f32; 2], [f32; 2])> {
+    if !light_space_center_xy[0].is_finite()
+        || !light_space_center_xy[1].is_finite()
+        || !world_extent.is_finite()
+        || world_extent <= 0.0
+        || resolution == 0
+    {
+        return None;
+    }
+    let texel_size = world_extent / (resolution as f32);
+    if !texel_size.is_finite() || texel_size <= 0.0 {
+        return None;
+    }
+    let snapped_cx = (light_space_center_xy[0] / texel_size).floor() * texel_size;
+    let snapped_cy = (light_space_center_xy[1] / texel_size).floor() * texel_size;
+    let half = 0.5 * world_extent;
+    Some((
+        [snapped_cx - half, snapped_cy - half],
+        [snapped_cx + half, snapped_cy + half],
+    ))
+}
+
+/// Computes normal-offset + slope-scaled shadow receiver bias vector in world space:
+/// `offset = normal * (texel_world_size * normal_scale * (1 - ndotl)) + light_dir * (texel_world_size * constant_scale)`.
+#[must_use]
+pub fn contact_hardening_shadow_bias(
+    normal: [f32; 3],
+    light_dir: [f32; 3],
+    texel_world_size: f32,
+    normal_scale: f32,
+    constant_scale: f32,
+) -> [f32; 3] {
+    if normal.iter().chain(&light_dir).any(|c| !c.is_finite())
+        || !texel_world_size.is_finite()
+        || !normal_scale.is_finite()
+        || !constant_scale.is_finite()
+        || texel_world_size <= 0.0
+    {
+        return [0.0; 3];
+    }
+    let ndotl = (normal[0] * light_dir[0] + normal[1] * light_dir[1] + normal[2] * light_dir[2])
+        .clamp(0.0, 1.0);
+    let n_bias = texel_world_size * normal_scale.max(0.0) * (1.0 - ndotl);
+    let l_bias = texel_world_size * constant_scale.max(0.0);
+    [
+        normal[0] * n_bias + light_dir[0] * l_bias,
+        normal[1] * n_bias + light_dir[1] * l_bias,
+        normal[2] * n_bias + light_dir[2] * l_bias,
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snap_cascade_ortho_bounds_stabilizes_sub_texel_panning() {
+        // 100m cascade over 1000px => 0.1m texel size.
+        let (min_a, max_a) = snap_cascade_ortho_bounds([12.31, -4.52], 100.0, 1000).unwrap();
+        let (min_b, max_b) = snap_cascade_ortho_bounds([12.38, -4.59], 100.0, 1000).unwrap();
+        assert!((min_a[0] - min_b[0]).abs() < 1e-5);
+        assert!((min_a[1] - min_b[1]).abs() < 1e-5);
+        assert!(((max_a[0] - min_a[0]) - 100.0).abs() < 1e-4);
+        assert!(((max_b[1] - min_b[1]) - 100.0).abs() < 1e-4);
+        assert!(snap_cascade_ortho_bounds([0.0, 0.0], 0.0, 1024).is_none());
+        let grazing =
+            contact_hardening_shadow_bias([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 0.05, 1.5, 0.2);
+        let perpendicular =
+            contact_hardening_shadow_bias([0.0, 0.0, 1.0], [0.0, 0.0, 1.0], 0.05, 1.5, 0.2);
+        assert!(grazing[2] > perpendicular[2]);
     }
 }

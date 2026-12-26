@@ -1,0 +1,35 @@
+{
+  "wasm_sha256": "1e85c7dff28e7a9482f6882a510b100e506ee41bc9923e75520e74cc91aef0b8",
+  "bindings_sha256": "664985d4510474450a7d1866c234aa28cd1153b5fe99196d322da3c11f83db8a",
+  "loader_sha256": "96d1ee9642ecf4d88237412a69d635603ede757d152130266dd5f07fc2988df4",
+  "audio_sha256": "384c721bcad2e219efe1aea8ec8346d114fe6e39a6563acb55339b869084658d",
+  "page_sha256": "af275d4ff9d63ec157392196bb215818d8754fbc5535443c322ae00efb9b0f83",
+  "clock_sha256": "b9d29b722233604663b928bdc204c87b7b54185fc3bd14a524e2cec8ec1d10a8",
+  "selected": [
+    "webgpu-animation-skin"
+  ],
+  "results": {
+    "webgpu-animation-skin": {
+      "fixture": "skin.vpak",
+      "sha256": "9e3dfe9ee4093593ce568c71730c83296d6f72de954d2318eede6749a414623b",
+      "backend": "webgpu",
+      "browser": "Chrome/161.0.8219.4",
+      "passed": true,
+      "state_sha256": "497f7101bf0962d3ec06aa4663b6d90908e475216a455a39ff0e412c85600634",
+      "captures": {
+        "frame-initial.png": "3c8ed883036ad612240d2dec42aa29fb3ff678d3155249032943f0bc018e5fd6",
+        "frame-posed.png": "e567af13a9e11ce40e9799a37dffa40ee6ff3b0d53882ed36cdca80449d6fb4a",
+        "frame-recovered.png": "e567af13a9e11ce40e9799a37dffa40ee6ff3b0d53882ed36cdca80449d6fb4a"
+      }
+    }
+  },
+  "character_pairs": {},
+  "motion_pairs": {},
+  "touch_continuation": {
+    "runs": 0,
+    "samples": 0,
+    "desktop": false
+  },
+  "exact_pixels": false,
+  "passed": true
+}

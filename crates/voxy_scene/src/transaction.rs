@@ -24,7 +24,9 @@ impl SceneGraph {
             capacity: self.capacity,
             count: self.count,
             structure_revision: self.structure_revision,
+            change_revision: self.change_revision,
             free: self.free.clone(),
+            component_slots: std::collections::HashMap::default(),
             slots: self
                 .slots
                 .iter()
@@ -32,6 +34,7 @@ impl SceneGraph {
                     generation: slot.generation,
                     node: slot.node.as_ref().map(|n| Node {
                         local: n.local,
+                        precise_translation: n.precise_translation,
                         name: n.name.clone(),
                         active: n.active,
                         world: n.world,

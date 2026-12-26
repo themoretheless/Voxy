@@ -20,6 +20,21 @@ pub struct Controls {
     pub hair: bool,
 }
 impl Controls {
+    fn needs_publication(self, previous: Option<Self>, output: HairOutput) -> bool {
+        if !self.paused {
+            return true;
+        }
+        // Dedicated surfaces are in character space. A paused camera
+        // change affects the render pass alone, including all LOD changes.
+        let previous = previous.map(|mut p| {
+            if output != HairOutput::Combined {
+                p.view = self.view;
+            }
+            p
+        });
+        previous != Some(self)
+    }
+
     pub fn capture(f: &FemaleDemo, paused: bool) -> Self {
         Self {
             view: [f.yaw, f.pitch, f.distance],
@@ -39,8 +54,13 @@ pub struct Frame {
     pub body_indices: Vec<u32>,
     pub hair_indices: Vec<u32>,
     pub hair_frames: Option<Vec<voxy_render::FiberSurfaceFrame>>,
+    /// Current-pose per-follower exposure/AO stream matching `hair_frames`
+    /// (pose dependent; resident GPU hosts refresh `color.a` with it each tick).
+    pub hair_exposure: Option<Vec<f32>>,
     pub hair_visible: bool,
     pub hair_transform: glam::Mat4,
+    /// Rigid state of the eyes in the pose of `mesh`.
+    pub eye_frame: crate::female_generated_eyes::EyeFrame,
     pub simulation_time: f64,
     pub title: String,
     pub work_ms: f64,
@@ -64,23 +84,147 @@ impl Frame {
         {
             return Err("invalid separated GPU hair publication".into());
         }
+        if let Some(exposure) = &self.hair_exposure {
+            let Some(frames) = &self.hair_frames else {
+                return Err("GPU hair exposure without frames".into());
+            };
+            if exposure.len() != frames.len() * 60
+                || exposure
+                    .iter()
+                    .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+            {
+                return Err("invalid separated GPU hair exposure publication".into());
+            }
+        } else if self.hair_frames.is_some() {
+            return Err("separated GPU hair frames without exposure".into());
+        }
         Ok(())
     }
 }
+/// Renderer-only payloads are private. The public worker constructor and
+/// poll method retain their combined CPU / GPU scatter contracts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HairOutput {
+    Combined,
+    Scatter,
+    Ribbons,
+}
+
+#[derive(Debug)]
+pub(crate) struct PublishedGroom {
+    pub mesh: Option<SceneMesh>,
+    pub roots: voxy_render::SceneBounds,
+    pub bounds: crate::female_hair::RibbonBounds,
+    pub transform: glam::Mat4,
+}
+
+impl HairOutput {
+    fn publish(
+        self,
+        simulation: &FemaleDemo,
+        partition: &mut PartitionCache,
+        started: std::time::Instant,
+        advance_ms: f64,
+        paused: bool,
+    ) -> Result<Publication, DemoError> {
+        let since = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1000.;
+        let mesh_started = std::time::Instant::now();
+        let (mesh, groom) = self
+            .mesh(simulation)
+            .map_err(|e| DemoError::from(e.to_string()))?;
+        let mesh_ms = since(mesh_started);
+        let partition_started = std::time::Instant::now();
+        let (body_indices, hair_indices) = if self == Self::Combined {
+            partition.partition(&mesh).map_err(|e| e.to_string())?
+        } else {
+            (mesh.indices().to_vec(), Vec::new())
+        };
+        let scatter = self == Self::Scatter;
+        let hair_frames = scatter.then(|| simulation.gpu_hair_surface_frames());
+        let hair_exposure = scatter.then(|| simulation.gpu_hair_surface_exposure());
+        let partition_ms = since(partition_started);
+        let streams_started = std::time::Instant::now();
+        let mesh = mesh.with_prepared_upload_streams();
+        let frame = Frame {
+            mesh,
+            body_indices,
+            hair_indices,
+            hair_frames,
+            hair_exposure,
+            hair_transform: simulation.gpu_hair_surface_transform(),
+            eye_frame: simulation.eye_frame(),
+            hair_visible: simulation.show_hair,
+            simulation_time: simulation.simulation_time(),
+            title: simulation.title(),
+            work_ms: since(started),
+            solver_ms: if paused {
+                [0.; 2]
+            } else {
+                simulation.solver_ms
+            },
+            phase_ms: [advance_ms, mesh_ms, partition_ms, since(streams_started)],
+        };
+        Ok((frame, groom))
+    }
+
+    fn mesh(
+        self,
+        simulation: &FemaleDemo,
+    ) -> Result<(SceneMesh, Option<PublishedGroom>), voxy_render::SceneError> {
+        match self {
+            Self::Ribbons => {
+                // Keep one complete, immutable posed surface. The render
+                // thread can change the camera and subset while paused, or
+                // between publications, without consulting the solver.
+                let (body, mesh, _) =
+                    simulation.prepare_ribbons(glam::Mat4::IDENTITY, Default::default(), Ok)?;
+                let groom = PublishedGroom {
+                    roots: simulation.scalp_bounds(),
+                    bounds: crate::female_hair::ribbon_bounds(&mesh),
+                    transform: simulation.gpu_hair_surface_transform(),
+                    mesh: Some(mesh),
+                };
+                Ok((body, Some(groom)))
+            }
+            Self::Scatter => Ok((simulation.mesh_without_hair()?, None)),
+            Self::Combined => Ok((simulation.mesh()?, None)),
+        }
+    }
+}
+
+type Publication = (Frame, Option<PublishedGroom>);
+
 #[derive(Debug)]
 pub struct FullModelWorker {
     controls: Arc<Mutex<Controls>>,
     stopped: Arc<AtomicBool>,
-    receiver: mpsc::Receiver<Result<Frame, DemoError>>,
+    receiver: mpsc::Receiver<Result<Publication, DemoError>>,
     thread: Option<std::thread::JoinHandle<()>>,
     pub title: String,
     pub failure: Option<String>,
 }
 impl FullModelWorker {
     pub fn new(
-        mut simulation: FemaleDemo,
+        simulation: FemaleDemo,
         controls: Controls,
         gpu_hair: bool,
+        hair_solver: Option<crate::gpu_hair_solver::GpuHairLinearSolver>,
+    ) -> std::io::Result<Self> {
+        Self::for_scene(
+            simulation,
+            controls,
+            if gpu_hair {
+                HairOutput::Scatter
+            } else {
+                HairOutput::Combined
+            },
+            hair_solver,
+        )
+    }
+    pub(crate) fn for_scene(
+        mut simulation: FemaleDemo,
+        controls: Controls,
+        output: HairOutput,
         mut hair_solver: Option<crate::gpu_hair_solver::GpuHairLinearSolver>,
     ) -> std::io::Result<Self> {
         let shared = Arc::new(Mutex::new(controls));
@@ -97,7 +241,7 @@ impl FullModelWorker {
                 let mut partition = PartitionCache::default();
                 while !stop.load(Ordering::Acquire) {
                     let settings = *worker_controls.lock().unwrap();
-                    if settings.paused && previous == Some(settings) {
+                    if !settings.needs_publication(previous, output) {
                         last = std::time::Instant::now();
                         std::thread::park_timeout(std::time::Duration::from_millis(4));
                         continue;
@@ -122,53 +266,15 @@ impl FullModelWorker {
                         }
                     };
                     let advance_ms = advance_started.elapsed().as_secs_f64() * 1000.;
-                    let mesh_started = std::time::Instant::now();
-                    let result = advance
-                        .map_err(DemoError::from)
-                        .and_then(|()| {
-                            if gpu_hair {
-                                simulation.mesh_without_hair()
-                            } else {
-                                simulation.mesh()
-                            }
-                            .map_err(|e| DemoError::from(e.to_string()))
-                        })
-                        .and_then(|mesh| {
-                            let mesh_ms = mesh_started.elapsed().as_secs_f64() * 1000.;
-                            let partition_started = std::time::Instant::now();
-                            let (body_indices, hair_indices) = if gpu_hair {
-                                (mesh.indices().to_vec(), Vec::new())
-                            } else {
-                                partition.partition(&mesh).map_err(|e| e.to_string())?
-                            };
-                            let hair_frames =
-                                gpu_hair.then(|| simulation.gpu_hair_surface_frames());
-                            let partition_ms = partition_started.elapsed().as_secs_f64() * 1000.;
-                            let streams_started = std::time::Instant::now();
-                            let mesh = mesh.with_prepared_upload_streams();
-                            Ok(Frame {
-                                mesh,
-                                body_indices,
-                                hair_indices,
-                                hair_frames,
-                                hair_transform: simulation.gpu_hair_surface_transform(),
-                                hair_visible: simulation.show_hair,
-                                simulation_time: simulation.simulation_time(),
-                                title: simulation.title(),
-                                work_ms: started.elapsed().as_secs_f64() * 1000.,
-                                solver_ms: if settings.paused {
-                                    [0.; 2]
-                                } else {
-                                    simulation.solver_ms
-                                },
-                                phase_ms: [
-                                    advance_ms,
-                                    mesh_ms,
-                                    partition_ms,
-                                    streams_started.elapsed().as_secs_f64() * 1000.,
-                                ],
-                            })
-                        });
+                    let result = advance.map_err(DemoError::from).and_then(|()| {
+                        output.publish(
+                            &simulation,
+                            &mut partition,
+                            started,
+                            advance_ms,
+                            settings.paused,
+                        )
+                    });
                     previous = Some(settings);
                     let failed = result.is_err();
                     // One queued snapshot bounds memory; backpressure retains every solved state.
@@ -187,24 +293,30 @@ impl FullModelWorker {
         })
     }
     pub fn poll(&mut self, controls: Controls) -> Result<Option<Frame>, DemoError> {
+        self.poll_scene(controls).map(|next| next.map(|p| p.0))
+    }
+    pub(crate) fn poll_scene(
+        &mut self,
+        controls: Controls,
+    ) -> Result<Option<Publication>, DemoError> {
         *self.controls.lock().unwrap() = controls;
         if self.failure.is_some() {
             return Ok(None);
         }
         match self.receiver.try_recv() {
-            Ok(Ok(frame)) => {
+            Ok(Ok((frame, groom))) => {
                 if let Err(error) = frame.validate_publication() {
                     return self.fail(error);
                 }
-                self.title = frame.title.clone();
-                Ok(Some(frame))
+                self.title.clone_from(&frame.title);
+                Ok(Some((frame, groom)))
             }
             Ok(Err(error)) => self.fail(error),
             Err(mpsc::TryRecvError::Empty) => Ok(None),
             Err(mpsc::TryRecvError::Disconnected) => self.fail("full-model worker stopped".into()),
         }
     }
-    fn fail(&mut self, error: DemoError) -> Result<Option<Frame>, DemoError> {
+    fn fail(&mut self, error: DemoError) -> Result<Option<Publication>, DemoError> {
         self.title = format!("Physics preparation stopped | {error}");
         self.failure = Some(error.to_string());
         Err(error)
@@ -233,7 +345,7 @@ struct PartitionCache {
 }
 
 impl PartitionCache {
-    #[allow(clippy::float_cmp)] // The hair tag is an exact sentinel value, as in `partition_hair`.
+    // The hair tag is an exact sentinel value, as in `partition_hair`.
     fn partition(&mut self, mesh: &SceneMesh) -> Result<(Vec<u32>, Vec<u32>), DemoError> {
         let tags: Vec<bool> = mesh.vertices().iter().map(|v| v.uv[0] == -7.).collect();
         if self.indices != mesh.indices() || self.hair_tags != tags {
@@ -271,7 +383,7 @@ mod tests {
 
     fn fixture() -> (
         FullModelWorker,
-        mpsc::SyncSender<Result<Frame, DemoError>>,
+        mpsc::SyncSender<Result<Publication, DemoError>>,
         Controls,
     ) {
         let controls = Controls {
@@ -300,22 +412,54 @@ mod tests {
     }
 
     #[test]
+    fn paused_dedicated_groom_updates_only_on_model_changes() {
+        let (_, _, mut controls) = fixture();
+        controls.paused = true;
+        let mut next = controls;
+        next.view = [1., 0., 24.];
+        for output in [HairOutput::Ribbons, HairOutput::Scatter] {
+            assert!(next.needs_publication(None, output));
+            assert!(!next.needs_publication(Some(controls), output));
+            assert!(
+                Controls {
+                    hair: false,
+                    ..next
+                }
+                .needs_publication(Some(controls), output)
+            );
+            assert!(
+                Controls {
+                    paused: false,
+                    ..next
+                }
+                .needs_publication(Some(controls), output)
+            );
+        }
+        assert!(next.needs_publication(Some(controls), HairOutput::Combined));
+    }
+
+    #[test]
     fn preparation_failure_emits_no_replacement_pose_and_reports_once() {
         let (mut worker, sender, controls) = fixture();
         sender
-            .send(Ok(Frame {
-                mesh: SceneMesh::quad([1.; 4]),
-                body_indices: vec![0, 1, 2],
-                hair_indices: vec![],
-                hair_frames: None,
-                hair_visible: true,
-                hair_transform: glam::Mat4::IDENTITY,
-                simulation_time: 0.,
-                title: "Valid pose".into(),
-                work_ms: 1.,
-                phase_ms: [0.; 4],
-                solver_ms: [0.; 2],
-            }))
+            .send(Ok((
+                Frame {
+                    mesh: SceneMesh::quad([1.; 4]),
+                    body_indices: vec![0, 1, 2],
+                    hair_indices: vec![],
+                    hair_frames: None,
+                    hair_exposure: None,
+                    hair_visible: true,
+                    hair_transform: glam::Mat4::IDENTITY,
+                    eye_frame: crate::female_generated_eyes::EyeFrame::REST,
+                    simulation_time: 0.,
+                    title: "Valid pose".into(),
+                    work_ms: 1.,
+                    phase_ms: [0.; 4],
+                    solver_ms: [0.; 2],
+                },
+                None,
+            )))
             .unwrap();
         let retained = worker.poll(controls).unwrap().unwrap();
         assert_eq!(worker.title, "Valid pose");
@@ -337,19 +481,24 @@ mod tests {
     fn invalid_pose_metadata_is_rejected_before_publication() {
         let (mut worker, sender, controls) = fixture();
         sender
-            .send(Ok(Frame {
-                mesh: SceneMesh::quad([1.; 4]),
-                body_indices: vec![0, 1, 2],
-                hair_indices: vec![],
-                hair_frames: None,
-                hair_visible: true,
-                hair_transform: glam::Mat4::IDENTITY,
-                simulation_time: f64::NAN,
-                title: "Invalid replacement".into(),
-                work_ms: 1.,
-                phase_ms: [0.; 4],
-                solver_ms: [0.; 2],
-            }))
+            .send(Ok((
+                Frame {
+                    mesh: SceneMesh::quad([1.; 4]),
+                    body_indices: vec![0, 1, 2],
+                    hair_indices: vec![],
+                    hair_frames: None,
+                    hair_exposure: None,
+                    hair_visible: true,
+                    hair_transform: glam::Mat4::IDENTITY,
+                    eye_frame: crate::female_generated_eyes::EyeFrame::REST,
+                    simulation_time: f64::NAN,
+                    title: "Invalid replacement".into(),
+                    work_ms: 1.,
+                    phase_ms: [0.; 4],
+                    solver_ms: [0.; 2],
+                },
+                None,
+            )))
             .unwrap();
         assert_eq!(
             worker.poll(controls).unwrap_err(),

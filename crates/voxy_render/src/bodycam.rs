@@ -606,6 +606,8 @@ pub const HDR_SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Flo
 pub struct BodycamPostProcess {
     hdr_texture: wgpu::Texture,
     hdr_view: wgpu::TextureView,
+    depth_texture: wgpu::Texture,
+    depth_view: wgpu::TextureView,
     sampler: wgpu::Sampler,
     uniform_buffer: wgpu::Buffer,
     bind_group_layout: wgpu::BindGroupLayout,
@@ -614,6 +616,9 @@ pub struct BodycamPostProcess {
     uniforms: BodycamPostUniforms,
     width: u32,
     height: u32,
+    render_width: u32,
+    render_height: u32,
+    render_scale: f32,
 }
 
 impl BodycamPostProcess {
@@ -624,9 +629,30 @@ impl BodycamPostProcess {
         width: u32,
         height: u32,
     ) -> Self {
+        Self::new_with_scale(device, target_format, width, height, 1.0)
+    }
+
+    /// Creates the bodycam post chain with an HDR scene target rendered at `scale` of the
+    /// output resolution (0.25..=1.0; 1.0 is the unchanged full-quality path). The post
+    /// shader's linear sampler upscales the scaled HDR target to the full output.
+    #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "mirrors the pipeline construction above the scale split"
+    )]
+    pub fn new_with_scale(
+        device: &wgpu::Device,
+        target_format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+        render_scale: f32,
+    ) -> Self {
         let width = width.max(1);
         let height = height.max(1);
-        let (hdr_texture, hdr_view) = create_hdr_target(device, width, height);
+        let render_scale = render_scale.clamp(0.25, 1.0);
+        let (render_width, render_height) = scaled_dimensions(width, height, render_scale);
+        let (hdr_texture, hdr_view) = create_hdr_target(device, render_width, render_height);
+        let (depth_texture, depth_view) = create_depth_target(device, render_width, render_height);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Voxy bodycam HDR linear sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -735,6 +761,8 @@ impl BodycamPostProcess {
         Self {
             hdr_texture,
             hdr_view,
+            depth_texture,
+            depth_view,
             sampler,
             uniform_buffer,
             bind_group_layout,
@@ -743,6 +771,9 @@ impl BodycamPostProcess {
             uniforms,
             width,
             height,
+            render_width,
+            render_height,
+            render_scale,
         }
     }
 
@@ -754,7 +785,12 @@ impl BodycamPostProcess {
         }
         self.width = width;
         self.height = height;
-        (self.hdr_texture, self.hdr_view) = create_hdr_target(device, width, height);
+        (self.render_width, self.render_height) =
+            scaled_dimensions(width, height, self.render_scale);
+        (self.hdr_texture, self.hdr_view) =
+            create_hdr_target(device, self.render_width, self.render_height);
+        (self.depth_texture, self.depth_view) =
+            create_depth_target(device, self.render_width, self.render_height);
         self.uniforms.resolution = [
             width as f32,
             height as f32,
@@ -769,6 +805,52 @@ impl BodycamPostProcess {
             &self.sampler,
             &self.uniform_buffer,
         );
+    }
+
+    /// Changes the HDR scene render scale while keeping the output resolution and post
+    /// uniforms unchanged. `scale == 1.0` restores the full-quality target.
+    pub fn set_render_scale(&mut self, device: &wgpu::Device, scale: f32) {
+        let scale = scale.clamp(0.25, 1.0);
+        if (self.render_scale - scale).abs() <= f32::EPSILON {
+            return;
+        }
+        self.render_scale = scale;
+        (self.render_width, self.render_height) = scaled_dimensions(self.width, self.height, scale);
+        (self.hdr_texture, self.hdr_view) =
+            create_hdr_target(device, self.render_width, self.render_height);
+        (self.depth_texture, self.depth_view) =
+            create_depth_target(device, self.render_width, self.render_height);
+        self.bind_group = create_post_bind_group(
+            device,
+            &self.bind_group_layout,
+            &self.hdr_view,
+            &self.sampler,
+            &self.uniform_buffer,
+        );
+    }
+
+    /// Output resolution (post-process target).
+    #[must_use]
+    pub const fn output_size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// Scaled HDR scene-target resolution.
+    #[must_use]
+    pub const fn render_size(&self) -> (u32, u32) {
+        (self.render_width, self.render_height)
+    }
+
+    /// Current HDR scene render scale (1.0 = full quality).
+    #[must_use]
+    pub const fn render_scale(&self) -> f32 {
+        self.render_scale
+    }
+
+    /// Scaled scene-target depth view used by bodycam passes.
+    #[must_use]
+    pub const fn depth_view(&self) -> &wgpu::TextureView {
+        &self.depth_view
     }
 
     pub fn update_from_rig(&mut self, queue: &wgpu::Queue, rig: &BodycamRig, frame_index: u64) {
@@ -881,6 +963,38 @@ impl BodycamPostProcess {
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
+}
+
+fn scaled_dimensions(width: u32, height: u32, scale: f32) -> (u32, u32) {
+    (
+        ((width as f32) * scale).round().max(1.0) as u32,
+        ((height as f32) * scale).round().max(1.0) as u32,
+    )
+}
+
+fn create_depth_target(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Voxy bodycam scaled depth"),
+        size: wgpu::Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth32Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
 }
 
 fn create_hdr_target(
@@ -1057,5 +1171,74 @@ mod tests {
         assert!(rig.camcorder_zoom > 1.5);
         let (cam_zoomed, _, _) = rig.camera_and_flashlight(Vec3::ZERO);
         assert!(cam_zoomed.vertical_fov_radians < cam_1x.vertical_fov_radians);
+        let coc = circle_of_confusion_px(0.035, 2.0, 2.0, 10.0, 0.036, 1920);
+        assert!(coc > 1.0);
+        assert_eq!(
+            circle_of_confusion_px(0.035, 2.0, 2.0, 2.0, 0.036, 1920),
+            0.0
+        );
+        let warped = brown_conrady_barrel_undistort([0.4, -0.3], 0.15, 0.05);
+        assert!(warped[0] > 0.4 && warped[1] < -0.3);
+        assert_eq!(natural_vignette_cos4_gain(0.0, 24.0), 1.0);
+        assert!(natural_vignette_cos4_gain(18.0, 24.0) < 0.5);
     }
+}
+
+/// Evaluates the radial Brown-Conrady polynomial lens distortion model
+/// `uv_centered * (1 + k1 * r^2 + k2 * r^4)` where `r^2 = u^2 + v^2`.
+#[must_use]
+pub fn brown_conrady_barrel_undistort(uv_centered: [f32; 2], k1: f32, k2: f32) -> [f32; 2] {
+    if uv_centered.iter().any(|c| !c.is_finite()) || !k1.is_finite() || !k2.is_finite() {
+        return [0.0; 2];
+    }
+    let r2 = uv_centered[0] * uv_centered[0] + uv_centered[1] * uv_centered[1];
+    let scale = (1.0 + k1 * r2 + k2 * r2 * r2).max(0.0);
+    [uv_centered[0] * scale, uv_centered[1] * scale]
+}
+
+/// Evaluates the physical optical $\cos^4(\theta)$ natural peripheral illumination falloff
+/// `1 / (1 + (radial_offset_mm / focal_length_mm)^2)^2`.
+#[must_use]
+pub fn natural_vignette_cos4_gain(radial_offset_mm: f32, focal_length_mm: f32) -> f32 {
+    if !radial_offset_mm.is_finite() || !focal_length_mm.is_finite() || focal_length_mm <= 0.0 {
+        return 0.0;
+    }
+    let tan_theta = radial_offset_mm.abs() / focal_length_mm;
+    let sec2 = 1.0 + tan_theta * tan_theta;
+    (1.0 / (sec2 * sec2)).clamp(0.0, 1.0)
+}
+
+/// Computes the physical thin-lens Circle of Confusion (CoC) diameter in pixels for a point at
+/// `depth_m` given `focal_length_m`, `f_number` ($N$), `focus_distance_m`, `sensor_width_m`,
+/// and `viewport_width_px`.
+#[must_use]
+pub fn circle_of_confusion_px(
+    focal_length_m: f32,
+    f_number: f32,
+    focus_distance_m: f32,
+    depth_m: f32,
+    sensor_width_m: f32,
+    viewport_width_px: u32,
+) -> f32 {
+    if ![
+        focal_length_m,
+        f_number,
+        focus_distance_m,
+        depth_m,
+        sensor_width_m,
+    ]
+    .iter()
+    .all(|v| v.is_finite() && *v > 0.0)
+        || viewport_width_px == 0
+        || focus_distance_m <= focal_length_m
+    {
+        return 0.0;
+    }
+    let aperture_m = focal_length_m / f_number;
+    let coc_sensor_m = (aperture_m
+        * (focal_length_m / (focus_distance_m - focal_length_m))
+        * (depth_m - focus_distance_m).abs()
+        / depth_m)
+        .max(0.0);
+    (coc_sensor_m / sensor_width_m) * (viewport_width_px as f32)
 }

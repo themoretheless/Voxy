@@ -56,6 +56,10 @@ impl MaterialForcePair {
             config,
         )
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn prepare_loaded(
         first: ContactBody,
         second: ContactBody,
@@ -125,12 +129,12 @@ impl MaterialForcePair {
             opposite_rate,
         )
         .map_err(|_| Error::NumericalFailure)?;
-        let relative = crate::astrophysics_spin::ArcTorque::polynomial(relative)
+        let relative = crate::rotation::ArcTorque::polynomial(relative)
             .add_polynomial(external[1].torque)
             .map_err(|_| Error::NumericalFailure)?
             .polynomial;
         let initial_arm = first.spin.map_or(local_first, |s| {
-            crate::astrophysics_spin::rotate(s.orientation, local_first)
+            crate::rotation::rotate(s.orientation, local_first)
         });
         let radius = norm(local_first).max(norm(initial_arm));
         let force_integral =
@@ -178,9 +182,10 @@ impl MaterialForcePair {
                 ..config
             },
         )?;
-        let source_error = a
-            .rotation()
-            .map_or(0., |path| path.model_angular_momentum_error());
+        let source_error = a.rotation().map_or(
+            0.,
+            super::super::spin_path::SpinPath::model_angular_momentum_error,
+        );
         b.rotation = Some(
             b.rotation
                 .take()

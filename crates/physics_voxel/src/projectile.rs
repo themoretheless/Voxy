@@ -159,7 +159,7 @@ pub fn step_projectile_in_field(
     state: &mut ProjectileState,
     dt: f64,
     mut config: ProjectileConfig,
-    field: &impl physics::gravity_field::GravityField,
+    field: &impl physics::gravity::field::GravityField,
 ) -> Result<ProjectileOutcome, ProjectileError> {
     config.gravity = field
         .acceleration(
@@ -196,12 +196,10 @@ fn translated(origin: RayOrigin, displacement: [f64; 3]) -> Result<RayOrigin, Pr
     let mut offset = origin.offset;
     for axis in 0..3 {
         let value = offset[axis] + displacement[axis];
-        #[allow(clippy::cast_possible_truncation)]
         let shift = value.floor() as i64;
         voxel[axis] = voxel[axis]
             .checked_add(shift)
             .ok_or(ProjectileError::CoordinateOverflow)?;
-        #[allow(clippy::cast_precision_loss)]
         let shift = shift as f64;
         offset[axis] = value - shift;
     }
@@ -310,7 +308,7 @@ mod tests {
 
     #[test]
     fn sampled_uniform_field_matches_legacy_and_radial_source_curves_flight() {
-        use physics::gravity_field::{NewtonianField, Source};
+        use physics::gravity::field::{NewtonianField, Source};
         let view = TestView::default();
         let mut legacy = spawn_projectile(origin(), [1.0, 0.0, 0.0], 1.0).unwrap();
         let mut sampled = legacy;
@@ -482,5 +480,129 @@ mod tests {
         .unwrap();
         assert!(matches!(outcome, ProjectileOutcome::Impact(hit) if hit.pos.x == 3));
         assert_eq!(projectile, before);
+        let (low, high) = solve_ballistic_elevation_angles(30.0, 9.81, 50.0, 0.0).unwrap();
+        assert!(low > 0.0 && low < high && high < std::f64::consts::FRAC_PI_2);
+        assert!(solve_ballistic_elevation_angles(10.0, 9.81, 500.0, 0.0).is_none());
+    }
+}
+
+/// Solves for the `(low_arc_rad, high_arc_rad)` launch elevation angles required for a projectile
+/// fired with muzzle speed `speed_m_s` under downward gravity `gravity_m_s2` to hit a target at
+/// horizontal distance `horizontal_dist_m` and altitude difference `vertical_delta_m`.
+/// Returns `None` if the target is out of ballistic range or parameters are invalid.
+#[must_use]
+pub fn solve_ballistic_elevation_angles(
+    speed_m_s: f64,
+    gravity_m_s2: f64,
+    horizontal_dist_m: f64,
+    vertical_delta_m: f64,
+) -> Option<(f64, f64)> {
+    if !speed_m_s.is_finite()
+        || !gravity_m_s2.is_finite()
+        || !horizontal_dist_m.is_finite()
+        || !vertical_delta_m.is_finite()
+        || speed_m_s <= 0.0
+        || gravity_m_s2 <= 0.0
+        || horizontal_dist_m <= 0.0
+    {
+        return None;
+    }
+    let v2 = speed_m_s * speed_m_s;
+    let v4 = v2 * v2;
+    let x = horizontal_dist_m;
+    let y = vertical_delta_m;
+    let g = gravity_m_s2;
+    let disc = v4 - g * (g * x * x + 2.0 * y * v2);
+    if disc < 0.0 {
+        return None;
+    }
+    let root = disc.sqrt();
+    let gx = g * x;
+    let low = ((v2 - root) / gx).atan();
+    let high = ((v2 + root) / gx).atan();
+    Some((low.min(high), low.max(high)))
+}
+
+/// Evaluates the aerodynamic Magnus lift acceleration
+/// $\mathbf{a}_M = C_L (\boldsymbol{\omega} \times \mathbf{v}_{\text{rel}})$ on a spinning projectile.
+#[must_use]
+pub fn magnus_lift_acceleration(
+    velocity_rel_air: [f64; 3],
+    spin_rad_s: [f64; 3],
+    spin_lift_coeff: f64,
+) -> [f64; 3] {
+    if !spin_lift_coeff.is_finite()
+        || velocity_rel_air.iter().any(|x| !x.is_finite())
+        || spin_rad_s.iter().any(|x| !x.is_finite())
+    {
+        return [0.0; 3];
+    }
+    let cross = [
+        spin_rad_s[1] * velocity_rel_air[2] - spin_rad_s[2] * velocity_rel_air[1],
+        spin_rad_s[2] * velocity_rel_air[0] - spin_rad_s[0] * velocity_rel_air[2],
+        spin_rad_s[0] * velocity_rel_air[1] - spin_rad_s[1] * velocity_rel_air[0],
+    ];
+    cross.map(|c| c * spin_lift_coeff)
+}
+
+/// Computes the post-impact ricochet velocity vector when a projectile with `incident_vel`
+/// strikes a surface with unit `normal` at a grazing angle whose normal cosine magnitude
+/// $|\hat{\mathbf{v}} \cdot \mathbf{n}| \le \text{critical\_grazing\_cos}$.
+#[must_use]
+pub fn ricochet_reflection_velocity(
+    incident_vel: [f64; 3],
+    normal: [f64; 3],
+    restitution_n: f64,
+    tangential_retention: f64,
+    critical_grazing_cos: f64,
+) -> Option<[f64; 3]> {
+    if incident_vel.iter().chain(&normal).any(|x| !x.is_finite())
+        || !restitution_n.is_finite()
+        || !tangential_retention.is_finite()
+        || !critical_grazing_cos.is_finite()
+        || !(0.0..=1.0).contains(&restitution_n)
+        || !(0.0..=1.0).contains(&tangential_retention)
+        || !(0.0..=1.0).contains(&critical_grazing_cos)
+    {
+        return None;
+    }
+    let speed =
+        (incident_vel[0].powi(2) + incident_vel[1].powi(2) + incident_vel[2].powi(2)).sqrt();
+    let n_len = (normal[0].powi(2) + normal[1].powi(2) + normal[2].powi(2)).sqrt();
+    if speed <= 1e-9 || (n_len - 1.0).abs() > 1e-6 {
+        return None;
+    }
+    let vn =
+        incident_vel[0] * normal[0] + incident_vel[1] * normal[1] + incident_vel[2] * normal[2];
+    if vn >= 0.0 || (-vn / speed) > critical_grazing_cos {
+        return None;
+    }
+    let vt = [
+        incident_vel[0] - vn * normal[0],
+        incident_vel[1] - vn * normal[1],
+        incident_vel[2] - vn * normal[2],
+    ];
+    Some([
+        tangential_retention * vt[0] - restitution_n * vn * normal[0],
+        tangential_retention * vt[1] - restitution_n * vn * normal[1],
+        tangential_retention * vt[2] - restitution_n * vn * normal[2],
+    ])
+}
+
+#[cfg(test)]
+mod magnus_and_ricochet_tests {
+    use super::*;
+
+    #[test]
+    fn magnus_backspin_lifts_upward_and_shallow_grazing_ricochets() {
+        let lift = magnus_lift_acceleration([30.0, 0.0, 0.0], [0.0, 0.0, 100.0], 0.002);
+        assert!(lift[1] > 0.0 && lift[0].abs() < 1e-12);
+        let ric = ricochet_reflection_velocity([20.0, -2.0, 0.0], [0.0, 1.0, 0.0], 0.5, 0.9, 0.3)
+            .unwrap();
+        assert!(ric[1] > 0.0 && ric[0] > 15.0);
+        assert!(
+            ricochet_reflection_velocity([2.0, -20.0, 0.0], [0.0, 1.0, 0.0], 0.5, 0.9, 0.3)
+                .is_none()
+        );
     }
 }

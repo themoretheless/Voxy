@@ -192,7 +192,7 @@ fn add_constraint(
         let norm = entries
             .iter()
             .flat_map(|e| e.gradient.map(|g| e.mobility.sqrt() * g))
-            .fold(0f64, |norm, value| norm.hypot(value));
+            .fold(0f64, f64::hypot);
         diagonal = norm * norm;
     }
     if !diagonal.is_finite() || !bound.is_finite() {
@@ -340,6 +340,10 @@ fn prepare_implicit_response_with_solver(
     }
     Ok(())
 }
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn accelerate_active_set<S: ProjectionVector + ?Sized>(
     constraints: &mut [Constraint],
     rods: &mut S,
@@ -726,7 +730,7 @@ fn position_constraints_on_clock(
         }
     }
     let mut pair_constraints = Vec::with_capacity(responses.len());
-    for response in responses.iter() {
+    for response in responses {
         let (ra, ia, s) = response.a;
         let (rb, ib, t) = response.b;
         let pa = add(mul(rods[ra].x[ia], 1. - s), mul(rods[ra].x[ia + 1], s));
@@ -1671,6 +1675,10 @@ mod tests {
         assert_eq!(coupled.angular, free.angular);
     }
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn coupled_newton_motion_stops_closing_contact_and_preserves_free_guide() {
         let radius = 40e-6;
         let mut rods = vec![rod(0.), rod(2. * radius), rod(0.01)];

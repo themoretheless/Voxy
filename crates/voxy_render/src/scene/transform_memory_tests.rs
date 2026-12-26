@@ -4,13 +4,13 @@ use crate::{ComputeError, ComputeMemoryBudget};
 #[test]
 fn transform_admission_rejects_before_charging_and_retains_retired_uniforms() {
     let (device, queue) = wgpu::Device::noop(&Default::default());
-    let budget = ComputeMemoryBudget::configure(&device, 260).unwrap();
+    let budget = ComputeMemoryBudget::configure(&device, 276).unwrap();
     let renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
     let compute = budget
         .allocate_storage("competing compute", &[0; 4])
         .unwrap();
     let transform = renderer.create_transform(&device, Mat4::IDENTITY).unwrap();
-    assert_eq!(transform.allocation_bytes(), 256);
+    assert_eq!(transform.allocation_bytes(), 272);
     let full = budget.stats();
     assert!(matches!(
         renderer.create_transform(&device, Mat4::IDENTITY),
@@ -25,7 +25,7 @@ fn transform_admission_rejects_before_charging_and_retains_retired_uniforms() {
         .update(&queue, Mat4::from_scale(glam::Vec3::splat(2.)))
         .unwrap();
     drop(transform);
-    assert_eq!(budget.stats().allocated_bytes, 260);
+    assert_eq!(budget.stats().allocated_bytes, 276);
     assert_eq!(budget.stats().retired_buffers, 1);
     assert!(matches!(
         renderer.create_transform(&device, Mat4::IDENTITY),
@@ -39,7 +39,35 @@ fn transform_admission_rejects_before_charging_and_retains_retired_uniforms() {
 }
 
 #[test]
+fn light_color_update_validates_authored_range_before_writing() {
+    let (device, queue) = wgpu::Device::noop(&Default::default());
+    let renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let transform = renderer.create_transform(&device, Mat4::IDENTITY).unwrap();
+    for color in [
+        [-0.01, 0.5, 0.5],
+        [0.5, 1.01, 0.5],
+        [0.5, 0.5, -0.01],
+        [f32::NAN, 0., 0.],
+        [0., f32::INFINITY, 0.],
+        [0., 0., f32::NEG_INFINITY],
+    ] {
+        assert_eq!(
+            transform.update_scene_light_color(&queue, color),
+            Err(SceneError::InvalidTransform),
+            "{color:?}"
+        );
+    }
+    for color in [[0., 0., 0.], [0.5, 0.25, 1.], [1., 1., 1.]] {
+        transform.update_scene_light_color(&queue, color).unwrap();
+    }
+}
+
+#[test]
 #[ignore = "requires physical GPU; transform uniform ownership and shared admission"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn gpu_transform_budget_preserves_independent_uniforms_after_exhaustion() {
     let instance = crate::GraphicsOptions::default().create_instance();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
@@ -48,7 +76,7 @@ fn gpu_transform_budget_preserves_independent_uniforms_after_exhaustion() {
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let mesh = SceneMesh::quad([1.; 4]);
     let mesh_bytes = SceneRenderer::mesh_allocation_bytes(&mesh);
-    let budget = ComputeMemoryBudget::configure(&device, mesh_bytes + 520).unwrap();
+    let budget = ComputeMemoryBudget::configure(&device, mesh_bytes + 552).unwrap();
     let renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
     let geometry = renderer.upload_mesh(&device, &mesh).unwrap();
     let image = renderer
@@ -61,7 +89,7 @@ fn gpu_transform_budget_preserves_independent_uniforms_after_exhaustion() {
     let second_matrix = Mat4::from_scale(glam::Vec3::splat(0.5));
     let second = renderer.create_transform(&device, second_matrix).unwrap();
     let full = budget.stats();
-    assert_eq!(full.allocated_bytes, mesh_bytes + 520);
+    assert_eq!(full.allocated_bytes, mesh_bytes + 552);
     assert!(matches!(
         renderer.create_transform(&device, Mat4::IDENTITY),
         Err(SceneError::MemoryBudget)
@@ -81,17 +109,20 @@ fn gpu_transform_budget_preserves_independent_uniforms_after_exhaustion() {
         .update_view_position(&queue, glam::Vec3::new(3., 4., 5.))
         .unwrap();
     first.update_pbr_material(&queue, 0.375, 0.625).unwrap();
+    first
+        .update_scene_light_color(&queue, [0.25, 0.5, 0.75])
+        .unwrap();
 
     // A separate GPU program reads the actual uniform bindings, without a CPU mirror.
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("independent transform readback"),
         source: wgpu::ShaderSource::Wgsl(r"
-            struct Uniform { values: array<vec4<f32>,16> }
+            struct Uniform { values: array<vec4<f32>,17> }
             @group(0) @binding(0) var<uniform> first: Uniform;
             @group(0) @binding(1) var<uniform> second: Uniform;
-            @group(0) @binding(2) var<storage, read_write> output: array<vec4<f32>,32>;
+            @group(0) @binding(2) var<storage, read_write> output: array<vec4<f32>,34>;
             @compute @workgroup_size(1) fn main() {
-                for(var i=0u;i<16u;i++) { output[i]=first.values[i]; output[i+16u]=second.values[i]; }
+                for(var i=0u;i<17u;i++) { output[i]=first.values[i]; output[i+17u]=second.values[i]; }
             }
         ".into()),
     });
@@ -105,13 +136,13 @@ fn gpu_transform_budget_preserves_independent_uniforms_after_exhaustion() {
     });
     let output = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
-        size: 512,
+        size: 544,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
     let staging = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
-        size: 512,
+        size: 544,
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -140,7 +171,7 @@ fn gpu_transform_budget_preserves_independent_uniforms_after_exhaustion() {
         pass.set_bind_group(0, &binding, &[]);
         pass.dispatch_workgroups(1, 1, 1);
     }
-    encoder.copy_buffer_to_buffer(&output, 0, &staging, 0, 512);
+    encoder.copy_buffer_to_buffer(&output, 0, &staging, 0, 544);
     queue.submit([encoder.finish()]);
     let (tx, rx) = std::sync::mpsc::channel();
     staging.slice(..).map_async(wgpu::MapMode::Read, move |r| {
@@ -159,13 +190,15 @@ fn gpu_transform_budget_preserves_independent_uniforms_after_exhaustion() {
         v.extend([1.; 4]);
         v.extend([0., 0., 1., 0.]);
         v.extend([0.; 4]);
+        v.extend([1.; 4]);
         v
     };
     let mut first_expected = expected(updated);
     first_expected[32..36].copy_from_slice(&[3., 4., 5., 1.]);
     first_expected[61..64].copy_from_slice(&[0.375, 0.625, 1.]);
-    assert_eq!(&actual[..64], first_expected);
-    assert_eq!(&actual[64..], expected(second_matrix));
+    first_expected[64..68].copy_from_slice(&[0.25, 0.5, 0.75, 1.]);
+    assert_eq!(&actual[..68], first_expected);
+    assert_eq!(&actual[68..], expected(second_matrix));
     drop(data);
     staging.unmap();
     // Discard external bindings/encoders before explicit retirement confirmation.
@@ -187,13 +220,13 @@ fn gpu_transform_budget_preserves_independent_uniforms_after_exhaustion() {
 fn empty_scene_and_skinner_preserve_configured_device_owner() {
     let (device, _queue) = wgpu::Device::noop(&Default::default());
     let renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-    let budget = ComputeMemoryBudget::configure(&device, 256).unwrap();
+    let budget = ComputeMemoryBudget::configure(&device, 272).unwrap();
     let transform = renderer.create_transform(&device, Mat4::IDENTITY).unwrap();
     drop(transform);
     budget.discard_retired().unwrap();
     assert_eq!(budget.stats().allocated_bytes, 0);
     drop(budget);
-    assert_eq!(renderer.compute_memory_budget().max_bytes(), 256);
+    assert_eq!(renderer.compute_memory_budget().max_bytes(), 272);
     assert!(ComputeMemoryBudget::configure(&device, 512).is_err());
     let first = renderer.create_transform(&device, Mat4::IDENTITY).unwrap();
     assert!(matches!(
@@ -208,9 +241,9 @@ fn empty_scene_and_skinner_preserve_configured_device_owner() {
     // GPU allocations or external budget handle can accidentally mask expiry.
     assert!(ComputeMemoryBudget::configure(&device, 512).is_err());
     let shared = ComputeMemoryBudget::for_device(&device);
-    assert_eq!(shared.max_bytes(), 256);
+    assert_eq!(shared.max_bytes(), 272);
     let full = shared
-        .allocate_storage("skin owner persistence", &[0; 256])
+        .allocate_storage("skin owner persistence", &[0; 272])
         .unwrap();
     assert!(matches!(
         shared.allocate_storage("overflow", &[0; 4]),
@@ -219,7 +252,7 @@ fn empty_scene_and_skinner_preserve_configured_device_owner() {
     drop(full);
     shared.discard_retired().unwrap();
     drop(shared);
-    assert_eq!(ComputeMemoryBudget::for_device(&device).max_bytes(), 256);
+    assert_eq!(ComputeMemoryBudget::for_device(&device).max_bytes(), 272);
     drop(skinner);
 }
 

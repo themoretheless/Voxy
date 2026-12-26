@@ -119,7 +119,10 @@ impl WaterTransferProgram {
     /// Supports at most 131072 graph nodes and 16384 active nodes per tick.
     /// # Errors
     /// Rejects malformed graphs, missing required neighbors and read/write budgets.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn step(
         &self,
         queue: &wgpu::Queue,
@@ -147,7 +150,10 @@ impl WaterTransferProgram {
     /// revision checks. No transaction is published by this graph API.
     /// # Errors
     /// Returns the same validation/compute/budget errors as `step`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn step_detailed(
         &self,
         queue: &wgpu::Queue,
@@ -176,7 +182,10 @@ impl WaterTransferProgram {
     /// must be `None` and cannot be changed or treated as registered solids.
     /// # Errors
     /// Returns graph, availability-shape, compute and lazy-read errors.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn step_detailed_available(
         &self,
         queue: &wgpu::Queue,
@@ -214,7 +223,10 @@ impl WaterTransferProgram {
     /// # Errors
     /// Reports `UnknownNode` with the graph index of the first unknown read,
     /// after checking its sample budget; rejects malformed status masks.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn step_detailed_status(
         &self,
         queue: &wgpu::Queue,
@@ -238,7 +250,10 @@ impl WaterTransferProgram {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn step_available(
         &self,
         queue: &wgpu::Queue,
@@ -277,7 +292,10 @@ impl WaterTransferProgram {
     /// # Errors
     /// Rejects invalid graph/status/budget inputs before command submission.
     /// Solver and mapping errors are returned later by `try_result`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn begin_step_detailed_status(
         &self,
         queue: &wgpu::Queue,
@@ -301,7 +319,10 @@ impl WaterTransferProgram {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn begin_available(
         &self,
         queue: &wgpu::Queue,
@@ -426,7 +447,10 @@ impl CudaWaterTransferProgram {
     /// as a successful `WaterTransferResult`.
     /// # Errors
     /// Returns graph, solver, CUDA driver or output validation failures.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn step_detailed_status(
         &self,
         nodes: &[WaterNode],
@@ -601,5 +625,42 @@ mod availability_tests {
                 Err(WaterComputeError::InvalidOutput)
             ));
         }
+        let dt = courant_friedrichs_lewy_stable_dt(0.5, 9.81, 2.0, 1.5, 0.5).unwrap();
+        assert!(dt > 0.0 && dt < 0.1);
+        assert_eq!(
+            courant_friedrichs_lewy_stable_dt(0.0, 9.81, 2.0, 1.0, 0.5),
+            None
+        );
     }
+}
+
+/// Computes the explicit shallow-water Courant-Friedrichs-Lewy (CFL) maximum stable timestep
+/// $\Delta t = C_{\text{CFL}} \frac{\Delta x}{|u|_{\max} + \sqrt{g h_{\max}}}$ in seconds.
+#[must_use]
+pub fn courant_friedrichs_lewy_stable_dt(
+    cell_size_m: f32,
+    gravity: f32,
+    max_depth_m: f32,
+    max_fluid_speed: f32,
+    safety_cfl: f32,
+) -> Option<f32> {
+    if !cell_size_m.is_finite()
+        || !gravity.is_finite()
+        || !max_depth_m.is_finite()
+        || !max_fluid_speed.is_finite()
+        || !safety_cfl.is_finite()
+        || cell_size_m <= 0.0
+        || gravity <= 0.0
+        || max_depth_m < 0.0
+        || max_fluid_speed < 0.0
+        || !(0.01..=1.0).contains(&safety_cfl)
+    {
+        return None;
+    }
+    let celerity = (gravity * max_depth_m).sqrt();
+    let wave_speed = max_fluid_speed + celerity;
+    if wave_speed <= 1e-6 {
+        return None;
+    }
+    Some(safety_cfl * cell_size_m / wave_speed)
 }

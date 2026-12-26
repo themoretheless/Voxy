@@ -1,11 +1,13 @@
 //! Platform-neutral pointer routing over painter-ordered logical hit regions.
 //! Layout, rendering and native event adapters remain separate owners.
 mod scroll;
-pub use scroll::ScrollPanel;
+mod widgets;
+pub use scroll::{ScrollPanel, rubber_band_overscroll_offset};
+pub use widgets::{Button, Checkbox, ProgressBar, Slider, TextInput, WidgetState};
 mod layout;
 pub use layout::{Axis, LayoutItem, Length, layout_linear};
 mod focus;
-pub use focus::{FocusRouter, KeyAction};
+pub use focus::{FocusCheckpoint, FocusRouter, KeyAction, spatial_focus_navigation_score};
 use std::collections::BTreeSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct WidgetId(pub u64);
@@ -59,6 +61,7 @@ impl HitRegion {
 pub enum UiError {
     Capacity,
     InvalidGeometry,
+    InvalidValue,
     DuplicateId,
     UnknownWidget,
     InsufficientSpace,
@@ -91,7 +94,49 @@ pub struct PointerRouter {
     captured: Option<WidgetId>,
     held: bool,
 }
+/// Codec-neutral pointer history, including held-without-capture cancellation state.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointerCheckpoint {
+    pub regions: Vec<HitRegion>,
+    pub position: Option<[f32; 2]>,
+    pub captured: Option<WidgetId>,
+    pub held: bool,
+}
+impl PointerCheckpoint {
+    /// # Errors
+    /// Rejects invalid geometry, capacity, identities and impossible capture state.
+    pub fn prepare(&self, capacity: usize) -> Result<PointerRouter, UiError> {
+        let mut router = PointerRouter::new(capacity);
+        router.set_regions(&self.regions)?;
+        if self
+            .position
+            .is_some_and(|p| p.iter().any(|v| !v.is_finite()))
+        {
+            return Err(UiError::InvalidGeometry);
+        }
+        if self
+            .captured
+            .is_some_and(|id| !self.held || !self.regions.iter().any(|r| r.id == id && r.enabled))
+        {
+            return Err(UiError::UnknownWidget);
+        }
+        router.position = self.position;
+        router.captured = self.captured;
+        router.held = self.held;
+        Ok(router)
+    }
+}
 impl PointerRouter {
+    #[must_use]
+    pub fn checkpoint(&self) -> PointerCheckpoint {
+        PointerCheckpoint {
+            regions: self.regions.clone(),
+            position: self.position,
+            captured: self.captured,
+            held: self.held,
+        }
+    }
+
     #[must_use]
     pub fn new(capacity: usize) -> Self {
         Self {
@@ -129,14 +174,27 @@ impl PointerRouter {
         self.regions.extend_from_slice(regions);
         Ok(cancelled)
     }
+    /// Read-only hit testing in viewport-local units. The top region consumes
+    /// the press even when disabled. Does not disturb capture, hover or focus.
+    #[must_use]
+    pub fn hit_at(&self, point: [f32; 2]) -> Option<HitRegion> {
+        self.regions
+            .iter()
+            .rev()
+            .find(|r| r.contains(point))
+            .copied()
+    }
+    /// Clipped targets in actual input order (back to front).
+    #[must_use]
+    pub fn regions(&self) -> &[HitRegion] {
+        &self.regions
+    }
     fn hit(&self) -> Option<HitRegion> {
-        self.position.and_then(|point| {
-            self.regions
-                .iter()
-                .rev()
-                .find(|r| r.contains(point))
-                .copied()
-        })
+        self.hit_at(self.position?)
+    }
+    #[must_use]
+    pub fn position(&self) -> Option<[f32; 2]> {
+        self.position
     }
     #[must_use]
     pub fn hovered(&self) -> Option<WidgetId> {
@@ -145,6 +203,11 @@ impl PointerRouter {
     #[must_use]
     pub fn captured(&self) -> Option<WidgetId> {
         self.captured
+    }
+    /// Whether the primary button is held, including after capture cancellation.
+    #[must_use]
+    pub fn held(&self) -> bool {
+        self.held
     }
     /// Coordinates are logical viewport-local pixels. None represents pointer leave.
     /// Nonfinite coordinates are treated as outside rather than routed to widgets.
@@ -201,6 +264,59 @@ impl PointerRouter {
         }
     }
 }
+
+/// Accessibility color-vision deficiency simulation / daltonization mode (Machado et al. 2009).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorVisionMode {
+    Normal,
+    Protanopia,
+    Deuteranopia,
+    Tritanopia,
+}
+
+impl ColorVisionMode {
+    /// Applies the 3×3 linear RGB transformation matrix to an `[r, g, b, a]` color,
+    /// clamping output channels to `[0.0, 1.0]` and preserving alpha.
+    #[must_use]
+    pub fn transform_rgba(self, rgba: [f32; 4]) -> [f32; 4] {
+        let m: [[f32; 3]; 3] = match self {
+            Self::Normal => [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            Self::Protanopia => [
+                [0.152_286, 1.052_583, -0.204_868],
+                [0.114_503, 0.786_281, 0.099_216],
+                [-0.003_882, -0.048_116, 1.051_998],
+            ],
+            Self::Deuteranopia => [
+                [0.367_322, 0.860_646, -0.227_968],
+                [0.280_085, 0.672_501, 0.047_413],
+                [-0.011_820, 0.042_940, 0.968_881],
+            ],
+            Self::Tritanopia => [
+                [1.255_528, -0.076_749, -0.178_779],
+                [-0.078_411, 0.930_809, 0.147_602],
+                [0.004_733, 0.691_367, 0.303_900],
+            ],
+        };
+        let r = (m[0][0] * rgba[0] + m[0][1] * rgba[1] + m[0][2] * rgba[2]).clamp(0.0, 1.0);
+        let g = (m[1][0] * rgba[0] + m[1][1] * rgba[1] + m[1][2] * rgba[2]).clamp(0.0, 1.0);
+        let b = (m[2][0] * rgba[0] + m[2][1] * rgba[1] + m[2][2] * rgba[2]).clamp(0.0, 1.0);
+        [r, g, b, rgba[3].clamp(0.0, 1.0)]
+    }
+}
+
+/// Computes the WCAG 2.1 contrast ratio (`1.0..=21.0`) between two relative luminances in `[0.0, 1.0]`.
+#[must_use]
+pub fn wcag_contrast_ratio(luma_a: f32, luma_b: f32) -> f32 {
+    if !luma_a.is_finite() || !luma_b.is_finite() {
+        return 1.0;
+    }
+    let a = luma_a.clamp(0.0, 1.0);
+    let b = luma_b.clamp(0.0, 1.0);
+    let lighter = a.max(b);
+    let darker = a.min(b);
+    ((lighter + 0.05) / (darker + 0.05)).clamp(1.0, 21.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,5 +420,71 @@ mod tests {
             Err(UiError::InvalidGeometry)
         );
         assert_eq!(router.hovered(), None);
+    }
+    #[test]
+    fn color_vision_filter_preserves_neutrals_and_clamps_channels() {
+        let white = [1.0, 1.0, 1.0, 0.8];
+        for mode in [
+            ColorVisionMode::Normal,
+            ColorVisionMode::Protanopia,
+            ColorVisionMode::Deuteranopia,
+            ColorVisionMode::Tritanopia,
+        ] {
+            let out = mode.transform_rgba(white);
+            for ch in 0..3 {
+                assert!((out[ch] - 1.0).abs() < 1e-4);
+            }
+            assert!((out[3] - 0.8).abs() < 1e-6);
+        }
+        assert!((wcag_contrast_ratio(1.0, 0.0) - 21.0).abs() < 1e-5);
+        assert!((wcag_contrast_ratio(0.5, 0.5) - 1.0).abs() < 1e-5);
+    }
+}
+
+#[cfg(test)]
+mod checkpoint_tests {
+    use super::*;
+    #[test]
+    fn held_pointer_and_keyboard_continue_without_duplicate_activation() {
+        let region = HitRegion {
+            id: WidgetId(17),
+            origin: [-0., 0.],
+            size: [20., 20.],
+            enabled: true,
+        };
+        let mut pointer = PointerRouter::new(2);
+        pointer.set_regions(&[region]).unwrap();
+        pointer.move_to(Some([3., 4.]));
+        pointer.press();
+        let saved = pointer.checkpoint();
+        let mut restored = saved.prepare(2).unwrap();
+        assert_eq!(pointer.press(), restored.press());
+        assert_eq!(pointer.release(), restored.release());
+        assert_eq!(pointer.checkpoint(), restored.checkpoint());
+        let mut bad = saved.clone();
+        bad.held = false;
+        assert!(bad.prepare(2).is_err());
+        assert!(saved.prepare(0).is_err());
+        let mut bad = saved;
+        bad.position = Some([f32::NAN, 0.]);
+        assert!(bad.prepare(2).is_err());
+
+        let mut focus = FocusRouter::new(2);
+        focus.set_order(&[WidgetId(17), WidgetId(18)]).unwrap();
+        focus.traverse(false);
+        focus.press();
+        let saved = focus.checkpoint();
+        let mut restored = saved.prepare(2).unwrap();
+        assert_eq!(focus.press(), restored.press());
+        assert_eq!(focus.traverse(false), restored.traverse(false));
+        // Cancelled activation retains held until release; a new down cannot click.
+        let mut restored = focus.checkpoint().prepare(2).unwrap();
+        assert_eq!(focus.press(), restored.press());
+        assert_eq!(focus.release(), restored.release());
+        assert_eq!(focus.press(), restored.press());
+        assert_eq!(focus.release(), restored.release());
+        let mut bad = saved;
+        bad.held = false;
+        assert!(bad.prepare(2).is_err());
     }
 }

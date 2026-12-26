@@ -1,0 +1,83 @@
+{
+  "packageSHA256": "f928a089589dde4b8570df0fb01a6b6737abaadfb075f2f1e21b426404525d34",
+  "before": {
+    "1920x1080": {
+      "pngSHA256": "4ddfb72b52c57ddd6aa4eb7831be1e9556db7ce1e880dcc2b30768a30d54a7b7",
+      "slotSHA256": "d8d179c92852872cf8404f5b457bd976f52c6c28aa0733d62208e26f783227f8",
+      "report": {
+        "audioRms": 0.005576365769052314,
+        "captureBlake3": "61c23396d1f8599b39644a176d3f16a18960b3afcea7d895b690056d01ff5535",
+        "completedNpcRoutes": 0,
+        "name": "Reference Voxel Outpost Destruction",
+        "objects": 44,
+        "replay": null,
+        "scene": "main.scene.json",
+        "sceneTransitions": 0,
+        "ticks": 8,
+        "triggerEvents": 1
+      }
+    },
+    "2560x1600": {
+      "error": "voxy_player error: fog view exceeds GPU storage binding capacity"
+    },
+    "3840x2160": {
+      "error": "voxy_player error: fog view exceeds GPU storage binding capacity"
+    },
+    "4096x2160": {
+      "error": "voxy_player error: fog view exceeds GPU storage binding capacity"
+    }
+  },
+  "after": {
+    "1920x1080": {
+      "pngSHA256": "4ddfb72b52c57ddd6aa4eb7831be1e9556db7ce1e880dcc2b30768a30d54a7b7",
+      "slotSHA256": "d8d179c92852872cf8404f5b457bd976f52c6c28aa0733d62208e26f783227f8",
+      "report": {
+        "audioRms": 0.005576365769052314,
+        "captureBlake3": "61c23396d1f8599b39644a176d3f16a18960b3afcea7d895b690056d01ff5535",
+        "completedNpcRoutes": 0,
+        "name": "Reference Voxel Outpost Destruction",
+        "objects": 44,
+        "replay": null,
+        "scene": "main.scene.json",
+        "sceneTransitions": 0,
+        "ticks": 8,
+        "triggerEvents": 1
+      }
+    },
+    "2560x1600": {
+      "pngSHA256": "61aa1941d25f52a234562cc216099db526177755a85cb7756db81e901722f0fa",
+      "slotSHA256": "268f085f1878a2a8f14ee529affa3a986f10f19a851228fc3ecb8a378878f055",
+      "report": {
+        "audioRms": 0.005576365769052314,
+        "captureBlake3": "262a8733c0a43c63fa8f840b6aef5778d9d23186bc2e65eb9d5536ab0fe044fa",
+        "completedNpcRoutes": 0,
+        "name": "Reference Voxel Outpost Destruction",
+        "objects": 44,
+        "replay": null,
+        "scene": "main.scene.json",
+        "sceneTransitions": 0,
+        "ticks": 8,
+        "triggerEvents": 1
+      }
+    },
+    "3840x2160": {
+      "pngSHA256": "9d1c40075a2e74d693448a5da911ccf3ff643269c23a6bf8866bf7c676de9652",
+      "slotSHA256": "1384752b7a2baf423ae5eb1df0a07ce6c64533dcf115a07c7858252319e49442",
+      "report": {
+        "audioRms": 0.005576365769052314,
+        "captureBlake3": "79cb85e82dce21437e2dd181e0cf9b87acdaa362d0dda257549b9a2d8f94202c",
+        "completedNpcRoutes": 0,
+        "name": "Reference Voxel Outpost Destruction",
+        "objects": 44,
+        "replay": null,
+        "scene": "main.scene.json",
+        "sceneTransitions": 0,
+        "ticks": 8,
+        "triggerEvents": 1
+      }
+    },
+    "4096x2160": {
+      "error": "voxy_player error: compute error: MemoryBudget"
+    }
+  }
+}

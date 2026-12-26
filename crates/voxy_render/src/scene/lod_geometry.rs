@@ -1,3 +1,4 @@
+mod residency;
 use super::{NormalCache, SceneError, SceneGeometry, SceneMesh, SceneRenderer, geometry_sizes};
 use crate::{
     CertifiedLodIndexSet, LodError, LodIndexSet, LodLevel, LodPolicy, SceneCamera, SceneLodBounds,
@@ -24,6 +25,38 @@ impl SceneLodHistory {
     }
 }
 
+/// One instance/view decision before admission to the index-buffer budget.
+/// Resolving it does not project the object again. The weak identity rejects
+/// an accidental cross-asset or post-reload selection without pinning storage.
+#[derive(Debug)]
+pub struct SceneLodRequest {
+    bundle: Weak<()>,
+    desired: usize,
+}
+
+impl SceneLodRequest {
+    #[must_use]
+    pub fn level(&self) -> usize {
+        self.desired
+    }
+}
+
+#[derive(Clone, Debug)]
+enum IndexSource {
+    Certified(Arc<CertifiedLodIndexSet>),
+    // The base stream is already resident and is never duplicated.
+    Generated(Arc<[Vec<u32>]>),
+}
+
+impl IndexSource {
+    fn indices(&self, index: usize) -> Option<&[u32]> {
+        match self {
+            Self::Certified(source) => source.indices().indices(index),
+            Self::Generated(levels) => levels.get(index.checked_sub(1)?).map(Vec::as_slice),
+        }
+    }
+}
+
 /// Immutable GPU geometry variants sharing vertex/material streams. A streaming
 /// owner may change optional index-buffer residency through exclusive access.
 /// Only shared references escape, so update/clear cannot mutate a shared bundle.
@@ -37,12 +70,31 @@ impl SceneLodHistory {
 pub struct SceneLodGeometry {
     identity: Arc<()>,
     certified_geometric_errors: bool,
-    levels: Vec<Option<SceneGeometry>>,
-    streaming_source: Option<Arc<CertifiedLodIndexSet>>,
+    /// Shared between owners of one upload, CPU mirrors included.
+    levels: Vec<Option<Arc<SceneGeometry>>>,
+    streaming_source: Option<IndexSource>,
     metadata: Vec<LodLevel>,
     allocation_bytes: u64,
 }
 impl SceneLodGeometry {
+    /// Leave headroom for shading changes on generated levels. Certified
+    /// models retain their normal screen-space error target.
+    #[must_use]
+    pub fn model_policy(&self) -> LodPolicy {
+        let mut policy = LodPolicy::model_view();
+        if self.is_generated() {
+            policy.target_pixels *= 0.65;
+        }
+        policy
+    }
+
+    /// Runtime approximations only cover opaque Lambert draws.
+    /// Use the original geometry for custom shaders, blending and shadow maps.
+    #[must_use]
+    pub fn is_generated(&self) -> bool {
+        matches!(self.streaming_source, Some(IndexSource::Generated(_)))
+    }
+
     /// True only when uploaded from a verified artifact with matching positions.
     /// Covers object-space geometry, not material or projected-camera arithmetic.
     #[must_use]
@@ -61,14 +113,44 @@ impl SceneLodGeometry {
         policy: LodPolicy,
         history: &mut SceneLodHistory,
     ) -> Result<(usize, &SceneGeometry), LodError> {
-        let identity = Arc::downgrade(&self.identity);
-        let previous = if Weak::ptr_eq(&history.bundle, &identity) {
-            history.previous
-        } else {
-            None
-        };
-        let selected = self.select_for_camera(camera, bounds, viewport, policy, previous)?;
-        history.bundle = identity;
+        let request = self.request_for_camera(camera, bounds, viewport, policy, Some(history))?;
+        self.resolve_request(request, history)
+    }
+
+    /// Project once while collecting the levels requested by every visible
+    /// instance. After applying the budget, call [`Self::resolve_request`].
+    /// # Errors
+    /// Rejects invalid camera, bounds, policy or history.
+    pub fn request_for_camera(
+        &self,
+        camera: SceneCamera,
+        bounds: SceneLodBounds,
+        viewport: [u32; 2],
+        policy: LodPolicy,
+        history: Option<&SceneLodHistory>,
+    ) -> Result<SceneLodRequest, LodError> {
+        let bundle = Arc::downgrade(&self.identity);
+        let previous = history
+            .filter(|h| h.bundle.ptr_eq(&bundle))
+            .and_then(|h| h.previous);
+        let desired = self.desired_level_for_camera(camera, bounds, viewport, policy, previous)?;
+        Ok(SceneLodRequest { bundle, desired })
+    }
+
+    /// Resolve a decision against current residency. Record the level actually
+    /// used, including a finer fallback, as the next frame's hysteresis state.
+    /// # Errors
+    /// Rejects requests belonging to another bundle without changing history.
+    pub fn resolve_request(
+        &self,
+        request: SceneLodRequest,
+        history: &mut SceneLodHistory,
+    ) -> Result<(usize, &SceneGeometry), LodError> {
+        if request.bundle.as_ptr() != Arc::as_ptr(&self.identity) {
+            return Err(LodError::InvalidPreviousLevel);
+        }
+        let selected = self.resident_level(request.desired)?;
+        history.bundle = request.bundle;
         history.previous = Some(selected.0);
         Ok(selected)
     }
@@ -118,7 +200,7 @@ impl SceneLodGeometry {
     }
     #[must_use]
     pub fn level(&self, index: usize) -> Option<&SceneGeometry> {
-        self.levels.get(index).and_then(Option::as_ref)
+        self.levels.get(index).and_then(Option::as_deref)
     }
     /// Includes both resident and currently absent certified variants.
     #[must_use]
@@ -157,6 +239,34 @@ impl SceneLodGeometry {
         self.allocation_bytes -= geometry.indices.size();
         Ok(true)
     }
+    /// Another owner of the base geometry, as if it had just been uploaded.
+    /// The GPU buffers are shared; streamed levels and selection history are not.
+    /// A bundle uploaded with all its levels keeps them.
+    #[must_use]
+    pub fn share_base(&self) -> Self {
+        if self.streaming_source.is_none() {
+            return Self {
+                identity: Arc::new(()),
+                certified_geometric_errors: self.certified_geometric_errors,
+                levels: self.levels.clone(),
+                streaming_source: None,
+                metadata: self.metadata.clone(),
+                allocation_bytes: self.allocation_bytes,
+            };
+        }
+        let base = self.levels[0].clone();
+        let mut levels: Vec<_> = self.levels.iter().map(|_| None).collect();
+        let allocation_bytes = base.as_ref().map_or(0, |base| base.allocation_bytes());
+        levels[0] = base;
+        Self {
+            identity: Arc::new(()),
+            certified_geometric_errors: self.certified_geometric_errors,
+            levels,
+            streaming_source: self.streaming_source.clone(),
+            metadata: self.metadata.clone(),
+            allocation_bytes,
+        }
+    }
     /// Actual resident buffer bytes, counting shared streams once and all indices.
     #[must_use]
     pub fn allocation_bytes(&self) -> u64 {
@@ -175,14 +285,48 @@ impl SceneRenderer {
         source: Arc<CertifiedLodIndexSet>,
     ) -> Result<SceneLodGeometry, SceneError> {
         Self::certified_lod_mesh_allocation_bytes(mesh, &source)?;
-        let base = self.upload_mesh(device, mesh)?;
-        let allocation_bytes = base.allocation_bytes();
         let metadata = source.indices().levels().to_vec();
+        self.streaming_mesh(device, mesh, metadata, IndexSource::Certified(source))
+    }
+
+    /// Generate optional levels for an opaque static triangle
+    /// mesh. Returns None for small, ineligible or unreducible meshes. Generated
+    /// levels are visual estimates, never marked as certified. Only the exact
+    /// base allocation is uploaded up front.
+    /// # Errors
+    /// Returns source validation or GPU allocation errors.
+    pub fn upload_streaming_auto_lod_mesh(
+        &self,
+        device: &wgpu::Device,
+        mesh: &SceneMesh,
+    ) -> Result<Option<SceneLodGeometry>, SceneError> {
+        mesh.validate_for_upload()?;
+        let Some(generated) = super::auto_lod::generate(mesh) else {
+            return Ok(None);
+        };
+        self.streaming_mesh(
+            device,
+            mesh,
+            generated.metadata,
+            IndexSource::Generated(generated.indices.into()),
+        )
+        .map(Some)
+    }
+
+    fn streaming_mesh(
+        &self,
+        device: &wgpu::Device,
+        mesh: &SceneMesh,
+        metadata: Vec<LodLevel>,
+        source: IndexSource,
+    ) -> Result<SceneLodGeometry, SceneError> {
+        let base = self.upload_static_model(device, mesh)?;
+        let allocation_bytes = base.allocation_bytes();
         let mut levels: Vec<_> = (0..metadata.len()).map(|_| None).collect();
-        levels[0] = Some(base);
+        levels[0] = Some(Arc::new(base));
         Ok(SceneLodGeometry {
             identity: Arc::new(()),
-            certified_geometric_errors: true,
+            certified_geometric_errors: matches!(source, IndexSource::Certified(_)),
             levels,
             streaming_source: Some(source),
             metadata,
@@ -217,10 +361,7 @@ impl SceneRenderer {
             .streaming_source
             .as_ref()
             .ok_or(SceneError::InvalidGeometry)?;
-        let indices = source
-            .indices()
-            .indices(index)
-            .ok_or(SceneError::InvalidGeometry)?;
+        let indices = source.indices(index).ok_or(SceneError::InvalidGeometry)?;
         geometry_sizes(device, base.vertex_capacity, indices.len())?;
         let bytes = (indices.len() as u64)
             .checked_mul(4)
@@ -230,6 +371,10 @@ impl SceneRenderer {
         }
         let buffer = super::managed_scene_indices(device, indices)?;
         let geometry = SceneGeometry {
+            clusters: base
+                .clusters
+                .as_ref()
+                .map(|tree| tree.variant(&base.normal_cache.positions, indices)),
             device: device.clone(),
             vertices: base.vertices.clone(),
             normals: base.normals.clone(),
@@ -250,7 +395,7 @@ impl SceneRenderer {
             revision: 0,
         };
         target.allocation_bytes += geometry.indices.size();
-        target.levels[index] = Some(geometry);
+        target.levels[index] = Some(Arc::new(geometry));
         Ok(true)
     }
     /// Validates exact certified source identity before estimating bundle bytes.
@@ -351,14 +496,23 @@ impl SceneRenderer {
         let index_variants: Vec<_> = (0..variants.levels().len())
             .map(|i| variants.indices(i).unwrap_or_default())
             .collect();
-        let uploaded = self.upload_mesh_index_variants(
+        let mut uploaded = self.upload_mesh_index_variants(
             device,
             mesh,
             &index_variants,
             wgpu::BufferUsages::empty(),
         )?;
         let allocation_bytes = Self::lod_mesh_allocation_bytes(mesh, variants)?;
-        let levels = uploaded.into_iter().map(Some).collect();
+        if crate::VisibilityMode::configured() != crate::VisibilityMode::Off
+            && let Some(tree) = super::clusters::Clusters::build(mesh)
+            && let Some((base, others)) = uploaded.split_first_mut()
+        {
+            for (geometry, indices) in others.iter_mut().zip(&index_variants[1..]) {
+                geometry.clusters = Some(tree.variant(&base.normal_cache.positions, indices));
+            }
+            base.clusters = Some(tree);
+        }
+        let levels = uploaded.into_iter().map(|g| Some(Arc::new(g))).collect();
         Ok(SceneLodGeometry {
             identity: Arc::new(()),
             certified_geometric_errors: false,
@@ -384,6 +538,10 @@ fn validate_source(mesh: &SceneMesh, variants: &LodIndexSet) -> Result<(), Scene
 mod tests {
     use super::*;
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn streamed_indices_obey_budget_share_streams_and_recover_after_eviction() {
         let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
         let renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
@@ -421,10 +579,10 @@ mod tests {
             .unwrap();
         let base_bytes = bundle.allocation_bytes();
         assert_eq!(base_bytes, SceneRenderer::mesh_allocation_bytes(&mesh));
-        assert!(Arc::ptr_eq(
-            bundle.streaming_source.as_ref().unwrap(),
-            &source
-        ));
+        assert!(
+            matches!(bundle.streaming_source.as_ref(), Some(IndexSource::Certified(retained))
+            if Arc::ptr_eq(retained,&source))
+        );
         let policy = LodPolicy {
             target_pixels: 1.,
             hysteresis: 0.15,
@@ -474,6 +632,22 @@ mod tests {
             Err(SceneError::DeviceMismatch)
         ));
         assert_eq!(bundle.allocation_bytes(), base_bytes + 12);
+
+        // Another owner starts like a new upload and streams on its own.
+        let mut shared_base = bundle.share_base();
+        assert_eq!(shared_base.allocation_bytes(), base_bytes);
+        assert!(shared_base.level(1).is_none());
+        assert!(std::sync::Arc::ptr_eq(
+            &bundle.level(0).unwrap().vertices,
+            &shared_base.level(0).unwrap().vertices
+        ));
+        assert!(
+            renderer
+                .ensure_lod_level(&device, &mut shared_base, 1, base_bytes + 12)
+                .unwrap()
+        );
+        assert!(bundle.evict_level(1).unwrap());
+        assert!(shared_base.level(1).is_some());
 
         // The independent device ledger also includes compute and retired LOD
         // indices, beyond the bundle's caller-provided residency limit.

@@ -16,6 +16,7 @@ pub const GPU_NO_PARENT: u32 = u32::MAX;
 /// One resampled joint transform: 12 floats (translation, rotation, scale with padding).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C)]
+#[allow(clippy::pub_underscore_fields)]
 pub struct GpuJointKey {
     pub translation: [f32; 3],
     pub _pad0: f32,
@@ -168,6 +169,7 @@ impl GpuSkeletonLayout {
 /// One instance's blend: clip `a` toward clip `b` by `weight` at `phase`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
+#[allow(clippy::pub_underscore_fields)]
 pub struct GpuBlendJob {
     pub instance: u32,
     pub clip_a: u32,
@@ -251,6 +253,118 @@ pub fn cpu_reference_palette(
         globals.push(global);
     }
     Ok(palette)
+}
+
+/// Compact $3 \times 4$ row-major affine matrix representation (12 `f32`s = 48 bytes per bone,
+/// saving 25% GPU storage bandwidth compared to 64-byte $4 \times 4$ matrices).
+#[must_use]
+pub fn pack_affine_3x4(matrix: Mat4) -> [[f32; 4]; 3] {
+    let cols = matrix.to_cols_array_2d();
+    [
+        [cols[0][0], cols[1][0], cols[2][0], cols[3][0]],
+        [cols[0][1], cols[1][1], cols[2][1], cols[3][1]],
+        [cols[0][2], cols[1][2], cols[2][2], cols[3][2]],
+    ]
+}
+
+/// Unpacks a $3 \times 4$ row-major affine bone matrix back into a column-major [`Mat4`]
+/// with bottom row `[0, 0, 0, 1]`.
+#[must_use]
+pub const fn unpack_affine_3x4(rows: [[f32; 4]; 3]) -> Mat4 {
+    Mat4::from_cols_array(&[
+        rows[0][0], rows[1][0], rows[2][0], 0.0, rows[0][1], rows[1][1], rows[2][1], 0.0,
+        rows[0][2], rows[1][2], rows[2][2], 0.0, rows[0][3], rows[1][3], rows[2][3], 1.0,
+    ])
+}
+
+/// Unit dual quaternion $\hat{q} = q_r + \epsilon q_d$ (32 bytes / 8 `f32`s) for volume-preserving
+/// Dual Quaternion Skinning (`DQS`), eliminating the "candy-wrapper" collapse of linear blend skinning.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct DualQuat {
+    pub real: Quat,
+    pub dual: Quat,
+}
+
+impl DualQuat {
+    pub const IDENTITY: Self = Self {
+        real: Quat::IDENTITY,
+        dual: Quat::from_xyzw(0.0, 0.0, 0.0, 0.0),
+    };
+
+    /// Constructs a unit dual quaternion from a unit rotation `rotation` and `translation`.
+    ///
+    /// $$\quad q_d = \frac{1}{2} (t_x i + t_y j + t_z k) q_r$$
+    #[must_use]
+    pub fn from_rotation_translation(rotation: Quat, translation: Vec3) -> Self {
+        let r = rotation.normalize();
+        let t_quat = Quat::from_xyzw(translation.x, translation.y, translation.z, 0.0);
+        let d = (t_quat * r) * 0.5;
+        Self { real: r, dual: d }
+    }
+
+    /// Extracts the unit rotation and translation vector from a normalized dual quaternion.
+    #[must_use]
+    pub fn to_rotation_translation(self) -> (Quat, Vec3) {
+        let norm = self.real.length();
+        if norm < 1e-8 {
+            return (Quat::IDENTITY, Vec3::ZERO);
+        }
+        let r = self.real / norm;
+        let d = self.dual / norm;
+        let t_quat = (d * 2.0) * r.conjugate();
+        (r, Vec3::new(t_quat.x, t_quat.y, t_quat.z))
+    }
+
+    /// Transforms a 3D point using this dual quaternion.
+    #[must_use]
+    pub fn transform_point3(self, point: Vec3) -> Vec3 {
+        let (r, t) = self.to_rotation_translation();
+        r * point + t
+    }
+
+    /// Blends up to 4 weighted joint dual quaternions with antipodal sign alignment (DLB)
+    /// and normalizes the resulting dual quaternion.
+    #[must_use]
+    pub fn blend_weighted(joints: &[Self], weights: &[f32]) -> Self {
+        let Some(&first) = joints.first() else {
+            return Self::IDENTITY;
+        };
+        let ref_real = first.real;
+        let mut sum_r = Quat::from_xyzw(0.0, 0.0, 0.0, 0.0);
+        let mut sum_d = Quat::from_xyzw(0.0, 0.0, 0.0, 0.0);
+        for (&dq, &w) in joints.iter().zip(weights) {
+            let signed_w = if ref_real.dot(dq.real) < 0.0 { -w } else { w };
+            sum_r = Quat::from_xyzw(
+                sum_r.x + dq.real.x * signed_w,
+                sum_r.y + dq.real.y * signed_w,
+                sum_r.z + dq.real.z * signed_w,
+                sum_r.w + dq.real.w * signed_w,
+            );
+            sum_d = Quat::from_xyzw(
+                sum_d.x + dq.dual.x * signed_w,
+                sum_d.y + dq.dual.y * signed_w,
+                sum_d.z + dq.dual.z * signed_w,
+                sum_d.w + dq.dual.w * signed_w,
+            );
+        }
+        let len = sum_r.length();
+        if len < 1e-8 {
+            return Self::IDENTITY;
+        }
+        let inv_len = 1.0 / len;
+        let r = sum_r * inv_len;
+        let d_raw = sum_d * inv_len;
+        // Enforce Plücker orthogonality <r, d> == 0
+        let dot_rd = r.dot(d_raw);
+        let d = Quat::from_xyzw(
+            d_raw.x - r.x * dot_rd,
+            d_raw.y - r.y * dot_rd,
+            d_raw.z - r.z * dot_rd,
+            d_raw.w - r.w * dot_rd,
+        );
+        Self { real: r, dual: d }
+    }
 }
 
 #[cfg(test)]

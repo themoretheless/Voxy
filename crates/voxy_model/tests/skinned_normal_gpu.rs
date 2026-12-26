@@ -5,6 +5,10 @@ use wgpu::util::DeviceExt;
 
 #[test]
 #[ignore = "requires GPU; production vertex-shader normal transport readback"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn gpu_legacy_normal_transport_matches_inverse_transpose() {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
@@ -221,6 +225,7 @@ fn legacy_render_admission_rejects_collapsed_blends_and_keeps_history() {
 
 #[test]
 #[ignore = "release-mode CPU admission profiling; no FPS inference"]
+#[allow(clippy::assertions_on_constants)]
 fn profile_legacy_render_admission_reference_rigs() {
     assert!(!cfg!(debug_assertions), "run this profile with --release");
     for (label, bytes) in [

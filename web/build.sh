@@ -12,5 +12,5 @@ if [ "$("$task_bindgen" --version)" != 'wasm-bindgen 0.2.127' ]; then
     echo 'Use wasm-bindgen-cli 0.2.127 (set VOXY_WASM_BINDGEN to its executable)' >&2
     exit 1
 fi
-cargo build -p voxy_web --target wasm32-unknown-unknown --profile "$task_profile"
-"$task_bindgen" --target web --out-dir web/pkg "target/wasm32-unknown-unknown/$task_directory/voxy_web.wasm"
+cargo build --locked -p voxy_web --target wasm32-unknown-unknown --profile "$task_profile"
+"$task_bindgen" --target web --out-dir web/pkg "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$task_directory/voxy_web.wasm"

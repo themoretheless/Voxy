@@ -67,20 +67,14 @@ impl SceneCamera {
         if !view_min.is_finite() || !view_max.is_finite() {
             return Err(LodError::InvalidProjection);
         }
-        let columns = transform.to_cols_array_2d();
-        let one = columns[..3]
-            .iter()
-            .map(|column| column[..3].iter().map(|n| n.abs()).sum::<f64>())
-            .fold(0.0_f64, f64::max);
-        let infinity = (0..3)
-            .map(|row| {
-                columns[..3]
-                    .iter()
-                    .map(|column| column[row].abs())
-                    .sum::<f64>()
-            })
-            .fold(0.0_f64, f64::max);
-        let error_scale = (one * infinity).sqrt();
+        // Bound the largest eigenvalue of A^T A by its largest absolute
+        // row sum. This stays at one for a rigid orbit. Multiplying the
+        // row and column norms of A itself inflated a pure rotation by up
+        // to sqrt(3), making detail change just from rotating the camera.
+        let linear = glam::DMat3::from_mat4(transform);
+        let gram = linear.transpose() * linear;
+        let squared = (gram.abs() * glam::DVec3::ONE).max_element();
+        let error_scale = squared.sqrt() * (1. + 16. * f64::EPSILON);
         if !error_scale.is_finite() {
             return Err(LodError::InvalidProjection);
         }
@@ -92,9 +86,57 @@ impl SceneCamera {
     }
 }
 
+/// Projects a world-space geometric simplification error `world_error_m` at camera distance
+/// `distance_m` into screen-space pixels:
+/// `px = (world_error_m / distance_m) * (viewport_height_px / (2 * tan(vertical_fov_rad * 0.5)))`.
+#[must_use]
+pub fn screen_space_geometric_error_px(
+    world_error_m: f32,
+    distance_m: f32,
+    vertical_fov_rad: f32,
+    viewport_height_px: f32,
+) -> f32 {
+    if !world_error_m.is_finite()
+        || !distance_m.is_finite()
+        || !vertical_fov_rad.is_finite()
+        || !viewport_height_px.is_finite()
+        || world_error_m <= 0.0
+        || distance_m <= 1e-5
+        || !(1e-3..std::f32::consts::PI).contains(&vertical_fov_rad)
+        || viewport_height_px <= 0.0
+    {
+        return 0.0;
+    }
+    let half_tan = (0.5 * vertical_fov_rad).tan().max(1e-6);
+    ((world_error_m / distance_m) * (0.5 * viewport_height_px / half_tan)).max(0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rigid_orbits_preserve_scale_and_axis_stretch() {
+        for i in 0..72 {
+            let angle = i as f32 * std::f32::consts::TAU / 72.;
+            let camera = SceneCamera {
+                eye: Vec3::new(angle.cos(), 0.4, angle.sin()) * 6.,
+                target: Vec3::ZERO,
+                up: Vec3::Y,
+                projection: crate::SceneProjection::Perspective {
+                    vertical_fov: 1.,
+                    aspect: 1.,
+                    near: 0.01,
+                    far: 100.,
+                },
+            };
+            for scale in [Vec3::ONE, Vec3::new(-1., 1.5, 0.25)] {
+                let model = Mat4::from_rotation_z(0.7 * angle) * Mat4::from_scale(scale);
+                let bounds = camera.lod_bounds(model, -Vec3::ONE, Vec3::ONE).unwrap();
+                assert!((bounds.error_scale - f64::from(scale.abs().max_element())).abs() < 2e-6);
+            }
+        }
+    }
+
     #[test]
     fn lod_bounds_transform_covers_shear_and_rejects_projective_models() {
         let camera = SceneCamera {
@@ -113,7 +155,16 @@ mod tests {
         ]);
         let bounds = camera.lod_bounds(model, -Vec3::ONE, Vec3::ONE).unwrap();
         assert!(bounds.view_min.x < -2.0 && bounds.view_max.x > 2.0);
-        assert!(bounds.error_scale >= 2.0);
+        // For this shear the largest singular value is the golden ratio.
+        // The Gram row bound is sqrt(3). The older product of norms gave 2.
+        let stretch = 1_f64.midpoint(5_f64.sqrt());
+        assert!(bounds.error_scale >= stretch);
+        assert!((bounds.error_scale - 3_f64.sqrt()).abs() < 1e-12);
+        for direction in 0..360 {
+            let (y, x) = f64::from(direction).to_radians().sin_cos();
+            let v = glam::DVec3::new(x, y, 0.);
+            assert!(model.as_dmat4().transform_vector3(v).length() <= bounds.error_scale);
+        }
         assert!(
             camera
                 .lod_pixel_scale(bounds.view_min, bounds.view_max, [800, 800])
@@ -129,5 +180,11 @@ mod tests {
                 )
                 .is_err()
         );
+        let px_near =
+            screen_space_geometric_error_px(0.05, 5.0, std::f32::consts::FRAC_PI_2, 1080.0);
+        let px_far =
+            screen_space_geometric_error_px(0.05, 50.0, std::f32::consts::FRAC_PI_2, 1080.0);
+        assert!((px_near - 5.4).abs() < 1e-4);
+        assert!((px_near - 10.0 * px_far).abs() < 1e-4);
     }
 }

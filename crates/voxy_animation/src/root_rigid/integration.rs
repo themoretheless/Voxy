@@ -323,6 +323,10 @@ impl RootRigidPath {
     /// Derivative callbacks receive [start,start]; WholeField callbacks receive
     /// [start,end] and must enclose all field values there, not just its start.
     /// No derivative is assumed for WholeField, including velocity key jumps.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn integrate_spatial_outward_domains(
         intervals: &[(f64, RootRigidIntegrationDomain)],
         origin_tolerance: f64,
@@ -370,11 +374,7 @@ impl RootRigidPath {
             .filter(|(_, mode)| matches!(mode, RootRigidIntegrationDomain::WholeField))
             .count();
         let variable = intervals.len() - fixed;
-        let capacity = if variable == 0 {
-            1
-        } else {
-            (total_capacity - fixed) / variable
-        };
+        let capacity = (total_capacity - fixed).checked_div(variable).unwrap_or(1);
         let mut count = 1;
         loop {
             let mut spans = Vec::with_capacity(count * variable + fixed);
@@ -438,18 +438,7 @@ impl RootRigidPath {
                             )?,
                     };
                     prefix = increment.compose(&prefix)?;
-                    let rotation = RootRotationSpan::constant_velocity(
-                        start,
-                        end,
-                        nominal_prefix.rotation,
-                        twist.angular,
-                    )?;
-                    let span = RootRigidSpan {
-                        screw: Some((twist, nominal_prefix)),
-                        rotation,
-                        additive: [DVec3::ZERO; 4],
-                        pivot: [DVec3::ZERO; 4],
-                    };
+                    let span = RootRigidSpan::constant_spatial(twist, nominal_prefix, start, end)?;
                     nominal_prefix = span.sample(1.)?;
                     spans.push(span);
                     start = end;

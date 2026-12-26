@@ -1,0 +1,126 @@
+{
+  "inputs": {
+    "grid.obj": "ee818e76502472147d34cef68adf4d3dfe2dbe7110d23c8b758898010d3037b6",
+    "body.obj": "7ba47f9a806d5dd98e7d87e462bda9df4ae33b0c8f70deab2d724efd46aff526",
+    "eye-l.obj": "a590ebf882864767436e321c84edd0aa05eb3f1d38bd2797c645c19617a940dd",
+    "sculpture.obj": "155547e3ae15256b4c0aef05df78e56e70b0920d5bad2330bb7f76250e65ddaa"
+  },
+  "results": {
+    "first": {
+      "grid.obj": {
+        "pairs": 50,
+        "median_ms": [
+          29.000979,
+          25.899479
+        ],
+        "p99_ms": [
+          101.559458,
+          58.103958
+        ],
+        "delta_percent": -10.69,
+        "tail_percent": -42.79,
+        "wins": 37
+      },
+      "body.obj": {
+        "pairs": 50,
+        "median_ms": [
+          65.064625,
+          58.9055415
+        ],
+        "p99_ms": [
+          265.172667,
+          262.203334
+        ],
+        "delta_percent": -9.47,
+        "tail_percent": -1.12,
+        "wins": 36
+      },
+      "eye-l.obj": {
+        "pairs": 50,
+        "median_ms": [
+          0.40255879411764706,
+          0.3634338235294118
+        ],
+        "p99_ms": [
+          2.1417548823529415,
+          1.8611078235294116
+        ],
+        "delta_percent": -9.72,
+        "tail_percent": -13.1,
+        "wins": 46
+      },
+      "sculpture.obj": {
+        "pairs": 50,
+        "median_ms": [
+          0.0020548666,
+          0.0017993166
+        ],
+        "p99_ms": [
+          0.0128891332,
+          0.00545055
+        ],
+        "delta_percent": -12.44,
+        "tail_percent": -57.71,
+        "wins": 44
+      }
+    },
+    "long": {
+      "grid.obj": {
+        "pairs": 220,
+        "median_ms": [
+          19.2948125,
+          16.718937
+        ],
+        "p99_ms": [
+          87.775583,
+          75.626459
+        ],
+        "delta_percent": -13.35,
+        "tail_percent": -13.84,
+        "wins": 200
+      },
+      "body.obj": {
+        "pairs": 220,
+        "median_ms": [
+          39.9297915,
+          34.8025
+        ],
+        "p99_ms": [
+          131.96154099999998,
+          94.374375
+        ],
+        "delta_percent": -12.84,
+        "tail_percent": -28.48,
+        "wins": 203
+      },
+      "eye-l.obj": {
+        "pairs": 220,
+        "median_ms": [
+          0.47299385294117646,
+          0.4219755
+        ],
+        "p99_ms": [
+          0.7658185882352941,
+          0.6316544117647059
+        ],
+        "delta_percent": -10.79,
+        "tail_percent": -17.52,
+        "wins": 206
+      },
+      "sculpture.obj": {
+        "pairs": 220,
+        "median_ms": [
+          0.0026924084,
+          0.0024039586
+        ],
+        "p99_ms": [
+          0.0037599163999999996,
+          0.0032701668000000004
+        ],
+        "delta_percent": -10.71,
+        "tail_percent": -13.03,
+        "wins": 204
+      }
+    }
+  }
+}

@@ -1,6 +1,8 @@
 use std::sync::LazyLock;
 
 use alloc::borrow::ToOwned as _;
+#[cfg(target_os = "macos")]
+use alloc::sync::Arc;
 
 use objc2::{
     available,
@@ -16,6 +18,55 @@ use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use parking_lot::{Mutex, RwLock};
 
 use super::OsFeatures;
+
+#[cfg(target_os = "macos")]
+#[derive(Debug)]
+pub(super) struct PresentationTrace {
+    next: core::sync::atomic::AtomicU32,
+    count: u32,
+    live_tag: Option<Arc<core::sync::atomic::AtomicU32>>,
+    send: std::sync::mpsc::SyncSender<(u32, f64)>,
+}
+
+#[cfg(target_os = "macos")]
+impl PresentationTrace {
+    pub(super) fn observe(&self, drawable: &ProtocolObject<dyn objc2_metal::MTLDrawable>) {
+        use core::{ptr::NonNull, sync::atomic::Ordering};
+        use objc2_metal::MTLDrawable;
+
+        let index = if let Some(tag) = &self.live_tag {
+            // The editor only requests a callback on a profiled frame.
+            if tag.load(Ordering::Relaxed) == 0 {
+                return;
+            }
+            let index = tag.swap(0, Ordering::Relaxed);
+            if index == 0 {
+                return;
+            }
+            index
+        } else {
+            let Ok(index) = self
+                .next
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |i| {
+                    (i < self.count).then_some(i + 1)
+                })
+            else {
+                return;
+            };
+            index
+        };
+        let sender = self.send.clone();
+        let block = block2::RcBlock::new(move |raw: NonNull<ProtocolObject<dyn MTLDrawable>>| {
+            // SAFETY: Metal supplies the live drawable for the duration of this
+            // callback. Never retain it or block while holding the drawable.
+            let time = unsafe { raw.as_ref() }.presentedTime();
+            let _ = sender.try_send((index, time));
+        });
+        // SAFETY: Metal copies the block before returning. The only captured
+        // values are the frame ordinal and an owned, thread-safe sender.
+        unsafe { drawable.addPresentedHandler(block2::RcBlock::as_ptr(&block)) };
+    }
+}
 
 /// Walks up from `start` to the `NSWindow` hosting this layer: the first ancestor
 /// delegate that exposes a real hosting `NSWindow` is used. Other layer
@@ -50,7 +101,49 @@ impl super::Surface {
             render_layer: Mutex::new(layer),
             swapchain_format: RwLock::new(None),
             extent: RwLock::new(wgt::Extent3d::default()),
+            #[cfg(target_os = "macos")]
+            presentation_trace: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Register one bounded trace per surface. The index identifies submission
+    /// order. Metal reports host time in seconds, or zero for a skipped frame.
+    #[cfg(target_os = "macos")]
+    pub fn trace_presentations(&self, count: u32) -> Option<std::sync::mpsc::Receiver<(u32, f64)>> {
+        if !(1..=36_000).contains(&count) || !available!(macos = 10.15.4) {
+            return None;
+        }
+        let (send, receive) = std::sync::mpsc::sync_channel(count as usize);
+        self.presentation_trace
+            .set(PresentationTrace {
+                next: Default::default(),
+                count,
+                live_tag: None,
+                send,
+            })
+            .ok()?;
+        Some(receive)
+    }
+
+    /// Subscribe to tagged frames only. A nonzero tag is consumed once on
+    /// present. The bounded receiver never blocks Metal's completion callback.
+    /// Exclusive with a fixed-length qualification trace on the same surface.
+    #[cfg(target_os = "macos")]
+    pub fn observe_tagged_presentations(
+        &self,
+        tag: Arc<core::sync::atomic::AtomicU32>,
+        send: std::sync::mpsc::SyncSender<(u32, f64)>,
+    ) -> bool {
+        available!(macos = 10.15.4)
+            && self
+                .presentation_trace
+                .set(PresentationTrace {
+                    next: Default::default(),
+                    count: 0,
+                    live_tag: Some(tag),
+                    send,
+                })
+                .is_ok()
     }
 
     pub fn from_layer(layer: &CAMetalLayer) -> Self {
@@ -367,6 +460,8 @@ impl crate::Surface for super::Surface {
         let render_layer = self.render_layer.lock();
 
         #[cfg(target_os = "macos")]
+        let mut foreground_occlusion = false;
+        #[cfg(target_os = "macos")]
         {
             // Workaround for https://github.com/gfx-rs/wgpu/issues/8309
             // When the window is occluded on macOS, presented drawables get stuck waiting
@@ -397,16 +492,36 @@ impl crate::Surface for super::Surface {
                     }
                 }
                 if occlusion_state & NS_WINDOW_OCCLUSION_STATE_VISIBLE == 0 {
-                    return Err(crate::SurfaceError::Occluded);
+                    // AppKit can leave the visibility bit clear for a newly
+                    // focused standalone window. Let Metal test the drawable
+                    // with its timeout enabled, keeping background windows skipped.
+                    foreground_occlusion = available!(macos = 10.13)
+                        && objc2::MainThreadMarker::new().is_some()
+                        && unsafe { objc2::msg_send![&*window, isVisible] }
+                        && unsafe { objc2::msg_send![&*window, isKeyWindow] }
+                        && unsafe { objc2::msg_send![&*window, isOnActiveSpace] }
+                        && !unsafe { objc2::msg_send![&*window, isMiniaturized] };
+                    if !foreground_occlusion {
+                        return Err(crate::SurfaceError::Occluded);
+                    }
                 }
             }
         }
 
-        let (drawable, texture) = match autoreleasepool(|_| {
+        #[cfg(target_os = "macos")]
+        if foreground_occlusion {
+            render_layer.setAllowsNextDrawableTimeout(true);
+        }
+        let acquired = autoreleasepool(|_| {
             render_layer
                 .nextDrawable()
                 .map(|drawable| (drawable.to_owned(), drawable.texture().to_owned()))
-        }) {
+        });
+        #[cfg(target_os = "macos")]
+        if foreground_occlusion {
+            render_layer.setAllowsNextDrawableTimeout(false);
+        }
+        let (drawable, texture) = match acquired {
             Some(pair) => pair,
             None => return Err(crate::SurfaceError::Timeout),
         };

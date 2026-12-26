@@ -5,6 +5,10 @@ use voxy_render::*;
 
 #[test]
 #[ignore = "requires GPU; scene ABI deformation readback"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn gpu_scene_skinning_independent_instances_and_last_good_pose() {
     let gpu = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter =
@@ -173,12 +177,7 @@ fn gpu_scene_skinning_independent_instances_and_last_good_pose() {
         overlay: true,
     }];
     let mut encoder = device.create_command_encoder(&Default::default());
-    let other = SceneSkinner {
-        device: device.clone(),
-        memory_budget: skinner.memory_budget.clone(),
-        pipeline: skinner.pipeline.clone(),
-        identity: Arc::new(()),
-    };
+    let other = SceneSkinner::new(&renderer).unwrap();
     assert!(matches!(
         other.encode_pose(&queue, &mut encoder, &first, &palette),
         Err(SceneSkinError::ForeignSkinner)
@@ -265,6 +264,10 @@ fn gpu_scene_skinning_independent_instances_and_last_good_pose() {
 
 #[test]
 #[ignore = "requires GPU; skeletal LOD shared deformation streams"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn gpu_skeletal_lod_shares_pose_streams_and_rejects_failed_admission() {
     let gpu = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(gpu.request_adapter(&Default::default())).unwrap();
@@ -432,14 +435,14 @@ fn gpu_reference_rig_cubic_clips_match_cpu_and_render() {
     let json_size = u32::from_le_bytes(original[12..16].try_into().unwrap()) as usize;
     let mut document: serde_json::Value =
         serde_json::from_slice(&original[20..20 + json_size]).unwrap();
-    let mut outputs = std::collections::BTreeMap::new();
+    let mut outputs = std::collections::BTreeSet::new();
     for animation in document["animations"].as_array().unwrap() {
         for sampler in animation["samplers"].as_array().unwrap() {
             let index = sampler["output"].as_u64().unwrap() as usize;
-            outputs.insert(index, ());
+            outputs.insert(index);
         }
     }
-    for index in outputs.keys() {
+    for index in &outputs {
         let mut accessor = document["accessors"][*index].clone();
         assert_eq!(accessor["componentType"], 5126);
         let view = &document["bufferViews"][accessor["bufferView"].as_u64().unwrap() as usize];
@@ -482,7 +485,7 @@ fn gpu_reference_rig_cubic_clips_match_cpu_and_render() {
     }
     document["buffers"][0]["byteLength"] = binary.len().into();
     let mut json = serde_json::to_vec(&document).unwrap();
-    while json.len() % 4 != 0 {
+    while !json.len().is_multiple_of(4) {
         json.push(b' ');
     }
     let size = 28 + json.len() + binary.len();
@@ -537,7 +540,7 @@ fn gpu_mirrored_rig_matches_cpu_positions_normals_and_render() {
             }
         }
         let mut json = serde_json::to_vec(&document).unwrap();
-        while json.len() % 4 != 0 {
+        while !json.len().is_multiple_of(4) {
             json.push(b' ');
         }
         let size = 28 + json.len() + binary.len();
@@ -575,7 +578,7 @@ fn step_glb(original: &[u8]) -> Vec<u8> {
         }
     }
     let mut json = serde_json::to_vec(&document).unwrap();
-    while json.len() % 4 != 0 {
+    while !json.len().is_multiple_of(4) {
         json.push(b' ');
     }
     let binary_chunk = &original[20 + json_size..];
@@ -591,6 +594,10 @@ fn step_glb(original: &[u8]) -> Vec<u8> {
     glb
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn reference_rig_gpu_acceptance(
     bytes: &[u8],
     label: &str,
@@ -643,10 +650,7 @@ fn reference_rig_gpu_acceptance(
         wgpu::TextureFormat::Rgba8Unorm
     };
     let mut renderer = SceneRenderer::new(&device, color_format);
-    pollster::block_on(
-        renderer.reload_shader(&device, include_str!("../../voxy_editor/src/material.wgsl")),
-    )
-    .unwrap();
+    pollster::block_on(renderer.reload_shader(&device, voxy_render::LAMBERT_SCENE_SHADER)).unwrap();
     let transform = renderer.create_transform(&device, Mat4::IDENTITY).unwrap();
     transform
         .update_scene_material(
@@ -1021,16 +1025,17 @@ fn reference_rig_gpu_acceptance(
 
 #[test]
 #[ignore = "requires GPU; affine skin normal tangency and rejected collapsed pose"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn gpu_skin_normals_follow_inverse_transpose_and_keep_last_good() {
     let gpu = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(gpu.request_adapter(&Default::default())).unwrap();
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let mut renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-    pollster::block_on(
-        renderer.reload_shader(&device, include_str!("../../voxy_editor/src/material.wgsl")),
-    )
-    .unwrap();
+    pollster::block_on(renderer.reload_shader(&device, voxy_render::LAMBERT_SCENE_SHADER)).unwrap();
     let skinner = SceneSkinner::new(&renderer).unwrap();
     let normal = glam::Vec3::ONE.normalize();
     let mesh = voxy_render::SkinnedMesh::new(
@@ -1195,6 +1200,10 @@ fn authored_normal_changes_invalidate_upload_cache_without_geometry_changes() {
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn lit_normal_comparison(
     renderer: &SceneRenderer,
     device: &wgpu::Device,
@@ -1360,6 +1369,10 @@ fn lit_normal_comparison(
 
 #[test]
 #[ignore = "requires physical GPU; atomic shared skeletal memory admission"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn gpu_skeletal_device_budget_admits_whole_instances_and_retains_source() {
     let gpu = voxy_render::GraphicsOptions::default().create_instance();
     let adapter = pollster::block_on(gpu.request_adapter(&Default::default())).unwrap();

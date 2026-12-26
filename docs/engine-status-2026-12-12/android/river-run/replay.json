@@ -1,0 +1,55 @@
+{
+  "game": "river-run",
+  "app": "dev.voxy.game.g2bc8be3c3e911424b389.replay",
+  "apk_sha256": "3c9baf47f0be013330acf505241916080deeeac6fb8024bdec468a1416139d1a",
+  "game_sha256": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+  "api": "35",
+  "abi": "arm64-v8a",
+  "model": "sdk_gphone64_arm64",
+  "live": false,
+  "emulator": true,
+  "smoke": false,
+  "start": {
+    "audio_samples": 276800,
+    "event": "presented",
+    "failure": null,
+    "focused": true,
+    "frames": 3,
+    "hud": [
+      44,
+      44,
+      992,
+      2186
+    ],
+    "observation": null,
+    "on_resume": null,
+    "pid": 22977,
+    "restored": null,
+    "save_failed": false,
+    "scene": "main.scene.json",
+    "size": [
+      1080,
+      2340
+    ],
+    "starts": 1,
+    "tick": 173,
+    "touch_history": [],
+    "touches": 0,
+    "transitions": 3
+  },
+  "capture": {
+    "size": [
+      1080,
+      2340
+    ],
+    "center_colors": 490,
+    "blank_reads": 0,
+    "raw_sha256": "8e4885894cb289bc6a77c353c49e704fda00d464dd61c706736bd3023490ef4f",
+    "png_sha256": "077a83c53a2099f09d21d04ba73154c16dfc09ac3bb4ba019e35f465980582ae"
+  },
+  "replay": {
+    "observations": 19,
+    "sample_sha256": "715c2c90264c4a53d494b3668c8dc5ef80a457142bb760518b48463ec362e776",
+    "equal": true
+  }
+}

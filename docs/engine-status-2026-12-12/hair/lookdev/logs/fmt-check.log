@@ -1,0 +1,2 @@
+rustfmt --edition 2024 --check crates/voxy_app/examples/hair_lookdev/metrics.rs crates/voxy_app/examples/hair_lookdev.rs
+FMT CHECK PASS: our lookdev source files are rustfmt-clean (exit 0)

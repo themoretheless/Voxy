@@ -1,0 +1,1101 @@
+//! Renderer-side far-LOD macro chunk staging, upload and draw policy.
+//!
+//! # Scaled geometry
+//!
+//! Far macro meshes come from `voxy_mesher::build_macro_mesh`: quad origins and extents are
+//! coarse macro cells. [`FarGpuQuad`] stores the camera-relative macro block origin, the
+//! coarse cell size (`2` at LOD 1, `4` at LOD 2) and the macro cell origin/extents. The far
+//! vertex shader (`far_lod.wgsl`) scales cells by the cell size and repeats the material
+//! atlas per world block, so macro geometry lines up with near blocks at the handoff.
+//!
+//! # Lighting policy
+//!
+//! Far macro chunks do **not** carry per-voxel sky/block light. They are shaded with the
+//! same sun direction, ambient floor and LCD quantisation as near chunks, but with full
+//! sky light and no block light, plus coarse ambient occlusion from the macro volume. The
+//! near layer keeps its exact packed light; far shading is a daylight approximation
+//! documented here and in `far_lod.wgsl`.
+//!
+//! # Translucent policy
+//!
+//! Macro meshes preserve the opaque, cutout and translucent render layers classified from
+//! coarse materials. Far opaque and cutout quads are drawn before near chunks; far
+//! translucent quads are sorted back-to-front and drawn before near translucent quads.
+//! Far chunks are culled with a macro-block AABB (`32 * cell_size` blocks per axis).
+//!
+//! Far chunks are drawn by the primary voxel pass (`encode_resident_voxels_to_targets`)
+//! using `far_lod.wgsl`, and by the photoreal/bodycam capture pass using
+//! `far_photoreal.wgsl` + `far_photoreal_pipeline` with the 320-byte `PhotorealCamera`
+//! uniform and the HDR `Rgba16Float` target. The photoreal shader follows
+//! `voxel_photoreal.wgsl` for overcast CIE sky/sun, the rock/moss/soil/water palette with
+//! multi-scale FBM detail, porous wet darkening, dual-lobe wet clearcoat, screen-space
+//! specular AA, puddle masks + rain ripples, sky/environment reflection approximation with
+//! Lagarde specular occlusion, IES tactical flashlight and the volumetric dust cone. Far
+//! macros carry no per-voxel light volume, so only the light-field exposure, ray-marched
+//! voxel sun shadow/puddle wall occlusion, warm block light and skin/hair/eye coat paths
+//! are omitted (documented at the shader top).
+
+use super::*;
+use bytemuck::{Pod, Zeroable};
+use voxy_core::CHUNK_EDGE;
+use voxy_mesher::{ChunkMesh, MacroChunkPos, Quad, QuadDiagonal};
+
+/// Human-readable lighting policy for evidence and diagnostics.
+pub const FAR_LOD_LIGHTING_POLICY: &str =
+    "sun + full-sky ambient (no block light) with coarse macro AO; LCD palette shared with near";
+/// Human-readable lighting policy for the far photoreal/bodycam capture path.
+pub const FAR_LOD_PHOTOREAL_POLICY: &str = "overcast CIE sky + sun lobe + FBM palette/AA normals + wet clearcoat + puddles/ripples + sky reflection + flashlight + dust/fog + coarse per-quad sky/block light transport (derived chunk LightVolume nibbles or bounded emissive/occupancy fallback) + bounded coarse macro horizon/occupancy sun shadow; omits per-voxel light-field trilinear/bent-normal, ray-marched voxel shadows, puddle wall ray-march and skin/hair/eye coats";
+/// Human-readable translucent policy for evidence and diagnostics.
+pub const FAR_LOD_TRANSLUCENT_POLICY: &str =
+    "opaque/cutout before near; far translucent back-to-front before near translucent";
+
+/// Maximum far macro chunks accepted by one upload.
+pub const MAX_FAR_LOD_CHUNKS: usize = 256;
+/// Maximum far quad payload bytes accepted by one upload.
+pub const MAX_FAR_LOD_BYTES: usize = 32 * 1024 * 1024;
+
+/// Scaled far macro quad in vertex-instance layout (36 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Pod, Zeroable)]
+pub struct FarGpuQuad {
+    /// Coarse cell origin `x,y,z`; `w` is the cell size in blocks (`1` for metric terrain, otherwise `2` or `4`).
+    pub origin: [u8; 4],
+    /// Quad extents in coarse cells, face code, padding.
+    pub extent_face: [u8; 4],
+    /// Material atlas layer and render layer code.
+    pub material_layer: [u16; 2],
+    /// Coarse AO corners and quad diagonal flag, matching [`GpuQuad`].
+    pub ao_diagonal: [u8; 4],
+    /// Camera-relative world block origin of the macro chunk.
+    pub macro_origin: [i32; 4],
+    /// Coarse macro light word: bits 0..8 sky, 8..16 block, 16..24 sun, bit 24 valid;
+    /// 0 keeps the legacy no-light shader defaults.
+    pub macro_light: u32,
+}
+
+impl FarGpuQuad {
+    fn from_quad(quad: Quad, cell_size: u8, macro_origin: [i32; 4], macro_light: u32) -> Self {
+        Self {
+            origin: [quad.origin[0], quad.origin[1], quad.origin[2], cell_size],
+            extent_face: [
+                quad.extent_u.get(),
+                quad.extent_v.get(),
+                pipelines::face_code(quad.face),
+                0,
+            ],
+            material_layer: [quad.material.0, pipelines::layer_code(quad.layer)],
+            ao_diagonal: [
+                quad.ao[0],
+                quad.ao[1],
+                quad.ao[2],
+                (quad.ao[3] & 0x7f) | (u8::from(quad.diagonal == QuadDiagonal::Vu) << 7),
+            ],
+            macro_origin,
+            macro_light,
+        }
+    }
+}
+
+/// One far macro chunk's draw ranges inside the prepared far quad buffer.
+pub(super) type FarChunkDraws = pipelines::ChunkLayerDraws;
+
+/// CPU staging of one far-LOD window relative to `camera_anchor`. Holds no GPU resources.
+#[derive(Clone, Debug)]
+pub struct PreparedFarLod {
+    quads: Vec<FarGpuQuad>,
+    draws: Vec<FarChunkDraws>,
+    quad_count: u32,
+    camera_anchor: ChunkPos,
+    bytes: usize,
+}
+
+impl PreparedFarLod {
+    /// Packs scaled far macro quads relative to `camera_anchor`.
+    ///
+    /// # Errors
+    /// Rejects too many chunks, oversized quad payloads, invalid macro positions, or
+    /// camera-relative origins outside `i32`.
+    pub fn try_pack(
+        chunks: &[(MacroChunkPos, &ChunkMesh)],
+        camera_anchor: ChunkPos,
+    ) -> Result<Self, RendererError> {
+        let lit: Vec<_> = chunks
+            .iter()
+            .map(|&(pos, mesh)| (pos, mesh, &[][..]))
+            .collect();
+        Self::try_pack_with_light(&lit, camera_anchor)
+    }
+
+    /// Packs far macro quads with per-quad encoded coarse `(sky, block, sun)` light words
+    /// (`voxy_runtime::FarQuadLight::encode`). An empty slice for a macro (or an empty list
+    /// from [`Self::try_pack`]) emits the no-light sentinel (`macro_light = 0`), preserving
+    /// the exact legacy shader output.
+    ///
+    /// # Errors
+    /// Rejects too many chunks, oversized payloads, light/quad count mismatches, invalid
+    /// macro positions, or camera-relative origins outside `i32`.
+    pub fn try_pack_with_light(
+        chunks: &[(MacroChunkPos, &ChunkMesh, &[u32])],
+        camera_anchor: ChunkPos,
+    ) -> Result<Self, RendererError> {
+        Self::try_pack_terrain(chunks, camera_anchor, false)
+    }
+
+    /// Stage a runtime window with its declared grid. With `unit_height`,
+    /// bake X/Z in block coordinates so both the GPU and the visibility
+    /// domain consume the identical anisotropic surface. No shader variant.
+    ///
+    /// # Errors
+    /// As for [`Self::try_pack_with_light`], including metric coordinate overflow.
+    pub fn try_pack_terrain(
+        chunks: &[(MacroChunkPos, &ChunkMesh, &[u32])],
+        camera_anchor: ChunkPos,
+        unit_height: bool,
+    ) -> Result<Self, RendererError> {
+        Self::try_pack_overview(chunks, camera_anchor, unit_height, &[])
+    }
+
+    /// Append an optional continuation of the heightfield in the same
+    /// allocation. Each tile has an absolute block origin, XZ spacing in
+    /// metres and a local grid. Preserve the regular 256 tile / 32 MiB
+    /// limits and reject overflow before replacing any resident GPU data.
+    ///
+    /// # Errors
+    /// As for [`Self::try_pack_terrain`]. Tile spacing must be positive.
+    pub fn try_pack_overview(
+        chunks: &[(MacroChunkPos, &ChunkMesh, &[u32])],
+        camera_anchor: ChunkPos,
+        unit_height: bool,
+        tiles: &[([i64; 3], u8, &ChunkMesh)],
+    ) -> Result<Self, RendererError> {
+        let count = chunks.len().saturating_add(tiles.len());
+        if count > MAX_FAR_LOD_CHUNKS {
+            return Err(RendererError::TooManyChunks(count));
+        }
+        for &(_, mesh, light) in chunks {
+            if !light.is_empty() && light.len() != mesh.quad_count() {
+                return Err(RendererError::MeshTooLarge);
+            }
+        }
+        let total_quads = chunks
+            .iter()
+            .map(|(_, mesh, _)| mesh.quad_count())
+            .chain(tiles.iter().map(|(_, _, mesh)| mesh.quad_count()))
+            .try_fold(0usize, usize::checked_add)
+            .ok_or(RendererError::MeshTooLarge)?;
+        let quad_count = u32::try_from(total_quads).map_err(|_| RendererError::MeshTooLarge)?;
+        let bytes = total_quads
+            .checked_mul(size_of::<FarGpuQuad>())
+            .ok_or(RendererError::MeshTooLarge)?;
+        if bytes > MAX_FAR_LOD_BYTES {
+            return Err(RendererError::MeshTooLarge);
+        }
+        let block = |n: i64| {
+            n.checked_mul(CHUNK_EDGE)
+                .ok_or(RendererError::OriginOutOfRange)
+        };
+        let anchor_origin = [
+            block(camera_anchor.x)?,
+            block(camera_anchor.y)?,
+            block(camera_anchor.z)?,
+        ];
+        let mut quads = Vec::with_capacity(total_quads);
+        let mut draws = Vec::with_capacity(count);
+        let volumes = chunks.iter().map(|&(pos, mesh, light)| {
+            let origin = pos.block_origin().ok_or(RendererError::OriginOutOfRange)?;
+            let spacing = u8::try_from(pos.cell_size()).map_err(|_| RendererError::MeshTooLarge)?;
+            Ok((origin, spacing, mesh, light, unit_height, [32.; 2]))
+        });
+        let surfaces = tiles.iter().map(|&(origin, spacing, mesh)| {
+            if spacing == 0 {
+                return Err(RendererError::MeshTooLarge);
+            }
+            Ok((
+                origin,
+                spacing,
+                mesh,
+                &[][..],
+                true,
+                [mesh.bounds.max[0], mesh.bounds.max[2]].map(f32::from),
+            ))
+        });
+        for tile in volumes.chain(surfaces) {
+            let (origin, spacing, mesh, light, metric, edge) = tile?;
+            let mut offset = [0_i32; 3];
+            for axis in 0..3 {
+                offset[axis] = origin[axis]
+                    .checked_sub(anchor_origin[axis])
+                    .and_then(|delta| i32::try_from(delta).ok())
+                    .ok_or(RendererError::OriginOutOfRange)?;
+            }
+            let relative = [offset[0], offset[1], offset[2], 0];
+            let expanded;
+            let (mesh, cell_size) = if metric {
+                expanded = metric_surface(mesh, spacing)?;
+                (&expanded, 1)
+            } else {
+                (mesh, spacing)
+            };
+            if mesh.quad_count() == 0 {
+                continue;
+            }
+            let mut lights = light.iter().copied();
+            let mut append = |faces: &[Quad]| {
+                let start = quads.len() as u32;
+                quads.extend(faces.iter().map(|&q| {
+                    FarGpuQuad::from_quad(q, cell_size, relative, lights.next().unwrap_or(0))
+                }));
+                start..quads.len() as u32
+            };
+            let mut domain = super::voxel_visibility::Domain::new(mesh);
+            if metric {
+                let [x, z] = edge.map(|n| 0.5 * n * f32::from(spacing));
+                domain.center = glam::Vec3::new(x, 16., z);
+            }
+            draws.push(FarChunkDraws {
+                domain,
+                origin: relative,
+                cell_size,
+                opaque: append(&mesh.opaque),
+                cutout: append(&mesh.cutout),
+                translucent: append(&mesh.translucent),
+            });
+        }
+        Ok(Self {
+            quads,
+            draws,
+            quad_count,
+            camera_anchor,
+            bytes,
+        })
+    }
+
+    /// Number of far macro quads staged (all layers).
+    #[must_use]
+    pub const fn quad_count(&self) -> u32 {
+        self.quad_count
+    }
+
+    /// Number of far macro chunks staged (empty chunks excluded).
+    #[must_use]
+    pub fn chunk_count(&self) -> usize {
+        self.draws.len()
+    }
+
+    /// Bytes of staged far quad vertices.
+    #[must_use]
+    pub const fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Camera chunk anchor the staged quads are relative to.
+    #[must_use]
+    pub const fn camera_anchor(&self) -> ChunkPos {
+        self.camera_anchor
+    }
+}
+
+// Temporary CPU staging only. Metric quads can be 224 blocks wide and
+// must never be sent through the 32-cell compact mesh serializer.
+fn metric_surface(source: &ChunkMesh, scale: u8) -> Result<ChunkMesh, RendererError> {
+    let mut mesh = source.clone();
+    let expand = |coord: u8| coord.checked_mul(scale).ok_or(RendererError::MeshTooLarge);
+    let extent = |e: std::num::NonZeroU8| {
+        e.checked_mul(std::num::NonZeroU8::new(scale).ok_or(RendererError::MeshTooLarge)?)
+            .ok_or(RendererError::MeshTooLarge)
+    };
+    for quad in mesh
+        .opaque
+        .iter_mut()
+        .chain(&mut mesh.cutout)
+        .chain(&mut mesh.translucent)
+    {
+        quad.origin[0] = expand(quad.origin[0])?;
+        quad.origin[2] = expand(quad.origin[2])?;
+        quad.extent_u = extent(quad.extent_u)?;
+        if matches!(
+            quad.face,
+            voxy_mesher::FaceDir::PosY | voxy_mesher::FaceDir::NegY
+        ) {
+            quad.extent_v = extent(quad.extent_v)?;
+        }
+    }
+    for axis in [0, 2] {
+        mesh.bounds.min[axis] = expand(mesh.bounds.min[axis])?;
+        mesh.bounds.max[axis] = expand(mesh.bounds.max[axis])?;
+    }
+    Ok(mesh)
+}
+
+impl Renderer {
+    /// Uploads a far-LOD layer and makes it resident for drawing.
+    ///
+    /// # Errors
+    /// Returns device or packing errors before replacing the resident far layer.
+    pub fn upload_far_lod(
+        &mut self,
+        chunks: &[(MacroChunkPos, &ChunkMesh)],
+        camera_anchor: ChunkPos,
+    ) -> Result<(), RendererError> {
+        self.check_device()?;
+        let prepared = PreparedFarLod::try_pack(chunks, camera_anchor)?;
+        self.clear_distant_plants();
+        self.publish_far_lod(prepared);
+        Ok(())
+    }
+
+    /// Publishes already packed far-LOD staging that was packed for the current anchor.
+    ///
+    /// # Errors
+    /// Returns a device failure before replacing the resident far layer.
+    pub fn upload_prepared_far_lod(
+        &mut self,
+        prepared: PreparedFarLod,
+    ) -> Result<(), RendererError> {
+        self.check_device()?;
+        self.clear_distant_plants();
+        self.publish_far_lod(prepared);
+        Ok(())
+    }
+
+    /// Publish a matching terrain/vegetation pair after validating both.
+    /// The variants refer to the existing editable plant owner; CPU terrain
+    /// generation never creates a second authoritative world.
+    ///
+    /// # Errors
+    /// Returns a device or plant validation failure before either replacement.
+    pub fn upload_far_with_instances(
+        &mut self,
+        prepared: PreparedFarLod,
+        horizon: crate::PreparedPlantHorizon,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.check_device()?;
+        if let Some(plants) = &mut self.native_vegetation {
+            plants.set_plant_horizon(&self.device, horizon)?;
+        } else if horizon.instance_count() > 0 {
+            return Err("missing native plant owner".into());
+        }
+        self.publish_far_lod(prepared);
+        Ok(())
+    }
+
+    /// Removes the resident far-LOD layer without touching near chunks.
+    pub fn clear_far_lod(&mut self) {
+        self.clear_distant_plants();
+        self.far_draws.clear();
+        self.far_chunk_count = 0;
+        self.far_quad_count = 0;
+        self.far_upload_bytes = 0;
+    }
+
+    fn clear_distant_plants(&mut self) {
+        if let Some(plants) = &mut self.native_vegetation {
+            plants.clear_distant();
+        }
+    }
+    fn publish_far_lod(&mut self, prepared: PreparedFarLod) {
+        let PreparedFarLod {
+            quads,
+            draws,
+            quad_count,
+            camera_anchor,
+            bytes,
+        } = prepared;
+        pipelines::write_or_grow_buffer(
+            &self.device,
+            &self.queue,
+            &mut self.far_quad_buffer,
+            &mut self.far_quad_capacity,
+            &quads,
+            wgpu::BufferUsages::VERTEX,
+            "Voxy far LOD macro quads",
+        );
+        self.far_upload_bytes = bytes;
+        self.far_quad_count = quad_count;
+        self.far_chunk_count = draws.len();
+        self.far_draws = draws;
+        self.far_camera_anchor = camera_anchor;
+    }
+
+    /// Resident far macro chunk count.
+    #[must_use]
+    pub fn far_chunk_count(&self) -> usize {
+        self.far_chunk_count
+    }
+
+    /// Resident far macro quad count (all layers).
+    #[must_use]
+    pub fn far_quad_count(&self) -> u32 {
+        self.far_quad_count
+    }
+
+    /// Bytes written by the last far-LOD upload.
+    #[must_use]
+    pub fn far_upload_bytes(&self) -> usize {
+        self.far_upload_bytes
+    }
+
+    /// Allocated size of the resident far quad buffer.
+    #[must_use]
+    pub fn far_buffer_bytes(&self) -> u64 {
+        self.far_quad_buffer.size()
+    }
+
+    /// Camera anchor the resident far-LOD quads are relative to.
+    #[must_use]
+    pub fn far_camera_anchor(&self) -> ChunkPos {
+        self.far_camera_anchor
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU8;
+    #[cfg(target_os = "macos")]
+    use std::sync::Arc;
+
+    use voxy_mesher::{ChunkMesh, FaceDir, LocalAabb, MaterialId, Quad, QuadDiagonal, RenderLayer};
+
+    use super::super::camera_math::perspective_camera_view_projection;
+    use super::*;
+
+    fn top_quad(origin_y: u8, material: u16) -> Quad {
+        Quad {
+            origin: [0, origin_y, 0],
+            extent_u: NonZeroU8::new(32).unwrap(),
+            extent_v: NonZeroU8::new(32).unwrap(),
+            face: FaceDir::PosY,
+            material: MaterialId(material),
+            layer: RenderLayer::Opaque,
+            ao: [3; 4],
+            diagonal: QuadDiagonal::Uv,
+        }
+    }
+
+    fn far_mesh(material: u16) -> ChunkMesh {
+        ChunkMesh {
+            opaque: vec![top_quad(0, material)].into_boxed_slice(),
+            cutout: Box::new([]),
+            translucent: Box::new([]),
+            bounds: LocalAabb::EMPTY,
+        }
+    }
+
+    #[test]
+    fn metric_grid_preserves_height_light_order_and_bounds() {
+        let pos = MacroChunkPos::new(2, 1, 0, -1).unwrap();
+        let anchor = ChunkPos { x: 0, y: 0, z: 0 };
+        let mut mesh = far_mesh(0);
+        mesh.opaque[0].origin[1] = 9;
+        let mut wall = top_quad(5, 2);
+        wall.face = FaceDir::PosX;
+        wall.origin[0] = 32;
+        wall.extent_v = NonZeroU8::new(4).unwrap();
+        wall.layer = RenderLayer::Translucent;
+        mesh.translucent = vec![wall].into_boxed_slice();
+        let packed =
+            PreparedFarLod::try_pack_terrain(&[(pos, &mesh, &[11, 22])], anchor, true).unwrap();
+        assert_eq!(packed.draws[0].domain.center, glam::vec3(64., 16., 64.));
+        assert_eq!(packed.draws[0].cell_size, 1);
+        assert_eq!(packed.quads[0].origin, [0, 9, 0, 1]);
+        assert_eq!(packed.quads[0].extent_face[..2], [128, 128]);
+        assert_eq!(packed.quads[1].origin, [128, 5, 0, 1]);
+        assert_eq!(packed.quads[1].extent_face[..2], [128, 4]);
+        assert_eq!(packed.quads[1].macro_origin, [128, 0, -128, 0]);
+        assert_eq!(packed.quads[1].macro_light, 22);
+        assert_eq!(mesh.translucent[0], wall);
+        assert!(PreparedFarLod::try_pack_terrain(&[(pos, &mesh, &[22])], anchor, true).is_err());
+        mesh.translucent[0].origin[0] = u8::MAX;
+        assert!(PreparedFarLod::try_pack_terrain(&[(pos, &mesh, &[])], anchor, true).is_err());
+    }
+
+    #[test]
+    fn prepared_far_lod_scales_origins_and_packs_layers() {
+        let mut mesh = far_mesh(0);
+        let mut translucent = top_quad(1, 2);
+        translucent.layer = RenderLayer::Translucent;
+        mesh.translucent = vec![translucent].into_boxed_slice();
+        let pos = MacroChunkPos::new(2, 1, 0, -1).unwrap();
+        let anchor = ChunkPos { x: 0, y: 0, z: 0 };
+        let prepared = PreparedFarLod::try_pack(&[(pos, &mesh)], anchor).unwrap();
+        assert_eq!(prepared.chunk_count(), 1);
+        assert_eq!(prepared.quad_count(), 2);
+        assert_eq!(prepared.bytes(), 2 * 36);
+        assert_eq!(prepared.camera_anchor(), anchor);
+        // LOD 2 macro chunk (1, 0, -1) starts at blocks (128, 0, -128).
+        assert_eq!(prepared.draws[0].origin, [128, 0, -128, 0]);
+        assert_eq!(prepared.draws[0].cell_size, 4);
+        assert_eq!(prepared.quads[0].origin, [0, 0, 0, 4]);
+        assert_eq!(prepared.quads[0].macro_origin, [128, 0, -128, 0]);
+        assert_eq!(prepared.quads[0].material_layer, [0, 0]);
+        assert_eq!(
+            prepared.quads[0].macro_light, 0,
+            "legacy try_pack emits no-light sentinel"
+        );
+        assert_eq!(prepared.quads[1].origin, [0, 1, 0, 4]);
+        assert_eq!(prepared.quads[1].material_layer, [2, 2]);
+        assert_eq!(prepared.draws[0].opaque, 0..1);
+        assert_eq!(prepared.draws[0].cutout, 1..1);
+        assert_eq!(prepared.draws[0].translucent, 1..2);
+
+        let anchored =
+            PreparedFarLod::try_pack(&[(pos, &mesh)], ChunkPos { x: 1, y: 0, z: 0 }).unwrap();
+        assert_eq!(anchored.draws[0].origin, [96, 0, -128, 0]);
+        assert_eq!(std::mem::size_of::<FarGpuQuad>(), 36);
+
+        let empty = ChunkMesh {
+            opaque: Box::new([]),
+            cutout: Box::new([]),
+            translucent: Box::new([]),
+            bounds: LocalAabb::EMPTY,
+        };
+        let prepared = PreparedFarLod::try_pack(&[(pos, &empty)], anchor).unwrap();
+        assert_eq!(prepared.chunk_count(), 0);
+        assert_eq!(prepared.quad_count(), 0);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates the far pipeline, buffers and both encoded layers in one scenario"
+    )]
+    fn noop_backend_validates_far_pipeline_and_encoded_layers() {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+            label: Some("Voxy far LOD validation device"),
+            ..Default::default()
+        });
+        let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let camera_layout = create_camera_layout(&device);
+        let material_layout = create_material_layout(&device);
+        let far_pipeline = pipelines::create_far_pipelines(
+            &device,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            &camera_layout,
+            &material_layout,
+        );
+        let camera = CameraView {
+            eye: Vec3::new(32.0, 80.0, 96.0),
+            target: Vec3::new(32.0, 0.0, 32.0),
+            ..CameraView::default()
+        };
+        let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far test camera"),
+            contents: bytemuck::bytes_of(&camera_uniform(64, 64, camera)),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let chunk_meta = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far test metadata"),
+            contents: bytemuck::bytes_of(&ChunkMeta::zeroed()),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let light_data = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far test light"),
+            contents: bytemuck::bytes_of(&u32::from_le_bytes([0xf0; 4])),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let camera_bind = create_camera_bind_group(
+            &device,
+            &camera_layout,
+            &camera_buffer,
+            &chunk_meta,
+            &light_data,
+        );
+        let materials = MaterialSet::upload(&device, &queue, &default_material_pack());
+        let material_bind = create_material_bind_group(&device, &material_layout, &materials);
+        let pos = MacroChunkPos::new(1, 0, 0, 0).unwrap();
+        let mut mesh = far_mesh(0);
+        mesh.cutout = vec![top_quad(1, 1)].into_boxed_slice();
+        mesh.translucent = vec![top_quad(2, 2)].into_boxed_slice();
+        let prepared =
+            PreparedFarLod::try_pack(&[(pos, &mesh)], ChunkPos { x: 0, y: 0, z: 0 }).unwrap();
+        let quads = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far test quads"),
+            contents: bytemuck::cast_slice(&prepared.quads),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let color = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("far test color"),
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let color_view = color.create_view(&Default::default());
+        let (_depth, depth_view) = create_depth(&device, 64, 64);
+        let view_projection = camera_view_projection(64, 64, camera);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("far test pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pipelines::encode_far_layers(
+                &mut pass,
+                &far_pipeline,
+                &camera_bind,
+                &material_bind,
+                &quads,
+                &prepared.draws,
+                view_projection,
+                camera.eye,
+                false,
+            );
+            pipelines::encode_far_layers(
+                &mut pass,
+                &far_pipeline,
+                &camera_bind,
+                &material_bind,
+                &quads,
+                &prepared.draws,
+                view_projection,
+                camera.eye,
+                true,
+            );
+        }
+        queue.submit([encoder.finish()]);
+        let validation_error = pollster::block_on(error_scope.pop());
+        assert!(validation_error.is_none(), "{validation_error:?}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "offscreen Metal primary far/near handoff at 64x64 and 1920x1080; keeps setup and assertions together"
+    )]
+    fn metal_offscreen_draws_far_and_near_to_far_handoff() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::METAL,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let camera_layout = create_camera_layout(&device);
+        let material_layout = create_material_layout(&device);
+        let far_pipeline = pipelines::create_far_pipelines(
+            &device,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            &camera_layout,
+            &material_layout,
+        );
+        let near_pipeline = create_pipeline(
+            &device,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            &camera_layout,
+            &material_layout,
+        );
+        let camera = CameraView {
+            eye: Vec3::new(16.0, 70.0, 90.0),
+            target: Vec3::new(16.0, 32.0, 16.0),
+            ..CameraView::default()
+        };
+        let chunk_meta = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far metal metadata"),
+            contents: bytemuck::bytes_of(&ChunkMeta::zeroed()),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let light_words = vec![0_u32; voxy_core::CHUNK_VOLUME / 4];
+        let light_data = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far metal light"),
+            contents: bytemuck::cast_slice(&light_words),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let pack = MaterialPack::new(
+            1,
+            1,
+            vec![
+                MaterialLayer {
+                    rgba8_srgb: Arc::from([255_u8, 255, 255, 255]),
+                },
+                MaterialLayer {
+                    rgba8_srgb: Arc::from([80_u8, 80, 80, 255]),
+                },
+            ],
+        )
+        .unwrap();
+        let materials = MaterialSet::upload(&device, &queue, &pack);
+        let material_bind = create_material_bind_group(&device, &material_layout, &materials);
+
+        let pos = MacroChunkPos::new(1, 0, 0, 0).unwrap();
+        let far_mesh = far_mesh(0);
+        let prepared =
+            PreparedFarLod::try_pack(&[(pos, &far_mesh)], ChunkPos { x: 0, y: 0, z: 0 }).unwrap();
+        assert_eq!(prepared.chunk_count(), 1);
+        let far_quads = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far metal quads"),
+            contents: bytemuck::cast_slice(&prepared.quads),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let near_quad = GpuQuad {
+            origin: [0, 32, 0, 0],
+            extent_face: [32, 32, 3, 0],
+            material_layer: [1, 0],
+            ao_diagonal: [3; 4],
+            chunk_slot: [0, 0],
+        };
+        let near_quads = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("near metal quad"),
+            contents: bytemuck::bytes_of(&near_quad),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        for (width, height) in [(64_u32, 64_u32), (1920, 1080)] {
+            let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("far metal camera"),
+                contents: bytemuck::bytes_of(&camera_uniform(width, height, camera)),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let camera_bind = create_camera_bind_group(
+                &device,
+                &camera_layout,
+                &camera_buffer,
+                &chunk_meta,
+                &light_data,
+            );
+            let color = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("far metal color"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let color_view = color.create_view(&Default::default());
+            let (_depth, depth_view) = create_depth(&device, width, height);
+            let row_bytes = width * 4;
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("far metal readback"),
+                size: u64::from(row_bytes) * u64::from(height),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let view_projection = camera_view_projection(width, height, camera);
+            let render = |draw_far: bool, draw_near: bool| -> Vec<u8> {
+                let mut encoder = device.create_command_encoder(&Default::default());
+                {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("far metal pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &color_view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: &depth_view,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(0.0),
+                                store: wgpu::StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    if draw_far {
+                        pipelines::encode_far_layers(
+                            &mut pass,
+                            &far_pipeline,
+                            &camera_bind,
+                            &material_bind,
+                            &far_quads,
+                            &prepared.draws,
+                            view_projection,
+                            camera.eye,
+                            false,
+                        );
+                    }
+                    if draw_near {
+                        pass.set_pipeline(&near_pipeline.opaque);
+                        pass.set_bind_group(0, &camera_bind, &[]);
+                        pass.set_bind_group(1, &material_bind, &[]);
+                        pass.set_vertex_buffer(0, near_quads.slice(..));
+                        pass.draw(0..6, 0..1);
+                    }
+                }
+                encoder.copy_texture_to_buffer(
+                    color.as_image_copy(),
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &staging,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(row_bytes),
+                            rows_per_image: Some(height),
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                let submission = queue.submit([encoder.finish()]);
+                let (tx, rx) = std::sync::mpsc::channel();
+                staging
+                    .slice(..)
+                    .map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
+                device
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: Some(submission),
+                        timeout: None,
+                    })
+                    .unwrap();
+                rx.recv().unwrap().unwrap();
+                let mapped = staging.slice(..).get_mapped_range().unwrap();
+                let pixels = mapped.to_vec();
+                drop(mapped);
+                staging.unmap();
+                pixels
+            };
+            let count = |pixels: &[u8]| -> (usize, usize) {
+                let mut bright = 0;
+                let mut mid = 0;
+                for pixel in pixels.chunks_exact(4) {
+                    let red = pixel[0];
+                    if red > 150 {
+                        bright += 1;
+                    } else if red > 25 {
+                        mid += 1;
+                    }
+                }
+                (bright, mid)
+            };
+            let far_only = render(true, false);
+            let near_only = render(false, true);
+            let both = render(true, true);
+            let (far_bright, far_mid) = count(&far_only);
+            let (near_bright, near_mid) = count(&near_only);
+            let (both_bright, both_mid) = count(&both);
+            let total = (width as usize) * (height as usize);
+            println!(
+                "far LCD handoff {width}x{height}: far_bright={far_bright} far_mid={far_mid} near_bright={near_bright} near_mid={near_mid} both_bright={both_bright} both_mid={both_mid}"
+            );
+            assert!(
+                far_bright > total / 40,
+                "far bright={far_bright} mid={far_mid}"
+            );
+            assert_eq!(far_mid, 0, "far-only renders no near-colored pixels");
+            assert!(
+                near_mid > total / 40,
+                "near bright={near_bright} mid={near_mid}"
+            );
+            assert_eq!(near_bright, 0, "near-only renders no far-colored pixels");
+            assert!(
+                both_bright > total / 80 && both_mid > total / 80,
+                "handoff bright={both_bright} mid={both_mid}"
+            );
+            let center = (height as usize / 2) * row_bytes as usize + (width as usize / 2) * 4;
+            assert_eq!(
+                both[center], near_only[center],
+                "near overwrites far at the handoff centre"
+            );
+        }
+        let validation_error = pollster::block_on(scope.pop());
+        assert!(validation_error.is_none(), "{validation_error:?}");
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates the far photoreal pipeline, HDR target and both encoded layers in one scenario"
+    )]
+    fn noop_backend_validates_far_photoreal_pipeline_in_bodycam_pass() {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+            label: Some("Voxy far photoreal validation device"),
+            ..Default::default()
+        });
+        let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let photoreal_camera_layout = create_photoreal_camera_layout(&device);
+        let material_layout = create_material_layout(&device);
+        let far_pipeline = pipelines::create_far_photoreal_pipelines(
+            &device,
+            wgpu::TextureFormat::Rgba16Float,
+            &photoreal_camera_layout,
+            &material_layout,
+        );
+        let camera = CameraView {
+            eye: Vec3::new(16.0, 70.0, 90.0),
+            target: Vec3::new(16.0, 10.0, 16.0),
+            ..CameraView::default()
+        };
+        let rig = BodycamRig::default();
+        let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far photoreal test camera"),
+            contents: bytemuck::bytes_of(&photoreal_camera_uniform(
+                64,
+                64,
+                camera,
+                &rig,
+                Vec3::new(16.0, 20.0, 30.0),
+                Vec3::new(0.0, -20.0, -14.0).normalize(),
+                0.65,
+            )),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let chunk_meta = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far photoreal test metadata"),
+            contents: bytemuck::bytes_of(&ChunkMeta::zeroed()),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let light_words = vec![0_u32; voxy_core::CHUNK_VOLUME / 4];
+        let light_data = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far photoreal test light"),
+            contents: bytemuck::cast_slice(&light_words),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let camera_bind = create_camera_bind_group(
+            &device,
+            &photoreal_camera_layout,
+            &camera_buffer,
+            &chunk_meta,
+            &light_data,
+        );
+        let materials = MaterialSet::upload(&device, &queue, &default_material_pack());
+        let material_bind = create_material_bind_group(&device, &material_layout, &materials);
+        let pos = MacroChunkPos::new(1, 0, 0, 0).unwrap();
+        let mut mesh = far_mesh(0);
+        mesh.cutout = vec![top_quad(1, 1)].into_boxed_slice();
+        mesh.translucent = vec![top_quad(2, 2)].into_boxed_slice();
+        let prepared =
+            PreparedFarLod::try_pack(&[(pos, &mesh)], ChunkPos { x: 0, y: 0, z: 0 }).unwrap();
+        let quads = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far photoreal test quads"),
+            contents: bytemuck::cast_slice(&prepared.quads),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let color = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("far photoreal test color"),
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let color_view = color.create_view(&Default::default());
+        let (_depth, depth_view) = create_depth(&device, 64, 64);
+        let view_projection = perspective_camera_view_projection(64, 64, camera);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("far photoreal test pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pipelines::encode_far_layers(
+                &mut pass,
+                &far_pipeline,
+                &camera_bind,
+                &material_bind,
+                &quads,
+                &prepared.draws,
+                view_projection,
+                camera.eye,
+                false,
+            );
+            pipelines::encode_far_layers(
+                &mut pass,
+                &far_pipeline,
+                &camera_bind,
+                &material_bind,
+                &quads,
+                &prepared.draws,
+                view_projection,
+                camera.eye,
+                true,
+            );
+        }
+        queue.submit([encoder.finish()]);
+        let validation_error = pollster::block_on(error_scope.pop());
+        assert!(validation_error.is_none(), "{validation_error:?}");
+    }
+
+    mod bodycam_photoreal_tests;
+
+    #[test]
+    fn overview_scales_xz_in_metres_and_rejects_invalid_uploads() {
+        let anchor = ChunkPos { x: -2, y: 0, z: 1 };
+        let mut mesh = far_mesh(0);
+        mesh.opaque[0].extent_u = NonZeroU8::new(28).unwrap();
+        mesh.opaque[0].extent_v = NonZeroU8::new(14).unwrap();
+        mesh.opaque[0].origin[1] = 31;
+        mesh.bounds.max = [28, 32, 14];
+        let origin = [-992, 0, 1472];
+        let pack = |spacing| {
+            PreparedFarLod::try_pack_overview(&[], anchor, true, &[(origin, spacing, &mesh)])
+        };
+        let overview = pack(8).unwrap();
+        assert_eq!(overview.chunk_count(), 1);
+        assert_eq!(overview.draws[0].domain.center, glam::vec3(112., 16., 56.));
+        assert_eq!(overview.quads[0].macro_origin, [-928, 0, 1440, 0]);
+        assert_eq!(overview.quads[0].extent_face[..2], [224, 112]);
+        assert_eq!(overview.quads[0].origin, [0, 31, 0, 1]);
+        assert!(pack(0).is_err());
+        assert!(pack(16).is_err());
+        let many = vec![(origin, 8, &mesh); MAX_FAR_LOD_CHUNKS + 1];
+        assert!(matches!(
+            PreparedFarLod::try_pack_overview(&[], anchor, true, &many),
+            Err(RendererError::TooManyChunks(_))
+        ));
+    }
+}

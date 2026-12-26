@@ -108,7 +108,7 @@ impl ChunkGenerator for VegetationGenerator {
                 {
                     continue;
                 }
-                let tree = h % 5 == 0;
+                let tree = h.is_multiple_of(5);
                 let height = if tree { 4 + ((h >> 24) % 3) as i64 } else { 1 };
                 let radius: i64 = if tree { 3 } else { 2 };
                 let mut place = |dx: i64, y: i64, dz: i64, block| {
@@ -145,6 +145,47 @@ impl ChunkGenerator for VegetationGenerator {
             .map_err(|_| GenerationError::InvalidGeneratedChunk)?;
         Ok(chunk)
     }
+}
+
+/// Checks whether a plant root at `center_height` can anchor stably given its 4 cardinal
+/// neighbor column heights `[north, east, south, west]` and a maximum allowed slope step.
+#[must_use]
+pub fn can_plant_on_slope(
+    center_height: i64,
+    neighbors_nesw: [i64; 4],
+    max_slope_delta: i64,
+) -> bool {
+    if max_slope_delta < 0 {
+        return false;
+    }
+    neighbors_nesw
+        .iter()
+        .all(|&h| (h - center_height).saturating_abs() <= max_slope_delta)
+}
+
+/// Computes Yoda's self-thinning canopy survival probability in `[0.0, 1.0]` for a candidate
+/// tree with `crown_radius_m` given horizontal distances to existing neighbor trunks.
+#[must_use]
+pub fn self_thinning_canopy_competition(neighbor_distances_m: &[f32], crown_radius_m: f32) -> f32 {
+    if !crown_radius_m.is_finite() || crown_radius_m <= 0.0 {
+        return 0.0;
+    }
+    let two_r = 2.0 * crown_radius_m;
+    let mut crowding = 0.0_f32;
+    for &d in neighbor_distances_m {
+        if !d.is_finite() {
+            continue;
+        }
+        if d <= 0.0 {
+            return 0.0;
+        }
+        if d < two_r {
+            let overlap = (1.0 - d / two_r).clamp(0.0, 1.0);
+            // -3/2 Yoda power law competition intensity
+            crowding += overlap.powf(1.5) * 1.5;
+        }
+    }
+    (-crowding).exp().clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -225,5 +266,9 @@ mod tests {
             Err(GenerationError::Cancelled)
         ));
         assert_ne!(g.descriptor(), g.base.descriptor());
+        assert!(can_plant_on_slope(10, [10, 11, 9, 10], 1));
+        assert!(!can_plant_on_slope(10, [10, 13, 9, 10], 1));
+        assert!((self_thinning_canopy_competition(&[10.0, 12.0], 3.0) - 1.0).abs() < 1e-6);
+        assert!(self_thinning_canopy_competition(&[2.0, 2.5], 3.0) < 0.5);
     }
 }

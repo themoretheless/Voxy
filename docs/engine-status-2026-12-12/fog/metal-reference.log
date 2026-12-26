@@ -1,0 +1,32 @@
+EXTINCTION GPU AdapterInfo { name: "Apple M4 Max", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+EXTINCTION TRAVERSAL PASS cells=105 rays=1027 maximum_native_tau_error=2.07887157044339688e-7 maximum_dense_gpu_tau_error=1.19209289550781250e-7
+EXTINCTION COMPOSITE PASS foreground_unattenuated=true background_transmission=7.30402691048645525e-1 alpha_preserved=true
+EXTINCTION PRESENTATION PASS pixels=16384 linear_and_srgb=true maximum_byte_error=1 cpu_pixel_upload=false
+EXTINCTION RESIDENT SCENE PASS pixels=16384 maximum_cpu_upload_path_difference=2.32458114624023438e-6 color_depth_cpu_upload=false
+SINGLE SCATTERING RENDERED SCENE PASS pixels=16384 illuminated_pixels=1792 maximum_native_rgb_error=1.76380133989906263e-6 foreground_unchanged=true
+EXTINCTION RENDERED SCENE PASS pixels=16384 unchanged_foreground_pixels=4992 attenuated_background_pixels=1560 maximum_rgb_error=1.00433900196428283e-7
+EXTINCTION HDR PRESENTATION PASS pixels=39 width=13 height=3 offset_words=5 rgba16_exact=true alpha_varies=true unclamped_rgb=true
+SINGLE SCATTERING GPU SLAB sigma=5.00000000000000000e-1 toward_light_z=-1 g=0 red=8.04841071367263794e-2
+SINGLE SCATTERING GPU SLAB sigma=5.00000000000000000e-1 toward_light_z=-1 g=0.5 red=1.78853590041399002e-2
+SINGLE SCATTERING GPU SLAB sigma=5.00000000000000000e-1 toward_light_z=1 g=0 red=7.72257968783378601e-2
+SINGLE SCATTERING GPU SLAB sigma=5.00000000000000000e-1 toward_light_z=1 g=0.5 red=4.63354796171188354e-1
+SINGLE SCATTERING GPU SLAB sigma=9.99999999999999955e-7 toward_light_z=-1 g=0 red=2.54647915198802366e-7
+SINGLE SCATTERING GPU SLAB sigma=9.99999999999999955e-7 toward_light_z=-1 g=0.5 red=5.65884299419394665e-8
+SINGLE SCATTERING GPU SLAB sigma=9.99999999999999955e-7 toward_light_z=1 g=0 red=2.54647829933674075e-7
+SINGLE SCATTERING GPU SLAB sigma=9.99999999999999955e-7 toward_light_z=1 g=0.5 red=1.52788697960204445e-6
+SINGLE SCATTERING GPU SLAB sigma=1.00000000000000000e1 toward_light_z=-1 g=0 red=1.27323955297470093e-1
+SINGLE SCATTERING GPU SLAB sigma=1.00000000000000000e1 toward_light_z=-1 g=0.5 red=2.82942149788141251e-2
+SINGLE SCATTERING GPU SLAB sigma=1.00000000000000000e1 toward_light_z=1 g=0 red=1.15610171633306891e-4
+SINGLE SCATTERING GPU SLAB sigma=1.00000000000000000e1 toward_light_z=1 g=0.5 red=6.93661044351756573e-4
+SINGLE SCATTERING GPU SLAB sigma=1.00000000000000000e2 toward_light_z=-1 g=0 red=1.27323940396308899e-1
+SINGLE SCATTERING GPU SLAB sigma=1.00000000000000000e2 toward_light_z=-1 g=0.5 red=2.82942131161689758e-2
+SINGLE SCATTERING GPU SLAB sigma=1.00000000000000000e2 toward_light_z=1 g=0 red=0.00000000000000000e0
+SINGLE SCATTERING GPU SLAB sigma=1.00000000000000000e2 toward_light_z=1 g=0.5 red=0.00000000000000000e0
+SINGLE SCATTERING GPU SLAB sigma=1.00000000000000000e4 toward_light_z=-1 g=0 red=1.27323955297470093e-1
+SINGLE SCATTERING GPU SLAB sigma=1.00000000000000000e4 toward_light_z=-1 g=0.5 red=2.82942149788141251e-2
+SINGLE SCATTERING GPU SLAB sigma=1.00000000000000000e4 toward_light_z=1 g=0 red=0.00000000000000000e0
+SINGLE SCATTERING GPU SLAB sigma=1.00000000000000000e4 toward_light_z=1 g=0.5 red=0.00000000000000000e0
+SINGLE SCATTERING GPU PASS cases=20 maximum_analytic_error=5.03357602321674591e-7 optically_thin_nonzero=true alpha_preserved=true
+SHADOW SETTINGS UPDATE PASS cases=21 prepared_frames=42 old_snapshot_survives_update=true maps_64_to_32=true reversed_direction=true bias_filter_enable_projection_updates=true invalid_update_rollback=true foreign_device_rejected=true shadow_snapshot_bytes=80 cached_pipeline=true
+SOLID SHADOW SCATTERING PASS cases=24 empty_full_half_moved_disabled=true cached_pass=true prior_output_preserved=true filters=hard_pcf3_pcf5 raster_shadow_cpu_upload=false
+EXTINCTION PASS rays=131 maximum_tau_error=1.75754660824978259e-8 maximum_transmission_error=4.25997015440771065e-8

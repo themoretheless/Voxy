@@ -114,6 +114,12 @@ pub(crate) struct AffineContact {
     pub tolerance: f64,
 }
 
+pub(crate) struct TranslationContact {
+    pub(crate) enter: f64,
+    pub(crate) exit: f64,
+    pub(crate) normal: Option<DVec3>,
+}
+
 impl AffineBox {
     /// Snapshot SAT query for all distinct touching branches. Unlike a sweep,
     /// this includes stationary/outgoing pairs and independent corner normals.
@@ -124,6 +130,63 @@ impl AffineBox {
     ) -> Result<Vec<(AffineContact, AxisFeature)>, super::PhysicsError> {
         self.support_contacts_with_error(other, 0.)
     }
+    fn patch_supports_feature(
+        &self,
+        edge_axis: Option<usize>,
+        normal: DVec3,
+        points: &[DVec3],
+        limit: f64,
+    ) -> bool {
+        let inv = glam::DMat3::from_cols(self.edges[0], self.edges[1], self.edges[2]).inverse();
+        if !inv.is_finite() {
+            return false;
+        }
+        let rows = inv.transpose().to_cols_array_2d();
+        points.iter().any(|&p| {
+            let local = inv * (p - self.center);
+            let mut active_count = 0_usize;
+            let mut transverse_active = 0_usize;
+            let mut single_normal = DVec3::ZERO;
+            for (k, row) in rows.iter().enumerate() {
+                let row_vec = DVec3::from_array(*row);
+                let row_len = row_vec.length();
+                if row_len > 0. && ((local[k].abs() - 1.).abs() / row_len) <= limit {
+                    active_count += 1;
+                    if Some(k) != edge_axis {
+                        transverse_active += 1;
+                    }
+                    single_normal = row_vec / row_len;
+                }
+            }
+            let primary_match = match edge_axis {
+                Some(_) => transverse_active == 2,
+                None => active_count >= 2,
+            };
+            primary_match
+                || (active_count == 1 && single_normal.cross(normal).length() <= 16. * f64::EPSILON)
+        })
+    }
+
+    fn branch_supported_by_patch(
+        &self,
+        shifted_other: &Self,
+        feature: AxisFeature,
+        normal: DVec3,
+        points: &[DVec3],
+        limit: f64,
+    ) -> bool {
+        match feature {
+            AxisFeature::ObstacleFace(_) => {
+                shifted_other.patch_supports_feature(None, normal, points, limit)
+            }
+            AxisFeature::BodyFace(_) => self.patch_supports_feature(None, normal, points, limit),
+            AxisFeature::Edges(i, j) => {
+                self.patch_supports_feature(Some(j as usize), normal, points, limit)
+                    && shifted_other.patch_supports_feature(Some(i as usize), normal, points, limit)
+            }
+        }
+    }
+
     pub(crate) fn support_contacts_with_error(
         &self,
         other: &AffineBox,
@@ -175,27 +238,42 @@ impl AffineBox {
             center: relative,
             edges: other.edges,
         };
-        branches
-            .into_iter()
-            .map(|(normal, feature, gap)| {
-                let projected = AffineBox {
-                    center: moved.center - normal * gap,
-                    ..moved
-                };
-                let (point, _, tolerance) =
-                    self.contact_patch_and_center_relative_with_error(&projected, normal, error_m)?;
-                let tolerance = tolerance + gap.abs();
-                Ok((
-                    AffineContact {
-                        fraction: 0.,
-                        normal,
-                        point,
-                        tolerance,
-                    },
-                    feature,
-                ))
-            })
-            .collect()
+        let mut contacts = Vec::with_capacity(branches.len());
+        for (normal, feature, gap) in branches {
+            let projected = AffineBox {
+                center: moved.center - normal * gap,
+                ..moved
+            };
+            let (point, points, tolerance) =
+                self.contact_patch_and_center_relative_with_error(&projected, normal, error_m)?;
+            let tolerance = tolerance + gap.abs();
+            let shifted_other = Self {
+                center: self.center + projected.center,
+                edges: projected.edges,
+            };
+            if !self.branch_supported_by_patch(
+                &shifted_other,
+                feature,
+                normal,
+                &points,
+                tolerance * 2.,
+            ) {
+                continue;
+            }
+            contacts.push((
+                AffineContact {
+                    fraction: 0.,
+                    normal,
+                    point,
+                    tolerance,
+                },
+                feature,
+            ));
+        }
+        if contacts.is_empty() {
+            return Err(super::PhysicsError::InitialOverlap);
+        }
+        Ok(contacts)
     }
     /// Translation sweep plus a point on both admitted contact surfaces.
     /// The obstacle is stationary; relative-frame callers must transport the point
@@ -284,6 +362,10 @@ impl AffineBox {
         self.contact_patch_and_center_relative_with_error(other, normal, error_m)
             .map(|(_, points, tolerance)| (points, tolerance))
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn contact_patch_and_center_relative_with_error(
         &self,
         other: &AffineBox,
@@ -350,13 +432,16 @@ impl AffineBox {
         if !plane.is_finite() || (other_plane - plane).abs() > tolerance {
             return Err(PhysicsError::ContactWitness);
         }
-        let mut points = Vec::with_capacity(160);
-        let mut admit = |point: DVec3| {
-            if point.is_finite()
+        let in_patch = |point: DVec3| {
+            point.is_finite()
                 && (normal.dot(point) - plane).abs() <= tolerance
                 && (normal.dot(point) - other_plane).abs() <= tolerance
                 && contains(point, &a, &planes_a)
                 && contains(point, &b, &planes_b)
+        };
+        let mut points = Vec::with_capacity(160);
+        let mut admit = |point: DVec3| {
+            if in_patch(point)
                 && !points
                     .iter()
                     .any(|old: &DVec3| (*old - point).abs().max_element() <= tolerance)
@@ -374,8 +459,17 @@ impl AffineBox {
                         continue;
                     }
                     let start = vertices[bits];
-                    let delta = vertices[bits | (1 << k)] - start;
+                    let end = vertices[bits | (1 << k)];
+                    if in_patch(start) && in_patch(end) {
+                        continue;
+                    }
+                    let delta = end - start;
                     for (axis, half) in planes {
+                        if axis.dot(start - obstacle.center).abs() <= half + tolerance
+                            && axis.dot(end - obstacle.center).abs() <= half + tolerance
+                        {
+                            continue;
+                        }
                         let speed = axis.dot(delta);
                         if speed == 0. {
                             continue;
@@ -468,6 +562,12 @@ impl AffineBox {
         self.penetration_affine(center, aligned_edges(half))
     }
     pub fn penetration_affine(&self, center: DVec3, body: [DVec3; 3]) -> Option<DVec3> {
+        self.affine_overlap(center, body)
+            .map(|(normal, depth)| normal * (depth + 1e-7))
+    }
+
+    /// SAT normal and overlap depth before applying any recovery displacement.
+    pub(crate) fn affine_overlap(&self, center: DVec3, body: [DVec3; 3]) -> Option<(DVec3, f64)> {
         let relative = center - self.center;
         let mut minimum = f64::INFINITY;
         let mut normal = DVec3::ZERO;
@@ -486,12 +586,53 @@ impl AffineBox {
                 normal = axis * if distance < 0. { -1. } else { 1. };
             }
         }
-        Some(normal * (minimum + 1e-7))
+        Some((normal, minimum))
     }
     #[cfg(test)]
     pub fn sweep(&self, center: DVec3, half: DVec3, displacement: DVec3) -> Option<(f64, DVec3)> {
         self.sweep_affine(center, aligned_edges(half), displacement)
     }
+    /// Closed SAT interval for a translating box in the stationary box frame.
+    pub(crate) fn translation_interval(
+        &self,
+        other: &Self,
+        displacement: DVec3,
+    ) -> Result<Option<TranslationContact>, super::PhysicsError> {
+        let relative = other.center - self.center;
+        let (mut enter, mut exit) = (0.0_f64, 1.0_f64);
+        let mut normal = None;
+        for axis in self.axes_for(other.edges) {
+            let radius = self.radius(axis) + other.radius(axis);
+            let distance = relative.dot(axis);
+            let speed = displacement.dot(axis);
+            if !radius.is_finite() || !distance.is_finite() || !speed.is_finite() {
+                return Err(super::PhysicsError::InvalidMotion);
+            }
+            if speed == 0. {
+                if distance.abs() > radius {
+                    return Ok(None);
+                }
+                continue;
+            }
+            let a = (-radius - distance) / speed;
+            let b = (radius - distance) / speed;
+            let first = a.min(b);
+            if first > enter || (first == enter && normal.is_none()) {
+                normal = Some(if speed > 0. { -axis } else { axis });
+            }
+            enter = enter.max(first);
+            exit = exit.min(a.max(b));
+            if enter > exit {
+                return Ok(None);
+            }
+        }
+        Ok(Some(TranslationContact {
+            enter,
+            exit,
+            normal,
+        }))
+    }
+
     pub fn sweep_affine(
         &self,
         center: DVec3,
@@ -592,10 +733,25 @@ pub(crate) fn move_body_affine_carrying_velocity(
     velocity: &mut DVec3,
     dt: f64,
     boxes: &[AffineBox],
+    carried: Option<&mut DVec3>,
+) -> bool {
+    move_body_affine_traced(center, body, velocity, dt, boxes, carried, |_, _| {})
+}
+
+pub(crate) fn move_body_affine_traced(
+    center: &mut DVec3,
+    body: [DVec3; 3],
+    velocity: &mut DVec3,
+    dt: f64,
+    boxes: &[AffineBox],
     mut carried: Option<&mut DVec3>,
+    mut record: impl FnMut(DVec3, Option<f64>),
 ) -> bool {
     let mut remaining = *velocity * dt;
     let mut grounded = false;
+    let mut elapsed = 0.;
+    let mut recorded = [(DVec3::ZERO, 0.0_f64); 5];
+    let mut count = 0usize;
     for _ in 0..4 {
         if remaining.length_squared() < 1e-20 {
             break;
@@ -606,9 +762,19 @@ pub(crate) fn move_body_affine_carrying_velocity(
             .min_by(|a, b| a.0.total_cmp(&b.0));
         let Some((fraction, normal)) = nearest else {
             *center += remaining;
+            if count < recorded.len() {
+                recorded[count] = (remaining, 1.);
+                count += 1;
+            }
             break;
         };
-        *center += remaining * fraction;
+        elapsed += (1. - elapsed) * fraction;
+        let accepted = remaining * fraction;
+        *center += accepted;
+        if accepted != DVec3::ZERO && count < recorded.len() {
+            recorded[count] = (accepted, elapsed);
+            count += 1;
+        }
         remaining *= 1. - fraction;
         let into = remaining.dot(normal);
         if into < 0. {
@@ -626,6 +792,7 @@ pub(crate) fn move_body_affine_carrying_velocity(
         }
         grounded |= normal.y > 0.5;
     }
+    let mut snap_accepted = DVec3::ZERO;
     if velocity.y <= 0. && carried.as_ref().is_none_or(|carried| carried.y <= 0.) {
         let snap = DVec3::new(0., -0.005, 0.);
         if let Some((fraction, _)) = boxes
@@ -634,7 +801,11 @@ pub(crate) fn move_body_affine_carrying_velocity(
             .filter(|(_, normal)| normal.y > 0.5)
             .min_by(|a, b| a.0.total_cmp(&b.0))
         {
-            *center += snap * fraction;
+            let accepted = snap * fraction;
+            *center += accepted;
+            if accepted != DVec3::ZERO {
+                snap_accepted = accepted;
+            }
             velocity.y = 0.;
             if let Some(carried) = carried {
                 carried.y = carried.y.max(0.);
@@ -642,11 +813,73 @@ pub(crate) fn move_body_affine_carrying_velocity(
             grounded = true;
         }
     }
+    emit_traced_segments(&recorded[..count], snap_accepted, &mut record);
     grounded
+}
+
+fn emit_traced_segments(
+    slides: &[(DVec3, f64)],
+    snap: DVec3,
+    record: &mut impl FnMut(DVec3, Option<f64>),
+) {
+    if snap == DVec3::ZERO {
+        for &(seg, frac) in slides {
+            record(seg, Some(frac));
+        }
+        return;
+    }
+    if slides.is_empty() {
+        record(snap, Some(1.0));
+        return;
+    }
+    let slide_len: f64 = slides.iter().map(|(s, _)| s.length()).sum();
+    let snap_len = snap.length();
+    let scale = if slide_len + snap_len > 0. {
+        (slide_len / (slide_len + snap_len)).clamp(f64::MIN_POSITIVE, 1.0_f64.next_down())
+    } else {
+        0.5
+    };
+    let n = slides.len();
+    let mut fracts = [0.0_f64; 5];
+    for (i, &(_, f)) in slides.iter().enumerate() {
+        fracts[i] = (f * scale).clamp(f64::MIN_POSITIVE, 1.0_f64.next_down());
+    }
+    for i in (0..n.saturating_sub(1)).rev() {
+        fracts[i] = fracts[i].min(fracts[i + 1].next_down());
+    }
+    fracts[0] = fracts[0].max(f64::MIN_POSITIVE);
+    for i in 1..n {
+        if fracts[i] <= fracts[i - 1] {
+            fracts[i] = fracts[i - 1].next_up().min(1.0_f64.next_down());
+        }
+    }
+    for (i, &(seg, _)) in slides.iter().enumerate() {
+        record(seg, Some(fracts[i]));
+    }
+    record(snap, Some(1.0));
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn affine_overlap_depth_excludes_recovery_displacement() {
+        let shape = AffineBox {
+            center: DVec3::ZERO,
+            edges: [DVec3::X * 0.125, DVec3::Y * 0.125, DVec3::Z * 0.125],
+        };
+        let depth = 2_f64.powi(-42);
+        let center = DVec3::X * (0.25 - depth);
+        assert_eq!(
+            shape.affine_overlap(center, shape.edges),
+            Some((DVec3::X, depth))
+        );
+        assert_eq!(
+            shape.penetration_affine(center, shape.edges),
+            Some(DVec3::X * (depth + 1e-7))
+        );
+        assert!(shape.affine_overlap(DVec3::X * 0.25, shape.edges).is_none());
+    }
+
     #[test]
     fn explicit_geometry_budget_preserves_near_face_patch_and_rejects_larger_errors() {
         let wall = AffineBox {
@@ -938,7 +1171,7 @@ mod contact_witness_tests {
                 position: shape.center.to_array(),
                 velocity: [2., 0., 0.],
             },
-            spin: Some(physics::astrophysics_spin::Spin {
+            spin: Some(physics::rotation::Spin {
                 orientation: [0., 0., 0., 1.],
                 angular_momentum: [0., 0., 0.5],
                 inertia: [1.; 3],
@@ -1060,9 +1293,9 @@ mod contact_witness_tests {
     #[test]
     fn geometric_witness_drives_shared_point_impulse_with_off_center_torque() {
         use physics::{
-            astrophysics_spin::Spin,
             contact::{ContactBody, resolve_normal_impact},
             gravity::Body,
+            rotation::Spin,
         };
         let a = box_shape(DVec3::ZERO, DVec3::ONE);
         let b = box_shape(DVec3::new(-3., 0.5, 0.), DVec3::splat(0.5));

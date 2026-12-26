@@ -1,75 +1,43 @@
 //! Single-writer asset publication with bounded pending jobs and immutable versions.
 mod artifact_cache;
+mod asset_cache;
+pub use asset_cache::AssetCache;
+mod change_token;
+pub use change_token::AssetChangeToken;
+mod catalog_checkpoint;
+pub use catalog_checkpoint::{AssetCatalogCheckpoint, CatalogEntryCheckpoint};
 mod atomic_file;
-pub use atomic_file::{AtomicSaveError, save_atomic_file};
+pub use atomic_file::{
+    AtomicSaveError, save_atomic_file, save_atomic_new_file, try_lock_exclusive,
+};
 mod dependencies;
-pub use artifact_cache::{ArtifactCache, ArtifactCacheError};
+pub use artifact_cache::{ArtifactCache, ArtifactCacheError, gdsf_cache_eviction_key};
 mod files;
 mod import_worker;
 mod inputs;
+mod json_document;
+pub use json_document::{
+    JsonDocument, JsonDocumentError, serialize_compact_json_bounded, serialize_json_bounded,
+};
 mod locations;
 mod manifest;
+mod package;
+pub use package::{
+    PROJECT_LAUNCH_SOURCE, PROJECT_PACKAGE_LIMITS, PackageLimits, ProjectDescriptor,
+    ProjectMigrationRegistry, ProjectMigrationReport, ProjectMigrationStep, ProjectPackageLaunch,
+    ResourcePackage,
+};
 
 mod streaming;
-pub use streaming::{AsyncAssetStreamer, LodStreamingPolicy, StreamingPriority, StreamingRequest};
-
-// === OPTIMIZATION #31-40: Asset caching system ===
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-
-/// Global asset cache sharing loaded values by path.
-pub struct AssetCache {
-    /// In-memory cached assets (strong refs)
-    strong_cache: Mutex<HashMap<String, Arc<dyn std::any::Any + Send + Sync>>>,
-}
-
-impl std::fmt::Debug for AssetCache {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let entries = self.strong_cache.lock().map_or(0, |cache| cache.len());
-        f.debug_struct("AssetCache")
-            .field("entries", &entries)
-            .finish()
-    }
-}
-
-impl Default for AssetCache {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl AssetCache {
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            strong_cache: Mutex::new(HashMap::new()),
-        }
-    }
-
-    /// Cache-lookup-then-load pattern for repeated assets
-    pub fn load_or_cache<T: 'static + Clone + Send + Sync>(
-        &self,
-        path: &str,
-        loader: impl FnOnce() -> Result<T, String>,
-    ) -> Result<T, String> {
-        let mut cache = self.strong_cache.lock().unwrap();
-        if let Some(cached) = cache.get(path) {
-            // Return cloned copy
-            return Ok(cached.downcast_ref::<T>().unwrap().clone());
-        }
-
-        // Load and cache
-        let value = loader()?;
-        let arc = Arc::new(value.clone());
-        cache.insert(path.to_string(), arc);
-        Ok(value)
-    }
-}
 pub use import_worker::{
     AssetImportWorker, DependencySnapshots, ImportCompletion, ImportWorkerError,
 };
 pub use locations::{AssetLocations, LocationError, SourcePath};
 pub use manifest::ManifestError;
+pub use streaming::{
+    AsyncAssetStreamer, LodStreamingPolicy, StreamingPriority, StreamingRequest,
+    streaming_mip_priority_score,
+};
 mod publication;
 mod rebuild;
 pub use rebuild::{RebuildClaim, RebuildError, RebuildPlan, RebuildStatus};
@@ -77,18 +45,26 @@ mod sources;
 mod watch;
 mod watch_worker;
 pub use dependencies::{AssetDependencies, DependencyError};
-pub use files::FileInputs;
+pub use files::{AssetSourceProvider, FileInputs, SourceStamp};
 pub use inputs::{
-    FailedImport, ImportInputs, ImportedAsset, InputError, InputSnapshot, RejectedImport,
+    FailedImport, ImportInputs, ImportedArchiveLimits, ImportedAsset, InputError, InputSnapshot,
+    RejectedImport,
 };
 pub use publication::PublicationError;
-pub use sources::{ImportOutcome, SourceDependencies};
-pub use watch::SourcePoller;
-pub use watch_worker::{PollWorkerError, SourcePollWorker};
+pub use sources::{
+    ImportOutcome, SourceDependencies, SourceDependenciesCheckpoint, SourceReadsCheckpoint,
+};
+pub use watch::{
+    SourceFingerprint, SourcePoller, SourcePollerCheckpoint, adaptive_poll_interval_ms,
+};
+pub use watch_worker::{ObservedSourceScan, PollWorkerError, SourcePollWorker};
 
 use std::{
     collections::BTreeMap,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 static NEXT_CATALOG: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -160,6 +136,7 @@ struct Entry<T> {
 /// or superseded workers still running outside this catalog.
 #[derive(Debug)]
 pub struct AssetCatalog<T> {
+    change: AssetChangeToken,
     id: u64,
     revision: u64,
     entries: BTreeMap<AssetId, Entry<T>>,
@@ -168,6 +145,11 @@ pub struct AssetCatalog<T> {
     pending: usize,
 }
 impl<T> AssetCatalog<T> {
+    /// Observes catalog mutations, including completion, removal and replacement.
+    #[must_use]
+    pub const fn change_token(&self) -> AssetChangeToken {
+        self.change
+    }
     /// # Errors
     /// Rejects exhaustion of process-local catalog identifiers.
     pub fn new(max_assets: usize, max_pending: usize) -> Result<Self, AssetError> {
@@ -175,6 +157,7 @@ impl<T> AssetCatalog<T> {
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
             .map_err(|_| AssetError::Exhausted)?;
         Ok(Self {
+            change: AssetChangeToken::fresh(),
             id,
             revision: 0,
             entries: BTreeMap::new(),
@@ -227,6 +210,9 @@ impl<T> AssetCatalog<T> {
         self.revision
             .checked_add(count)
             .ok_or(AssetError::Exhausted)?;
+        if !unique.is_empty() {
+            self.change = AssetChangeToken::fresh();
+        }
         for id in unique {
             if let Some(entry) = self.entries.get_mut(id) {
                 self.revision += 1;
@@ -284,6 +270,7 @@ impl<T> AssetCatalog<T> {
             return Err(AssetError::Capacity);
         }
         let revision = self.revision.checked_add(1).ok_or(AssetError::Exhausted)?;
+        self.change = AssetChangeToken::fresh();
         self.revision = revision;
         if !already_pending {
             self.pending += 1;
@@ -338,22 +325,12 @@ impl<T> AssetCatalog<T> {
         ticket: &AssetTicket,
         result: Result<T, String>,
     ) -> Result<(), AssetError> {
-        if ticket.catalog != self.id {
-            return Err(AssetError::StaleTicket);
-        }
         let dependencies_current = ticket.dependencies.iter().all(|(id, revision)| {
             self.entries.get(id).is_some_and(|entry| {
                 entry.revision == *revision && entry.status == AssetStatus::Ready
             })
         });
-        let entry = self
-            .entries
-            .get_mut(&ticket.asset)
-            .filter(|entry| {
-                entry.revision == ticket.revision && entry.status == AssetStatus::Loading
-            })
-            .ok_or(AssetError::StaleTicket)?;
-        self.pending -= 1;
+        let entry = self.finish_loading(ticket)?;
         if !dependencies_current {
             entry.status = AssetStatus::Failed("dependency changed during import".into());
             return Err(AssetError::StaleTicket);
@@ -368,6 +345,32 @@ impl<T> AssetCatalog<T> {
         }
         Ok(())
     }
+    /// Drop a cancelled import without publishing it or reporting a decode
+    /// failure. Retain the previous publication, but require fresh input
+    /// before dependents may use it again.
+    /// # Errors
+    /// Rejects tickets from another catalog or a superseded request.
+    pub fn cancel(&mut self, ticket: &AssetTicket) -> Result<(), AssetError> {
+        self.finish_loading(ticket)?.status = AssetStatus::Dirty;
+        Ok(())
+    }
+
+    fn finish_loading(&mut self, ticket: &AssetTicket) -> Result<&mut Entry<T>, AssetError> {
+        if ticket.catalog != self.id {
+            return Err(AssetError::StaleTicket);
+        }
+        let entry = self
+            .entries
+            .get_mut(&ticket.asset)
+            .filter(|entry| {
+                entry.revision == ticket.revision && entry.status == AssetStatus::Loading
+            })
+            .ok_or(AssetError::StaleTicket)?;
+        self.change = AssetChangeToken::fresh();
+        self.pending -= 1;
+        Ok(entry)
+    }
+
     #[must_use]
     pub fn snapshot(&self, asset: &AssetId) -> Option<Arc<T>> {
         self.entries
@@ -387,6 +390,7 @@ impl<T> AssetCatalog<T> {
     }
     pub fn remove(&mut self, asset: &AssetId) -> bool {
         if let Some(entry) = self.entries.remove(asset) {
+            self.change = AssetChangeToken::fresh();
             if entry.status == AssetStatus::Loading {
                 self.pending -= 1;
             }
@@ -400,12 +404,71 @@ impl<T> AssetCatalog<T> {
         self.pending
     }
 }
+
+/// Estimates the total byte footprint of a full 2D mipmap pyramid down to `1x1`
+/// for either 4-byte-per-pixel RGBA8 (`false`) or 16-byte `4x4` BC7 blocks (`true`).
+#[must_use]
+pub fn estimate_mip_chain_bytes(width: u32, height: u32, block_compressed_bc7: bool) -> u64 {
+    if width == 0 || height == 0 {
+        return 0;
+    }
+    let mut w = width;
+    let mut h = height;
+    let mut total = 0u64;
+    loop {
+        let level_bytes = if block_compressed_bc7 {
+            let blocks_x = u64::from(w.div_ceil(4));
+            let blocks_y = u64::from(h.div_ceil(4));
+            blocks_x.saturating_mul(blocks_y).saturating_mul(16)
+        } else {
+            u64::from(w).saturating_mul(u64::from(h)).saturating_mul(4)
+        };
+        total = total.saturating_add(level_bytes);
+        if w == 1 && h == 1 {
+            break;
+        }
+        w = (w / 2).max(1);
+        h = (h / 2).max(1);
+    }
+    total
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn id() -> AssetId {
         AssetId("textures/player".into())
     }
+    #[test]
+    fn cancelling_pending_releases_only_the_exact_ticket_and_keeps_last_good() {
+        let mut catalog = AssetCatalog::new(1, 1).unwrap();
+        let first = catalog.request(id()).unwrap();
+        catalog.complete(&first, Ok(7)).unwrap();
+        let original = catalog.snapshot(&id()).unwrap();
+        let pending = catalog.request(id()).unwrap();
+        let before = catalog.change_token();
+        catalog.cancel(&pending).unwrap();
+        assert_ne!(before, catalog.change_token());
+        assert_eq!(catalog.pending(), 0);
+        assert_eq!(catalog.status(&id()), Some(&AssetStatus::Dirty));
+        assert!(Arc::ptr_eq(&original, &catalog.snapshot(&id()).unwrap()));
+        assert_eq!(
+            catalog.complete(&pending, Ok(8)),
+            Err(AssetError::StaleTicket)
+        );
+        let fresh = catalog.request(id()).unwrap();
+        let foreign = AssetCatalog::<u8>::new(1, 1)
+            .unwrap()
+            .request(id())
+            .unwrap();
+        for ticket in [&pending, &foreign, &first] {
+            assert_eq!(catalog.cancel(ticket), Err(AssetError::StaleTicket));
+            assert_eq!(catalog.pending(), 1);
+        }
+        catalog.complete(&fresh, Ok(9)).unwrap();
+        assert_eq!(*catalog.snapshot(&id()).unwrap(), 9);
+    }
+
     #[test]
     fn overlapping_invalidations_cancel_tickets_and_hide_stale_dependencies() {
         let base = AssetId("base".into());
@@ -590,7 +653,13 @@ mod tests {
         catalog.complete(&ticket, Ok(5)).unwrap();
         assert_eq!(*catalog.snapshot(&id()).unwrap(), 5);
     }
-}
 
-mod package;
-pub use package::{PackageLimits, ResourcePackage};
+    #[test]
+    fn estimate_mip_chain_bytes_handles_rgba8_and_bc7_block_floors() {
+        assert_eq!(estimate_mip_chain_bytes(0, 16, false), 0);
+        // 4x4 RGBA8: 4*4*4 (64) + 2*2*4 (16) + 1*1*4 (4) = 84
+        assert_eq!(estimate_mip_chain_bytes(4, 4, false), 84);
+        // 4x4 BC7: 3 mip levels, each at least 1 block (16 B) = 48
+        assert_eq!(estimate_mip_chain_bytes(4, 4, true), 48);
+    }
+}

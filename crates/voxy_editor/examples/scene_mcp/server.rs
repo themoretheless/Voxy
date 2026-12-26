@@ -1,52 +1,63 @@
-//! Scene design MCP tools over one `.scene.json` (voxy_scene::SceneDocument).
-//! Edits live in session memory with undo/redo until `scene_save`.
 use base64::Engine as _;
 use image::ImageEncoder as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     error::Error,
     fs,
+    io::Read as _,
     path::{Path, PathBuf},
 };
-use voxy_scene::{ComponentRegistry, ObjectId, SceneDocument, SceneHistory, SceneObject};
-
+use voxy_mcp::{
+    CallToolResult, CompleteParams, CompletionValues, ContentBlock, GetPromptResult,
+    MutableMcpHandler, PromptArgument, PromptDef, PromptMessage, RequestContext, ResourceContents,
+    ResourceDef, ResourceTemplateDef, RpcError, ServerConfig, ToolAnnotations, ToolDef,
+};
+use voxy_scene::{ComponentRegistry, SceneDocument, SceneHistory, SceneObject};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const LIMIT: usize = 8 * 1024 * 1024;
-const CAPACITY: usize = 4096;
-const PROTOCOL: &str = "2025-06-18";
+const CAPACITY: usize = 512;
 
 pub struct Server {
+    path: PathBuf,
     scene_path: PathBuf,
-    dir: PathBuf,
+    manifest_path: PathBuf,
     registry: ComponentRegistry,
     history: SceneHistory,
-    saved: SceneDocument,
+    saved_scene: SceneDocument,
     disk: Vec<u8>,
+    descriptor: Vec<u8>,
+    manifest: Vec<u8>,
+    assets: BTreeSet<String>,
     revision: u64,
-    initialized: bool,
 }
-
-fn decode<T: serde::de::DeserializeOwned>(v: Value) -> Result<T> {
-    Ok(serde_json::from_value(v)?)
-}
-fn digest(scene: &SceneDocument) -> Result<String> {
-    Ok(blake3::hash(&serde_json::to_vec(scene)?).to_hex()[..16].to_owned())
-}
-fn read_disk(path: &Path) -> Result<Vec<u8>> {
-    let bytes = fs::read(path)?;
+fn read(path: &Path) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take((LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)?;
     if bytes.len() > LIMIT {
-        return Err("scene file exceeds 8 MiB".into());
+        return Err("file exceeds 8 MiB".into());
     }
     Ok(bytes)
 }
-
+fn digest(scene: &SceneDocument) -> Result<String> {
+    Ok(blake3::hash(&serde_json::to_vec(scene)?)
+        .to_hex()
+        .to_string())
+}
+fn decode<T: serde::de::DeserializeOwned>(v: Value) -> Result<T> {
+    Ok(serde_json::from_value(v)?)
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Guard {
     expected_revision: u64,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Empty {}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Apply {
@@ -56,56 +67,38 @@ struct Apply {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Edit {
-    /// New object; omitted fields default (identity transform, active, no parent).
-    Create {
-        id: String,
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(default)]
-        parent: Option<String>,
-        #[serde(default)]
+    Transform {
+        node_id: String,
         translation: Option<[f32; 3]>,
-        #[serde(default)]
         rotation: Option<[f32; 4]>,
-        #[serde(default)]
         scale: Option<[f32; 3]>,
-        #[serde(default)]
-        components: BTreeMap<String, Value>,
+    },
+    Material {
+        node_id: String,
+        tint: [f32; 4],
+        lit: bool,
+    },
+    Camera {
+        node_id: String,
+        target: [f32; 3],
+        distance: f32,
+        yaw: f32,
+        pitch: f32,
+        perspective: bool,
+    },
+    Create {
+        object: SceneObject,
     },
     Remove {
-        id: String,
-    },
-    Transform {
-        id: String,
-        #[serde(default)]
-        translation: Option<[f32; 3]>,
-        #[serde(default)]
-        rotation: Option<[f32; 4]>,
-        #[serde(default)]
-        rotation_euler_degrees: Option<[f32; 3]>,
-        #[serde(default)]
-        scale: Option<[f32; 3]>,
-    },
-    Rename {
-        id: String,
-        name: String,
+        node_id: String,
     },
     Reparent {
-        id: String,
+        node_id: String,
         parent: Option<String>,
     },
     Active {
-        id: String,
+        node_id: String,
         active: bool,
-    },
-    SetComponent {
-        id: String,
-        key: String,
-        value: Value,
-    },
-    RemoveComponent {
-        id: String,
-        key: String,
     },
 }
 fn object<'a>(scene: &'a mut SceneDocument, id: &str) -> Result<&'a mut SceneObject> {
@@ -113,33 +106,48 @@ fn object<'a>(scene: &'a mut SceneDocument, id: &str) -> Result<&'a mut SceneObj
         .objects
         .iter_mut()
         .find(|o| o.id.0 == id)
-        .ok_or_else(|| format!("unknown object id: {id}").into())
+        .ok_or_else(|| format!("unknown node: {id}").into())
 }
-
 impl Server {
     pub fn open(path: &Path) -> Result<Self> {
-        let scene_path = path.canonicalize()?;
-        let dir = scene_path
-            .parent()
-            .ok_or("scene has no directory")?
-            .to_owned();
+        if !path.is_absolute() {
+            return Err("project path must be absolute".into());
+        }
+        let path = path.canonicalize()?;
         let registry = voxy_editor::editor_component_registry()?;
-        let disk = read_disk(&scene_path)?;
-        let scene = SceneDocument::from_json(std::str::from_utf8(&disk)?)?;
-        let history = SceneHistory::new(scene.clone(), &registry, CAPACITY, 64, 8 * LIMIT)?;
-        Ok(Self {
+        let project = voxy_editor::project::open(&path, &registry)?;
+        let scene_path = project
+            .root
+            .join(&project.descriptor.startup_scene)
+            .canonicalize()?;
+        let manifest_path = project
+            .root
+            .join(&project.descriptor.asset_manifest)
+            .canonicalize()?;
+        let disk = read(&scene_path)?;
+        // Refuse composed prefab documents: saving an expanded view would lose authoring data.
+        let scene: SceneDocument = serde_json::from_slice(&disk)?;
+        let assets = project
+            .assets
+            .bindings()
+            .map(|(id, _)| id.0.clone())
+            .collect();
+        let history = SceneHistory::new(scene.clone(), &registry, CAPACITY, 32, 8 * LIMIT)?;
+        let result = Self {
+            descriptor: read(&path)?,
+            manifest: read(&manifest_path)?,
+            path,
             scene_path,
-            dir,
+            manifest_path,
             registry,
             history,
-            saved: scene,
+            saved_scene: scene,
             disk,
+            assets,
             revision: 0,
-            initialized: false,
-        })
-    }
-    fn scene(&self) -> &SceneDocument {
-        self.history.current()
+        };
+        result.validate(result.history.current())?;
+        Ok(result)
     }
     fn guard(&self, revision: u64) -> Result<()> {
         if revision != self.revision {
@@ -151,125 +159,117 @@ impl Server {
         }
         Ok(())
     }
-    fn disk_changed(&self) -> bool {
-        read_disk(&self.scene_path).map_or(true, |b| b != self.disk)
+    fn check_project(&self) -> Result<()> {
+        if read(&self.path)? != self.descriptor || read(&self.manifest_path)? != self.manifest {
+            return Err(
+                "project descriptor or manifest changed externally; reopen the MCP session".into(),
+            );
+        }
+        Ok(())
     }
     fn validate(&self, scene: &SceneDocument) -> Result<()> {
+        if serde_json::to_vec(scene)?.len() > LIMIT {
+            return Err("scene exceeds 8 MiB".into());
+        }
         let loaded = scene.load(&self.registry, CAPACITY)?;
         for o in &scene.objects {
+            // Force world transform composition too, catching ancestor overflow.
             loaded
                 .graph
                 .world_matrix(loaded.resolve(&o.id).ok_or("missing node")?)?;
-            if let Some(m) = o.components.get("editor.model.v1") {
-                let id = m.as_str().ok_or("editor.model.v1 must be a string")?;
-                super::render::model_source(&self.dir, id)?;
+            if let Some(v) = o.components.get("editor.model.v1")
+                && !v.as_str().is_some_and(|id| self.assets.contains(id))
+            {
+                return Err("unknown model asset".into());
+            }
+            if let Some(v) = o.components.get("editor.material.v1") {
+                let m: voxy_editor::SceneMaterial = decode(v.clone())?;
+                if m.tint[3] != 1.
+                    || !m
+                        .tint
+                        .iter()
+                        .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+                {
+                    return Err("material requires finite [0,1] RGB and alpha=1".into());
+                }
+            }
+            if let Some(v) = o.components.get("editor.camera.v1") {
+                let _: voxy_editor::EditorCamera = decode(v.clone())?;
+                let target: [f32; 3] = decode(v["target"].clone())?;
+                let distance = v["distance"].as_f64().ok_or("camera distance")?;
+                let yaw = v["yaw"].as_f64().ok_or("camera yaw")?;
+                let pitch = v["pitch"].as_f64().ok_or("camera pitch")?;
+                if !target.iter().all(|x| x.is_finite() && x.abs() <= 1e6)
+                    || !distance.is_finite()
+                    || !(0.01..=10000.).contains(&distance)
+                    || !yaw.is_finite()
+                    || !pitch.is_finite()
+                    || pitch.abs() > 1.5
+                {
+                    return Err("invalid camera bounds".into());
+                }
             }
         }
         Ok(())
     }
-    fn header(&self) -> Result<Value> {
-        Ok(json!({
-            "scene_path": self.scene_path, "revision": self.revision,
-            "scene_hash": digest(self.scene())?,
-            "dirty": self.scene() != &self.saved,
-            "disk_changed_externally": self.disk_changed(),
-            "object_count": self.scene().objects.len(),
-        }))
-    }
-    /// Per-object derived data: world transform, effective activity, children.
-    fn describe(&self, filter: impl Fn(&SceneObject) -> bool, full: bool) -> Result<Vec<Value>> {
-        let scene = self.scene();
-        let loaded = scene.load(&self.registry, CAPACITY)?;
-        let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        for o in &scene.objects {
-            if let Some(p) = &o.parent {
-                children.entry(p.0.as_str()).or_default().push(&o.id.0);
-            }
-        }
-        let mut out = Vec::new();
-        for o in scene.objects.iter().filter(|o| filter(o)) {
-            let node = loaded.resolve(&o.id).ok_or("missing node")?;
-            let (s, r, t) = loaded
-                .graph
-                .world_matrix(node)?
-                .to_scale_rotation_translation();
-            let (ex, ey, ez) = r.to_euler(glam::EulerRot::YXZ);
-            let mut v = json!({
-                "id": o.id.0, "name": o.name,
-                "parent": o.parent.as_ref().map(|p| &p.0),
-                "children": children.get(o.id.0.as_str()).cloned().unwrap_or_default(),
-                "active": o.active,
-                "active_in_hierarchy": loaded.graph.active_in_hierarchy(node).unwrap_or(false),
-                "local": {"translation": o.translation, "rotation": o.rotation, "scale": o.scale},
-                "world": {"translation": t.to_array(), "rotation": r.to_array(), "scale": s.to_array(),
-                          "euler_yxz_degrees": [ey.to_degrees(), ex.to_degrees(), ez.to_degrees()]},
-            });
-            if full {
-                v["components"] = json!(o.components);
-            } else {
-                v["component_keys"] = json!(o.components.keys().collect::<Vec<_>>());
-            }
-            out.push(v);
-        }
-        Ok(out)
-    }
-    fn tree(&self) -> Value {
-        fn walk(scene: &SceneDocument, parent: Option<&ObjectId>, depth: usize, out: &mut String) {
-            for o in scene.objects.iter().filter(|o| o.parent.as_ref() == parent) {
-                let keys: Vec<_> = o.components.keys().map(String::as_str).collect();
-                out.push_str(&format!(
-                    "{}{} [{}]{} t={:?} {}\n",
-                    "  ".repeat(depth),
-                    o.name,
-                    o.id.0,
-                    if o.active { "" } else { " (inactive)" },
-                    o.translation,
-                    keys.join(",")
-                ));
-                walk(scene, Some(&o.id), depth + 1, out);
-            }
-        }
-        let mut s = String::new();
-        walk(self.scene(), None, 0, &mut s);
-        json!(s)
+    fn state(&self) -> Result<Value> {
+        Ok(
+            json!({"project":self.path,"revision":self.revision,"sceneHash":digest(self.history.current())?,"dirty":self.history.current()!=&self.saved_scene,"scene":self.history.current(),"liveEditorApplied":null,"session":"headless authoring; explicit save; offscreen render"}),
+        )
     }
     fn apply(&mut self, args: Apply) -> Result<Value> {
         self.guard(args.expected_revision)?;
-        if args.edits.is_empty() || args.edits.len() > 256 {
-            return Err("apply requires 1..256 edits".into());
+        if args.edits.is_empty() || args.edits.len() > 128 {
+            return Err("apply requires 1..128 edits".into());
         }
-        let mut c = self.scene().clone();
+        let mut candidate = self.history.current().clone();
         for edit in args.edits {
             match edit {
-                Edit::Create {
-                    id,
-                    name,
-                    parent,
+                Edit::Transform {
+                    node_id,
                     translation,
                     rotation,
                     scale,
-                    components,
                 } => {
-                    if c.objects.iter().any(|o| o.id.0 == id) {
-                        return Err(format!("object id already exists: {id}").into());
+                    let o = object(&mut candidate, &node_id)?;
+                    if let Some(v) = translation {
+                        o.translation = v;
                     }
-                    c.objects.push(SceneObject {
-                        name: name.unwrap_or_else(|| id.clone()),
-                        id: ObjectId(id),
-                        parent: parent.map(ObjectId),
-                        active: true,
-                        translation: translation.unwrap_or([0.; 3]),
-                        rotation: rotation.unwrap_or([0., 0., 0., 1.]),
-                        scale: scale.unwrap_or([1.; 3]),
-                        components,
-                    });
+                    if let Some(v) = rotation {
+                        o.rotation = v;
+                    }
+                    if let Some(v) = scale {
+                        o.scale = v;
+                    }
                 }
-                Edit::Remove { id } => {
-                    object(&mut c, &id)?;
-                    let mut removed = BTreeSet::from([id]);
+                Edit::Material { node_id, tint, lit } => {
+                    object(&mut candidate, &node_id)?
+                        .components
+                        .insert("editor.material.v1".into(), json!({"tint":tint,"lit":lit}));
+                }
+                Edit::Camera {
+                    node_id,
+                    target,
+                    distance,
+                    yaw,
+                    pitch,
+                    perspective,
+                } => {
+                    object(&mut candidate,&node_id)?.components.insert("editor.camera.v1".into(),json!({"legacy":false,"perspective":perspective,"target":target,"distance":distance,"yaw":yaw,"pitch":pitch}));
+                }
+                Edit::Create { object } => candidate.objects.push(object),
+                Edit::Reparent { node_id, parent } => {
+                    object(&mut candidate, &node_id)?.parent = parent.map(voxy_scene::ObjectId);
+                }
+                Edit::Active { node_id, active } => {
+                    object(&mut candidate, &node_id)?.active = active;
+                }
+                Edit::Remove { node_id } => {
+                    object(&mut candidate, &node_id)?;
+                    let mut removed = BTreeSet::from([node_id]);
                     loop {
                         let before = removed.len();
-                        for o in &c.objects {
+                        for o in &candidate.objects {
                             if o.parent.as_ref().is_some_and(|p| removed.contains(&p.0)) {
                                 removed.insert(o.id.0.clone());
                             }
@@ -278,137 +278,150 @@ impl Server {
                             break;
                         }
                     }
-                    c.objects.retain(|o| !removed.contains(&o.id.0));
-                }
-                Edit::Transform {
-                    id,
-                    translation,
-                    rotation,
-                    rotation_euler_degrees,
-                    scale,
-                } => {
-                    let o = object(&mut c, &id)?;
-                    if let Some(v) = translation {
-                        o.translation = v;
-                    }
-                    if let Some(v) = rotation {
-                        o.rotation = glam::Quat::from_array(v).normalize().to_array();
-                    }
-                    if let Some([y, x, z]) = rotation_euler_degrees {
-                        o.rotation = glam::Quat::from_euler(
-                            glam::EulerRot::YXZ,
-                            y.to_radians(),
-                            x.to_radians(),
-                            z.to_radians(),
-                        )
-                        .to_array();
-                    }
-                    if let Some(v) = scale {
-                        o.scale = v;
-                    }
-                }
-                Edit::Rename { id, name } => object(&mut c, &id)?.name = name,
-                Edit::Reparent { id, parent } => {
-                    object(&mut c, &id)?.parent = parent.map(ObjectId);
-                }
-                Edit::Active { id, active } => object(&mut c, &id)?.active = active,
-                Edit::SetComponent { id, key, value } => {
-                    object(&mut c, &id)?.components.insert(key, value);
-                }
-                Edit::RemoveComponent { id, key } => {
-                    object(&mut c, &id)?
-                        .components
-                        .remove(&key)
-                        .ok_or_else(|| format!("{id} has no component {key}"))?;
+                    candidate.objects.retain(|o| !removed.contains(&o.id.0));
                 }
             }
         }
-        self.validate(&c)?;
-        if self.history.commit(c, &self.registry)? {
+        self.validate(&candidate)?;
+        if self.history.commit(candidate, &self.registry)? {
             self.revision += 1;
         }
-        self.header()
+        self.state()
     }
-    fn render(&self, args: Value) -> Result<Value> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Args {
-            #[serde(default)]
-            size: Option<u32>,
-            #[serde(default)]
-            camera: Option<super::render::CameraOverride>,
+    fn validate_snapshot_scene(&self, scene: &voxy_scene::SceneDocument) -> Result<()> {
+        let loaded = scene.load(&self.registry, CAPACITY)?;
+        let cameras: Vec<_> = scene
+            .objects
+            .iter()
+            .filter(|o| {
+                o.components.contains_key("editor.camera.v1")
+                    && loaded
+                        .graph
+                        .active_in_hierarchy(loaded.resolve(&o.id).unwrap())
+                        .unwrap_or(false)
+            })
+            .collect();
+        if cameras.len() != 1 || cameras[0].components["editor.camera.v1"]["legacy"] != false {
+            return Err("render requires exactly one active non-legacy camera".into());
         }
-        let args: Args = decode(args)?;
-        let size = args.size.unwrap_or(768).clamp(128, 2048) / 64 * 64;
-        let out =
-            super::render::render(self.scene(), &self.registry, &self.dir, args.camera, size)?;
+        for o in &scene.objects {
+            for key in o.components.keys() {
+                if !["editor.model.v1", "editor.material.v1", "editor.camera.v1"]
+                    .contains(&key.as_str())
+                {
+                    return Err(
+                        format!("offscreen OBJ preview does not support component {key}").into(),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+    fn snapshot(&self) -> Result<Value> {
+        self.check_project()?;
+        let scene = self.history.current();
+        self.validate_snapshot_scene(scene)?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("voxy-scene-render-{}-{stamp}", std::process::id()));
+        fs::create_dir(&directory)?;
+        // Render a private frozen project, including mesh bytes. No live-file rereads
+        // can change the scene or geometry represented by this receipt.
+        let project = voxy_editor::project::open(&self.path, &self.registry)?;
+        let used: BTreeSet<_> = scene
+            .objects
+            .iter()
+            .filter_map(|o| o.components.get("editor.model.v1").and_then(Value::as_str))
+            .collect();
+        let mut assets = Vec::new();
+        let mut hashes = serde_json::Map::new();
+        let mut total = 0;
+        for (id, source) in project.assets.bindings() {
+            if !used.contains(id.0.as_str()) {
+                continue;
+            }
+            let source = project.root.join(source.as_str()).canonicalize()?;
+            if !source.starts_with(&project.root)
+                || source.extension().and_then(|s| s.to_str()) != Some("obj")
+            {
+                return Err("offscreen preview supports project-local OBJ only".into());
+            }
+            let bytes = read(&source)?;
+            total += bytes.len();
+            if total > 8 * LIMIT {
+                return Err("snapshot mesh budget exceeded".into());
+            }
+            let filename = format!("mesh-{}.obj", assets.len());
+            fs::write(directory.join(&filename), &bytes)?;
+            hashes.insert(
+                id.0.clone(),
+                json!(blake3::hash(&bytes).to_hex().to_string()),
+            );
+            assets.push(json!({"asset":id.0,"source":filename}));
+        }
+        self.check_project()?;
+        fs::write(
+            directory.join("assets.json"),
+            serde_json::to_vec(&json!({"version":1,"assets":assets}))?,
+        )?;
+        fs::write(directory.join("scene.json"), scene.to_json()?)?;
+        fs::write(
+            directory.join("project.voxy"),
+            serde_json::to_vec(
+                &json!({"version":1,"name":"Frozen MCP render","asset_manifest":"assets.json","startup_scene":"scene.json"}),
+            )?,
+        )?;
+        let rgb = super::render::render(&directory.join("project.voxy"), None)?;
         let mut png = Vec::new();
         image::codecs::png::PngEncoder::new(&mut png).write_image(
-            &out.rgb,
-            size,
-            size,
+            &rgb,
+            1024,
+            1024,
             image::ExtendedColorType::Rgb8,
         )?;
-        let mut meta = out.info;
-        meta["revision"] = json!(self.revision);
-        meta["size"] = json!(size);
-        Ok(json!({"content":[
-            {"type":"text","text":serde_json::to_string_pretty(&meta)?},
-            {"type":"image","mimeType":"image/png","data":base64::engine::general_purpose::STANDARD.encode(&png)}
-        ],"structuredContent":meta,"isError":false}))
+        let path = directory.join("render.png");
+        fs::write(&path, &png)?;
+        for idx in 0..assets.len() {
+            let _ = fs::remove_file(directory.join(format!("mesh-{idx}.obj")));
+        }
+        let _ = fs::remove_file(directory.join("assets.json"));
+        let _ = fs::remove_file(directory.join("project.voxy"));
+        fs::write(directory.join("scene.json"), scene.to_json()?)?;
+        let metadata = json!({"path":path,"revision":self.revision,"sceneHash":digest(scene)?,"meshHashes":hashes,"capture":"offscreen","width":1024,"height":1024,"liveEditorApplied":null,"supportedGeometry":"project-local OBJ","material":"editor Lambert tint, not PBR"});
+        fs::write(
+            directory.join("receipt.json"),
+            serde_json::to_vec_pretty(&metadata)?,
+        )?;
+        Ok(
+            json!({"content":[{"type":"text","text":metadata.to_string()},{"type":"image","mimeType":"image/png","data":base64::engine::general_purpose::STANDARD.encode(&png)}],"structuredContent":metadata,"isError":false}),
+        )
     }
     fn call(&mut self, params: &Value) -> Result<Value> {
-        let name = params["name"].as_str().ok_or("missing tool name")?;
-        let args = params
-            .get("arguments")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
-        let value = match name {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Call {
+            #[serde(default)]
+            _meta: Option<Value>,
+            name: String,
+            #[serde(default = "empty")]
+            arguments: Value,
+        }
+        fn empty() -> Value {
+            json!({})
+        }
+        let call: Call = decode(params.clone())?;
+        let value = match call.name.as_str() {
             "scene_get" => {
-                let mut v = self.header()?;
-                v["tree"] = self.tree();
-                if args["include_document"].as_bool().unwrap_or(false) {
-                    v["document"] = json!(self.scene());
-                }
-                v
+                let _: Empty = decode(call.arguments)?;
+                self.state()?
             }
-            "scene_objects" => {
-                let ids: Option<BTreeSet<String>> =
-                    args.get("ids").map(|v| decode(v.clone())).transpose()?;
-                let name_q = args["name_contains"].as_str().map(str::to_lowercase);
-                let comp = args["component"].as_str();
-                let full = args["full"].as_bool().unwrap_or(true);
-                let objects = self.describe(
-                    |o| {
-                        ids.as_ref().is_none_or(|s| s.contains(&o.id.0))
-                            && name_q
-                                .as_ref()
-                                .is_none_or(|q| o.name.to_lowercase().contains(q))
-                            && comp.is_none_or(|k| o.components.contains_key(k))
-                    },
-                    full,
-                )?;
-                json!({"revision": self.revision, "count": objects.len(), "objects": objects})
-            }
-            "scene_components" => json!({
-                "registered": ["editor.model.v1","editor.material.v1","editor.camera.v1","editor.light.v1","scene.fog.v1"],
-                "examples": {
-                    "editor.model.v1": "\"cube\" | \"plane\" | \"sphere\" | asset id from assets.json | relative path to .obj",
-                    "editor.material.v1": {"tint":[0.8,0.2,0.2,1.0],"lit":true},
-                    "editor.camera.v1": {"legacy":false,"perspective":true,"target":[0,0,0],"distance":8,"yaw":0.6,"pitch":0.4},
-                },
-                "in_use": self.scene().objects.iter().flat_map(|o| o.components.iter())
-                    .map(|(k, v)| (k.clone(), v.clone())).collect::<BTreeMap<_, _>>(),
-            }),
-            "scene_apply" => {
-                let mut v = self.apply(decode(args)?)?;
-                v["tree"] = self.tree();
-                v
-            }
+            "scene_apply" => self.apply(decode(call.arguments)?)?,
             "scene_undo" | "scene_redo" => {
-                let g: Guard = decode(args)?;
-                self.guard(g.expected_revision)?;
-                let changed = if name == "scene_undo" {
+                let args: Guard = decode(call.arguments)?;
+                self.guard(args.expected_revision)?;
+                let changed = if call.name == "scene_undo" {
                     self.history.undo()
                 } else {
                     self.history.redo()
@@ -416,106 +429,365 @@ impl Server {
                 if changed {
                     self.revision += 1;
                 }
-                let mut v = self.header()?;
-                v["changed"] = json!(changed);
-                v["tree"] = self.tree();
-                v
+                self.state()?
             }
             "scene_save" => {
-                let g: Guard = decode(args.clone())?;
-                self.guard(g.expected_revision)?;
-                if self.disk_changed() && !args["overwrite_external"].as_bool().unwrap_or(false) {
+                let args: Guard = decode(call.arguments)?;
+                self.guard(args.expected_revision)?;
+                self.check_project()?;
+                if read(&self.scene_path)? != self.disk {
                     return Err(
-                        "file changed on disk since load; scene_reload or pass overwrite_external"
-                            .into(),
+                        "scene changed externally; save refused; reopen the MCP session".into(),
                     );
                 }
-                let scene = self.scene().clone();
+                self.validate(self.history.current())?;
                 voxy_scene::save_scene_file(
                     &self.scene_path,
-                    &scene,
+                    self.history.current(),
                     &self.registry,
                     CAPACITY,
                     LIMIT,
                 )?;
-                self.disk = read_disk(&self.scene_path)?;
-                self.saved = scene;
-                self.header()?
+                self.disk = read(&self.scene_path)?;
+                self.saved_scene = self.history.current().clone();
+                self.state()?
             }
-            "scene_reload" => {
-                if self.scene() != &self.saved
-                    && !args["discard_unsaved"].as_bool().unwrap_or(false)
-                {
-                    return Err("unsaved edits; pass discard_unsaved:true".into());
-                }
-                let fresh = Server::open(&self.scene_path)?;
-                self.history = fresh.history;
-                self.saved = fresh.saved;
-                self.disk = fresh.disk;
-                self.revision += 1;
-                let mut v = self.header()?;
-                v["tree"] = self.tree();
-                v
+            "scene_render" => {
+                let args: Guard = decode(call.arguments)?;
+                self.guard(args.expected_revision)?;
+                return self.snapshot();
             }
-            "scene_render" => return self.render(args),
-            _ => return Err(format!("unknown tool {name}").into()),
+            _ => return Err("unknown scene tool".into()),
         };
         Ok(
-            json!({"content":[{"type":"text","text":serde_json::to_string_pretty(&value)?}],"structuredContent":value,"isError":false}),
+            json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":false}),
         )
-    }
-    pub fn dispatch(&mut self, request: &Value) -> Value {
-        let id = request.get("id").cloned().unwrap_or(Value::Null);
-        let error = |code: i64, message: &str| json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}});
-        let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
-        let result = match request["method"].as_str().unwrap_or("") {
-            "initialize" => {
-                self.initialized = true;
-                let version = params["protocolVersion"].as_str().unwrap_or(PROTOCOL);
-                json!({"protocolVersion":version,"capabilities":{"tools":{}},
-                    "serverInfo":{"name":"voxy-scene","version":"0.2.0"},
-                    "instructions":"Voxy scene designer. Start with scene_get (tree + revision). Read full data with scene_objects (local+world transforms, components, hierarchy). Edit atomically with scene_apply using expected_revision. Look with scene_render (PNG + per-object screen positions). Edits are in memory until scene_save; scene_get reports disk_changed_externally when the editor rewrote the file — use scene_reload."})
-            }
-            "ping" => json!({}),
-            "tools/list" if self.initialized => tools(),
-            "tools/call" if self.initialized => match self.call(&params) {
-                Ok(v) => v,
-                Err(e) => json!({"content":[{"type":"text","text":e.to_string()}],"isError":true}),
-            },
-            "tools/list" | "tools/call" => return error(-32000, "Initialize first"),
-            _ => return error(-32601, "Method not found"),
-        };
-        json!({"jsonrpc":"2.0","id":id,"result":result})
     }
 }
 
-fn tools() -> Value {
-    let guard = json!({"type":"object","properties":{"expected_revision":{"type":"integer"}},"required":["expected_revision"]});
-    let v3 = json!({"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3});
-    let v4 = json!({"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4});
-    let edit = json!({"type":"object","description":"op: create{id,name?,parent?,translation?,rotation?,scale?,components?} | remove{id} (subtree) | transform{id,translation?,rotation?(quat xyzw),rotation_euler_degrees?([yaw,pitch,roll]),scale?} | rename{id,name} | reparent{id,parent|null} | active{id,active} | set_component{id,key,value} | remove_component{id,key}",
-        "properties":{"op":{"type":"string","enum":["create","remove","transform","rename","reparent","active","set_component","remove_component"]},
-            "id":{"type":"string"},"name":{"type":"string"},"parent":{"type":["string","null"]},
-            "translation":v3,"rotation":v4,"rotation_euler_degrees":v3,"scale":v3,
-            "active":{"type":"boolean"},"key":{"type":"string"},"value":{},"components":{"type":"object"}},
-        "required":["op","id"]});
-    json!({"tools":[
-        {"name":"scene_get","description":"Scene summary: revision, hash, dirty, external-change flag and an indented hierarchy tree. include_document:true adds the raw SceneDocument JSON.",
-         "inputSchema":{"type":"object","properties":{"include_document":{"type":"boolean"}}},"annotations":{"readOnlyHint":true}},
-        {"name":"scene_objects","description":"Full data per object: local and world transform (incl. euler), parent/children, effective activity, components. Filter by ids, name_contains, component key; full:false lists only component keys.",
-         "inputSchema":{"type":"object","properties":{"ids":{"type":"array","items":{"type":"string"}},"name_contains":{"type":"string"},"component":{"type":"string"},"full":{"type":"boolean"}}},"annotations":{"readOnlyHint":true}},
-        {"name":"scene_components","description":"Registered component schemas with examples, plus every component value currently in use.",
-         "inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true}},
-        {"name":"scene_apply","description":"Apply 1..256 edits atomically (all or nothing, validated against the editor component registry).",
-         "inputSchema":{"type":"object","properties":{"expected_revision":{"type":"integer"},"edits":{"type":"array","items":edit}},"required":["expected_revision","edits"]}},
-        {"name":"scene_undo","description":"Undo last change.","inputSchema":guard},
-        {"name":"scene_redo","description":"Redo.","inputSchema":guard},
-        {"name":"scene_save","description":"Atomically write the scene file. Refuses if the file changed on disk unless overwrite_external.",
-         "inputSchema":{"type":"object","properties":{"expected_revision":{"type":"integer"},"overwrite_external":{"type":"boolean"}},"required":["expected_revision"]}},
-        {"name":"scene_reload","description":"Re-read the scene file from disk (e.g. after the editor saved). discard_unsaved:true drops in-memory edits.",
-         "inputSchema":{"type":"object","properties":{"discard_unsaved":{"type":"boolean"}}}},
-        {"name":"scene_render","description":"Offscreen render of the in-memory scene: PNG plus camera and per-object screen pixel/depth data. Camera: optional override {eye,target,fov_degrees}, else active editor.camera.v1, else auto-frame.",
-         "inputSchema":{"type":"object","properties":{"size":{"type":"integer","minimum":128,"maximum":2048},
-            "camera":{"type":"object","properties":{"eye":v3,"target":v3,"fov_degrees":{"type":"number"}},"required":["eye","target"]}}},"annotations":{"readOnlyHint":true}}
-    ]})
+impl MutableMcpHandler for Server {
+    fn config(&self) -> ServerConfig {
+        ServerConfig::new("voxy-scene", "0.1.0").with_instructions(
+            "Call scene_get first. Use its expected_revision for atomic scene_apply, undo/redo, save and render. Edits stay in session memory until scene_save; do not exit with unsaved work. scene_render returns an inline PNG and exact scene/mesh hashes from a frozen OBJ project. No live editor-window synchronization. Materials support opaque tint and Lambert lighting; unsupported render components fail explicitly.",
+        )
+    }
+
+    fn list_tools(&self) -> Vec<ToolDef> {
+        tools()
+    }
+
+    fn call_tool(
+        &mut self,
+        ctx: &RequestContext,
+        name: &str,
+        arguments: Value,
+    ) -> std::result::Result<CallToolResult, String> {
+        if name == "scene_render" {
+            ctx.report_progress(0.25, Some(1.0), Some("preparing offscreen scene render"));
+        }
+        let raw = self
+            .call(&json!({ "name": name, "arguments": arguments }))
+            .map_err(|e| e.to_string())?;
+        if matches!(
+            name,
+            "scene_apply" | "scene_undo" | "scene_redo" | "scene_save"
+        ) {
+            ctx.notify_resource_updated("voxy://scene/document");
+        }
+        if name == "scene_render" {
+            ctx.report_progress(1.0, Some(1.0), Some("render ready"));
+        }
+        let content: Vec<ContentBlock> =
+            serde_json::from_value(raw["content"].clone()).map_err(|e| e.to_string())?;
+        Ok(CallToolResult {
+            content,
+            structured_content: raw.get("structuredContent").cloned(),
+            is_error: false,
+        })
+    }
+
+    fn list_resources(&mut self) -> Vec<ResourceDef> {
+        vec![ResourceDef {
+            uri: "voxy://scene/document".into(),
+            name: "scene-document".into(),
+            title: None,
+            description: Some(
+                "Current session SceneDocument, revision, dirty state, and hash.".into(),
+            ),
+            mime_type: Some("application/json".into()),
+            size: None,
+        }]
+    }
+
+    fn list_resource_templates(&self) -> Vec<ResourceTemplateDef> {
+        vec![ResourceTemplateDef {
+            uri_template: "voxy://scene/node/{node_id}".into(),
+            name: "scene-node".into(),
+            title: None,
+            description: Some("Single SceneObject by ObjectId.".into()),
+            mime_type: Some("application/json".into()),
+        }]
+    }
+
+    fn read_resource(
+        &mut self,
+        _ctx: &RequestContext,
+        uri: &str,
+    ) -> std::result::Result<Vec<ResourceContents>, RpcError> {
+        if uri == "voxy://scene/document" {
+            let doc = self
+                .state()
+                .map_err(|e| RpcError::invalid_params(e.to_string()))?;
+            return Ok(vec![ResourceContents::json(uri, &doc)]);
+        }
+        if let Some(node_id) = uri.strip_prefix("voxy://scene/node/") {
+            let obj = self
+                .history
+                .current()
+                .objects
+                .iter()
+                .find(|o| o.id.0 == node_id)
+                .ok_or_else(|| RpcError::resource_not_found(uri))?;
+            return Ok(vec![ResourceContents::json(
+                uri,
+                &serde_json::to_value(obj).unwrap_or(Value::Null),
+            )]);
+        }
+        Err(RpcError::resource_not_found(uri))
+    }
+
+    fn list_prompts(&self) -> Vec<PromptDef> {
+        vec![PromptDef {
+            name: "inspect_scene".into(),
+            title: Some("Inspect Voxy Scene".into()),
+            description: Some(
+                "Check current scene revision, nodes, and render PNG preview.".into(),
+            ),
+            arguments: vec![PromptArgument {
+                name: "node_id".into(),
+                description: Some("Optional focus ObjectId".into()),
+                required: false,
+            }],
+        }]
+    }
+
+    fn get_prompt(
+        &mut self,
+        _ctx: &RequestContext,
+        name: &str,
+        arguments: Value,
+    ) -> std::result::Result<GetPromptResult, RpcError> {
+        if name != "inspect_scene" {
+            return Err(RpcError::invalid_params(format!("unknown prompt: {name}")));
+        }
+        let node = arguments
+            .get("node_id")
+            .and_then(Value::as_str)
+            .unwrap_or("root");
+        Ok(GetPromptResult {
+            description: Some("Scene inspection prompt".into()),
+            messages: vec![PromptMessage {
+                role: "user".into(),
+                content: ContentBlock::Text {
+                    text: format!(
+                        "Call `scene_get` for the active revision, inspect node `voxy://scene/node/{node}`, and render a PNG via `scene_render`."
+                    ),
+                },
+            }],
+        })
+    }
+
+    fn complete(
+        &mut self,
+        _ctx: &RequestContext,
+        params: &CompleteParams,
+    ) -> std::result::Result<CompletionValues, RpcError> {
+        if params.argument.name == "node_id" {
+            let ids = self
+                .history
+                .current()
+                .objects
+                .iter()
+                .map(|o| o.id.0.clone());
+            return Ok(CompletionValues::from_candidates(
+                ids,
+                &params.argument.value,
+            ));
+        }
+        Ok(CompletionValues::default())
+    }
+}
+
+fn tools() -> Vec<ToolDef> {
+    let vector = |n| json!({"type":"array","items":{"type":"number"},"minItems":n,"maxItems":n});
+    let id = json!({"type":"string","minLength":1});
+    let op = |tag: &str, props: Value, required: Vec<&str>| {
+        let mut p = props.as_object().unwrap().clone();
+        p.insert("op".into(), json!({"const":tag}));
+        let mut req = vec!["op"];
+        req.extend(required);
+        json!({"type":"object","properties":p,"required":req,"additionalProperties":false})
+    };
+    let edits = json!({"type":"array","minItems":1,"maxItems":128,"items":{"oneOf":[
+        op("transform",json!({"node_id":id,"translation":vector(3),"rotation":vector(4),"scale":vector(3)}),vec!["node_id"]),
+        op("material",json!({"node_id":id,"tint":vector(4),"lit":{"type":"boolean"}}),vec!["node_id","tint","lit"]),
+        op("camera",json!({"node_id":id,"target":vector(3),"distance":{"type":"number","minimum":0.01,"maximum":10000},"yaw":{"type":"number"},"pitch":{"type":"number","minimum":-1.5,"maximum":1.5},"perspective":{"type":"boolean"}}),vec!["node_id","target","distance","yaw","pitch","perspective"]),
+        op("create",json!({"object":{"type":"object","description":"Native SceneObject: id,parent,name,active,translation,rotation,scale,components"}}),vec!["object"]),
+        op("remove",json!({"node_id":id}),vec!["node_id"]),
+        op("reparent",json!({"node_id":id,"parent":{"type":["string","null"]}}),vec!["node_id","parent"]),
+        op("active",json!({"node_id":id,"active":{"type":"boolean"}}),vec!["node_id","active"])
+    ]}});
+    let guard = json!({"type":"object","properties":{"expected_revision":{"type":"integer","minimum":0}},"required":["expected_revision"],"additionalProperties":false});
+    let ro = ToolAnnotations {
+        read_only_hint: Some(true),
+        destructive_hint: None,
+        idempotent_hint: None,
+        open_world_hint: None,
+    };
+    let mut tools = vec![
+        ToolDef::new(
+            "scene_get",
+            "Read session scene, revision, dirty state and scene hash. Does not imply application in a live editor.",
+            json!({"type":"object","properties":{},"additionalProperties":false}),
+        )
+        .with_annotations(ro.clone()),
+        ToolDef::new(
+            "scene_apply",
+            "Apply 1..128 scene edits atomically in session memory; validates hierarchy and components. remove removes subtree. Save explicitly.",
+            json!({"type":"object","properties":{"expected_revision":{"type":"integer","minimum":0},"edits":edits},"required":["expected_revision","edits"],"additionalProperties":false}),
+        ),
+    ];
+    for (name, description) in [
+        ("scene_undo", "Undo one atomic batch in memory."),
+        ("scene_redo", "Redo one batch in memory."),
+        (
+            "scene_save",
+            "Atomically save to the selected project's startup scene; refuse observed external changes.",
+        ),
+        (
+            "scene_render",
+            "Render current unsaved session scene to PNG through Voxy/Metal. Returns inline image, scene hash and local path. Local OBJ only; offscreen, no live-window claim.",
+        ),
+    ] {
+        let mut def = ToolDef::new(name, description, guard.clone());
+        if name == "scene_render" {
+            def = def.with_annotations(ro.clone());
+        }
+        tools.push(def);
+    }
+    tools
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct Fixture {
+        root: PathBuf,
+        server: Server,
+    }
+    impl Fixture {
+        fn new() -> Self {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let root = std::env::temp_dir()
+                .join(format!("voxy-scene-test-{}-{stamp}", std::process::id()));
+            fs::create_dir(&root).unwrap();
+            fs::write(root.join("project.voxy"),r#"{"version":1,"name":"MCP test","asset_manifest":"assets.json","startup_scene":"main.scene.json"}"#).unwrap();
+            fs::write(
+                root.join("assets.json"),
+                r#"{"version":1,"assets":[{"asset":"triangle","source":"triangle.obj"}]}"#,
+            )
+            .unwrap();
+            fs::write(
+                root.join("triangle.obj"),
+                "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+            )
+            .unwrap();
+            let scene = json!({"version":1,"objects":[{"id":"root","parent":null,"name":"root","active":true,"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],"components":{"editor.model.v1":"triangle"}}]});
+            fs::write(root.join("main.scene.json"), scene.to_string()).unwrap();
+            let server = Server::open(&root.join("project.voxy")).unwrap();
+            Self { root, server }
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+    #[test]
+    fn batch_failure_is_atomic_and_save_detects_external_edits() {
+        let mut f = Fixture::new();
+        let before = f.server.state().unwrap();
+        assert!(f.server.call(&json!({"name":"scene_apply","arguments":{"expected_revision":0,"edits":[{"op":"transform","node_id":"root","translation":[3,0,0]},{"op":"material","node_id":"root","tint":[2,0,0,1],"lit":true}]}})).is_err());
+        assert_eq!(before, f.server.state().unwrap());
+        f.server.call(&json!({"name":"scene_apply","arguments":{"expected_revision":0,"edits":[{"op":"material","node_id":"root","tint":[0.2,0.4,0.6,1],"lit":false}]}})).unwrap();
+        assert!(f.server.state().unwrap()["dirty"].as_bool().unwrap());
+        assert!(
+            f.server
+                .call(&json!({"name":"scene_save","arguments":{"expected_revision":0}}))
+                .is_err()
+        );
+        fs::write(&f.server.scene_path, b"externally edited").unwrap();
+        assert!(
+            f.server
+                .call(&json!({"name":"scene_save","arguments":{"expected_revision":1}}))
+                .is_err()
+        );
+        assert_eq!(
+            fs::read(&f.server.scene_path).unwrap(),
+            b"externally edited"
+        );
+    }
+    #[test]
+    fn undo_redo_and_cycle_rejection_use_native_history() {
+        let mut f = Fixture::new();
+        let initial = f.server.history.current().clone();
+        f.server.call(&json!({"name":"scene_apply","arguments":{"expected_revision":0,"edits":[{"op":"transform","node_id":"root","translation":[3,0,0]}]}})).unwrap();
+        f.server
+            .call(&json!({"name":"scene_undo","arguments":{"expected_revision":1}}))
+            .unwrap();
+        assert_eq!(&initial, f.server.history.current());
+        assert_eq!(f.server.revision, 2);
+        f.server
+            .call(&json!({"name":"scene_redo","arguments":{"expected_revision":2}}))
+            .unwrap();
+        let before = f.server.state().unwrap();
+        assert!(f.server.call(&json!({"name":"scene_apply","arguments":{"expected_revision":3,"edits":[{"op":"reparent","node_id":"root","parent":"root"}]}})).is_err());
+        assert_eq!(before, f.server.state().unwrap());
+        f.server
+            .call(&json!({"name":"scene_save","arguments":{"expected_revision":3}}))
+            .unwrap();
+        let reopened = Server::open(&f.root.join("project.voxy")).unwrap();
+        assert_eq!(reopened.history.current(), f.server.history.current());
+    }
+    #[test]
+    fn protocol_initialization_and_unknown_fields() {
+        let mut f = Fixture::new();
+        assert!(
+            f.server
+                .call(&json!({"name":"scene_get","arguments":{"unexpected":true}}))
+                .is_err()
+        );
+        assert!(f.server.call(&json!({"name":"scene_apply","arguments":{"expected_revision":0,"edits":[{"op":"camera","node_id":"root","target":[0,0,0],"distance":0,"yaw":0,"pitch":0,"perspective":true}]}})).is_err());
+
+        let server = Server::open(&f.root.join("project.voxy")).unwrap();
+        let router =
+            voxy_mcp::Router::new(std::sync::Arc::new(voxy_mcp::MutexMcpHandler::new(server)));
+        assert_eq!(
+            router.dispatch_sync(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}))["error"]["code"],
+            -32000
+        );
+        let _ = router.dispatch_sync(&json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}));
+        assert_eq!(
+            router.dispatch_sync(&json!({"jsonrpc":"2.0","id":3,"method":"tools/list"}))["result"]
+                ["tools"]
+                .as_array()
+                .unwrap()
+                .len(),
+            6
+        );
+        let _ = std::fs::remove_dir_all(&f.root);
+    }
 }

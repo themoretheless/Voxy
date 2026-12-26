@@ -6,7 +6,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-thiserror = "2"
+crc32fast = "1.5"
+thiserror.workspace = true
 voxy_core = { path = "../voxy_core" }
 voxy_world = { path = "../voxy_world" }
 

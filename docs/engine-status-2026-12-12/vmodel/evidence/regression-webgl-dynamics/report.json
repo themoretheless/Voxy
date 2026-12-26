@@ -1,0 +1,35 @@
+{
+  "wasm_sha256": "1e85c7dff28e7a9482f6882a510b100e506ee41bc9923e75520e74cc91aef0b8",
+  "bindings_sha256": "664985d4510474450a7d1866c234aa28cd1153b5fe99196d322da3c11f83db8a",
+  "loader_sha256": "96d1ee9642ecf4d88237412a69d635603ede757d152130266dd5f07fc2988df4",
+  "audio_sha256": "384c721bcad2e219efe1aea8ec8346d114fe6e39a6563acb55339b869084658d",
+  "page_sha256": "af275d4ff9d63ec157392196bb215818d8754fbc5535443c322ae00efb9b0f83",
+  "clock_sha256": "b9d29b722233604663b928bdc204c87b7b54185fc3bd14a524e2cec8ec1d10a8",
+  "selected": [
+    "webgl-dynamics-assembly"
+  ],
+  "results": {
+    "webgl-dynamics-assembly": {
+      "fixture": "assembly.vpak",
+      "sha256": "b6525a8f0a8fec9be5c86813aa52c97c09051a0b7e649f50a0166addf3eca930",
+      "backend": "webgl",
+      "browser": "Chrome/161.0.8219.4",
+      "passed": true,
+      "state_sha256": "68fa79e43cc68f78a77b60a20d150a1bea89d4595e2ffaa3cdb624cba9069cf6",
+      "captures": {
+        "frame.png": "f7bcf4d2e162cf3155f64b8cbc885f95dfe9dc707fb63b67dba1a1e89cfe3c9f",
+        "scaled.png": "ff08362c17af257f1970e3fe4d0cbba8a4c37eec732becedba5e59ef1ae1b0ee",
+        "start.png": "54790f3a6529a042178509ce8cb7f3da728bc44640e114c34c3d9cacfa6781a7"
+      }
+    }
+  },
+  "character_pairs": {},
+  "motion_pairs": {},
+  "touch_continuation": {
+    "runs": 0,
+    "samples": 0,
+    "desktop": false
+  },
+  "exact_pixels": false,
+  "passed": true
+}

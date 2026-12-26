@@ -63,6 +63,10 @@ fn local_f64_time_narrowing_preserves_same_time_translation_error_and_key_bounda
     );
 }
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn local_translation_sample_error_partition_and_held_channel_contract() {
     let rig = skeleton();
     let mut tracks = vec![JointTrack::default(); 2];
@@ -408,7 +412,7 @@ fn interrupted_fade_preserves_rotated_scaled_hierarchical_palette() {
         assert!(a.abs_diff_eq(*b, 2e-6));
     }
     let frame = animator.advance(&rig, 0.4).unwrap();
-    assert!(frame.skin_matrices.iter().all(|m| m.is_finite()));
+    assert!(frame.skin_matrices.iter().all(glam::Mat4::is_finite));
     assert!(animator.transition.is_none());
 }
 
@@ -901,6 +905,10 @@ fn mirrored_bind_transforms_keep_signed_scale_through_hierarchy_and_palette() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn signed_scale_channels_and_blends_reject_only_singular_samples() {
     let skeleton = skeleton();
     let tracks = vec![
@@ -1026,6 +1034,10 @@ fn hierarchy_and_inverse_bind_produce_skin_matrices() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn cubic_derivatives_use_segment_seconds_and_normalize_rotation() {
     let skeleton = skeleton();
     let end = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
@@ -1160,6 +1172,10 @@ fn cubic_derivatives_use_segment_seconds_and_normalize_rotation() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn invalid_cubic_pose_keeps_animator_clock_and_transition() {
     let skeleton = skeleton();
     let cubic = AnimationClip::new_with_tangents(
@@ -1329,6 +1345,10 @@ fn cubic_scale_overshoot_is_sampled_and_invalid_zero_scale_is_rejected() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn step_channels_hold_values_at_boundaries_without_changing_linear_channels() {
     let skeleton = skeleton();
     let rotation = Quat::from_rotation_z(1.2);
@@ -1753,6 +1773,7 @@ fn extracted_root_rotation_returns_to_bind_and_rebuilds_the_hierarchical_palette
         scale: Vec3::new(-2., 3., 4.),
     };
     let original = AnimatorFrame {
+        properties: Default::default(),
         skin_matrices: pose.skin_matrices(&rig).unwrap(),
         pose,
         root_motion: Vec3::new(0.1, 0.2, 0.3),
@@ -1845,6 +1866,7 @@ fn extraction_masks_selected_child_axes_and_preserves_other_channels() {
     };
     let original = pose.clone();
     let frame = AnimatorFrame {
+        properties: Default::default(),
         skin_matrices: pose.skin_matrices(&rig).unwrap(),
         pose,
         root_motion: Vec3::new(0.1, 0.2, 0.3),
@@ -2163,4 +2185,93 @@ fn finite_local_scales_cannot_publish_overflowing_global_matrices() {
     assert_eq!(checked_frame.pose, legacy_frame.pose);
     assert_eq!(checked_frame.skin_matrices, legacy_frame.skin_matrices);
     assert_eq!(checked_frame.root_motion, legacy_frame.root_motion);
+}
+
+#[test]
+fn fixed_fade_clock_preserves_accepted_prefixes_and_has_no_spurious_tail() {
+    let rig = skeleton();
+    let a = root_clip(&rig, 2.);
+    let b = root_clip(&rig, 4.);
+    let id = |c: &std::sync::Arc<AnimationClip>, _: Option<&std::sync::Arc<PropertyClip>>| {
+        Some(
+            if std::sync::Arc::ptr_eq(c, &a) {
+                "a"
+            } else {
+                "b"
+            }
+            .to_owned(),
+        )
+    };
+    let resolve = |key: &str| match key {
+        "a" => Some((a.clone(), None)),
+        "b" => Some((b.clone(), None)),
+        _ => None,
+    };
+    for (ticks, duration) in [(15, 0.25), (30, 0.5), (60, 1.)] {
+        let mut animator = Animator::new(a.clone());
+        animator.transition_to(b.clone(), duration).unwrap();
+        for i in 1..=ticks {
+            let plan = animator
+                .prepare_root_rigid_fade_wall(&rig, 1. / 60., [true; 3], 4096)
+                .unwrap()
+                .expect("incomplete fade");
+            assert_eq!(plan.fade_wall_seconds, 1. / 60.);
+            assert_eq!(plan.tail_wall_seconds, 0.);
+            animator.advance_wall(&rig, 1. / 60.).unwrap();
+            assert_eq!(animator.transition.is_some(), i < ticks);
+            if i == 7 {
+                let saved = animator.checkpoint(id, 65536).unwrap();
+                let bytes = serde_json::to_vec(&saved).unwrap();
+                let mut bad: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                assert!(bad["fade"]["elapsed_residual"].is_u64());
+                bad["fade"]["elapsed_residual"] = 0.1_f64.to_bits().into();
+                let bad: AnimatorCheckpoint = serde_json::from_value(bad).unwrap();
+                assert!(bad.prepare(&rig, resolve, 65536).is_err());
+                let restored: AnimatorCheckpoint = serde_json::from_slice(&bytes).unwrap();
+                animator = restored.prepare(&rig, resolve, 65536).unwrap();
+                assert_eq!(
+                    serde_json::to_vec(&animator.checkpoint(id, 65536).unwrap()).unwrap(),
+                    bytes
+                );
+            }
+        }
+    }
+    // A genuinely shorter prefix, even one representable value below the
+    // duration, still owns a live source. A rejected tick must not retire it.
+    let mut animator = Animator::new(a.clone());
+    animator.transition_to(b.clone(), 0.25).unwrap();
+    let before = 0.25_f64.next_down();
+    animator.advance_wall(&rig, before).unwrap();
+    assert!(animator.transition.is_some());
+    assert!(animator.advance_wall(&rig, f64::NAN).is_err());
+    assert_eq!(animator.transition.as_ref().unwrap().elapsed, before);
+    animator.advance_wall(&rig, 0.25 - before).unwrap();
+    assert!(animator.transition.is_none());
+}
+
+#[test]
+fn sampled_rotation_words_are_portable_in_either_hemisphere() {
+    // Uniform motion toward the normalized vector (0, 0.6f, 0, 0.8f).
+    // Reference angle is weight * atan2(0.6f, 0.8f), rounded at publication.
+    let q = Quat::from_xyzw(0., 0.6, 0., 0.8);
+    for endpoint in [q, -q] {
+        let keys = [
+            QuatKey {
+                time: 0.,
+                value: Quat::IDENTITY,
+            },
+            QuatKey {
+                time: 1.,
+                value: endpoint,
+            },
+        ];
+        for (weight, words) in [
+            (0.375, [0, 0x3e74_b693, 0, 0x3f78_9519]),
+            (0.25, [0, 0x3e24_06d1, 0, 0x3f7c_b1c3]),
+            (0.73, [0, 0x3ee7_c42d, 0, 0x3f64_4511]),
+        ] {
+            let sample = sample_quat(&keys, weight, Quat::IDENTITY, Interpolation::Linear, &[]);
+            assert_eq!(sample.to_array().map(f32::to_bits), words);
+        }
+    }
 }

@@ -1,33 +1,55 @@
 [package]
 name = "voxy_editor"
+default-run = "voxy_editor"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["project-browser", "remote-sessions"]
+remote-sessions = ["dep:rustls"]
+project-browser = ["dep:egui", "dep:egui-wgpu", "dep:egui-winit", "dep:rfd"]
+
 [dependencies]
+base64 = "0.22"
+voxy_part = { path = "../voxy_part" }
 voxy_model = { path = "../voxy_model" }
-thiserror = "2"
+voxy_model_runtime = { path = "../voxy_model_runtime" }
+thiserror.workspace = true
 physics = { path = "../physics" }
 voxy_animation = { path = "../voxy_animation" }
 getrandom = "0.3.4"
+rustls = { optional = true, version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 voxy_audio_device = { path = "../voxy_audio_device" }
 voxy_audio = { path = "../voxy_audio" }
-blake3 = "1.8"
-serde = { version = "1.0", features = ["derive"] }
-gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
+blake3.workspace = true
+serde.workspace = true
+gltf = { workspace = true, features = ["utils", "names"] }
 voxy_gameplay = { path = "../voxy_gameplay" }
+voxy_gamepad = { path = "../voxy_gamepad" }
 voxy_input = { path = "../voxy_input" }
-glam = { version = "0.33.6", features = ["serde"] }
-serde_json = "1.0"
-pollster = "1.0.1"
+glam = { workspace = true, features = ["serde"] }
+serde_json.workspace = true
+pollster.workspace = true
 voxy_text = { path = "../voxy_text" }
 voxy_ui = { path = "../voxy_ui" }
 voxy_assets = { path = "../voxy_assets" }
+accesskit.workspace = true
+voxy_player = { path = "../voxy_player", features = ["desktop-input"] }
+voxy_mcp = { path = "../voxy_mcp" }
+voxy_presentation = { path = "../voxy_presentation" }
 voxy_scene = { path = "../voxy_scene" }
 voxy_render = { path = "../voxy_render" }
-winit = "0.30.13"
-wgpu = "30.0.1"
+voxy_runtime = { path = "../voxy_runtime" }
+image = { workspace = true, features = ["png"] }
+winit.workspace = true
+wgpu.workspace = true
+arboard = { version = "3.7", default-features = false }
+egui = { version = "0.36.2", optional = true }
+egui-wgpu = { version = "0.36.2", optional = true, default-features = false, features = ["winit"] }
+egui-winit = { version = "0.36.2", optional = true, default-features = false, features = ["arboard", "bytemuck"] }
+rfd = { version = "0.17.2", optional = true }
 
 [dev-dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png"] }

@@ -1,0 +1,588 @@
+{
+  "passed": true,
+  "browser": {
+    "executable": "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+    "version": "Chrome/161.0.8219.4"
+  },
+  "runtime": {
+    "wasm_sha256": "1e85c7dff28e7a9482f6882a510b100e506ee41bc9923e75520e74cc91aef0b8",
+    "bindings_sha256": "664985d4510474450a7d1866c234aa28cd1153b5fe99196d322da3c11f83db8a",
+    "loader_sha256": "96d1ee9642ecf4d88237412a69d635603ede757d152130266dd5f07fc2988df4",
+    "audio_sha256": "384c721bcad2e219efe1aea8ec8346d114fe6e39a6563acb55339b869084658d",
+    "page_sha256": "af275d4ff9d63ec157392196bb215818d8754fbc5535443c322ae00efb9b0f83",
+    "clock_sha256": "b9d29b722233604663b928bdc204c87b7b54185fc3bd14a524e2cec8ec1d10a8"
+  },
+  "fixture": {
+    "path": "/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/vmodel/parts/browser-model-parts.vpak",
+    "bytes": 19069,
+    "sha256": "c52827f04ad83f6c6f25acb0e29bd2eff7e001e83bd2dd5a896b3cbbf3e66634",
+    "verified_entries": [
+      "project.voxy",
+      "assets.json",
+      "main.scene.json",
+      "model.vmodel",
+      "base.glb",
+      "proof.lod"
+    ]
+  },
+  "results": {
+    "webgpu": {
+      "passed": true,
+      "backend": "BrowserWebGpu",
+      "browser_version": "Chrome/161.0.8219.4",
+      "lod": {
+        "policy": {
+          "target_pixels": 1.0,
+          "hysteresis": 0.15
+        },
+        "near_coarse_error_px": 3.539417186307139,
+        "far_coarse_error_px": 0.4846507693682946,
+        "instances": [
+          "whole-far",
+          "whole-near"
+        ]
+      },
+      "parts": [
+        {
+          "id": "container-empty",
+          "model": "mesh",
+          "node": 4294967295
+        },
+        {
+          "id": "hier-left",
+          "model": "mesh",
+          "node": 1
+        },
+        {
+          "id": "hier-right",
+          "model": "mesh",
+          "node": 2
+        },
+        {
+          "id": "hierarchy",
+          "model": "mesh",
+          "node": 4294967295
+        },
+        {
+          "id": "part-direct",
+          "model": "mesh",
+          "node": 2
+        },
+        {
+          "id": "part-raw",
+          "model": "raw",
+          "node": 1
+        }
+      ],
+      "regions": {
+        "part-direct": {
+          "rect": [
+            1022,
+            224,
+            1135,
+            338
+          ],
+          "red": 0,
+          "green": 11236
+        },
+        "part-raw": {
+          "rect": [
+            144,
+            489,
+            257,
+            602
+          ],
+          "red": 11253,
+          "green": 0
+        },
+        "hier-left": {
+          "rect": [
+            560,
+            534,
+            674,
+            648
+          ],
+          "red": 11236,
+          "green": 0
+        },
+        "hier-right": {
+          "rect": [
+            832,
+            534,
+            946,
+            648
+          ],
+          "red": 0,
+          "green": 11236
+        },
+        "container-empty": {
+          "rect": [
+            738,
+            122,
+            904,
+            213
+          ],
+          "red": 0,
+          "green": 0
+        }
+      },
+      "state": {
+        "package": "browser-model-parts.vpak",
+        "status": "browser-model-parts.vpak",
+        "backend": "BrowserWebGpu",
+        "ticks": 11,
+        "cameraTarget": [
+          0,
+          0,
+          0
+        ],
+        "objectIds": [
+          "camera",
+          "container-empty",
+          "hier-left",
+          "hier-right",
+          "hierarchy",
+          "part-direct",
+          "part-raw",
+          "sun",
+          "whole-far",
+          "whole-near"
+        ],
+        "parts": [
+          {
+            "id": "container-empty",
+            "model": "mesh",
+            "node": 4294967295
+          },
+          {
+            "id": "hier-left",
+            "model": "mesh",
+            "node": 1
+          },
+          {
+            "id": "hier-right",
+            "model": "mesh",
+            "node": 2
+          },
+          {
+            "id": "hierarchy",
+            "model": "mesh",
+            "node": 4294967295
+          },
+          {
+            "id": "part-direct",
+            "model": "mesh",
+            "node": 2
+          },
+          {
+            "id": "part-raw",
+            "model": "raw",
+            "node": 1
+          }
+        ],
+        "wholeModels": [
+          {
+            "id": "whole-far",
+            "model": "mesh"
+          },
+          {
+            "id": "whole-near",
+            "model": "mesh"
+          }
+        ],
+        "lod": {
+          "instances": [
+            {
+              "asset": "mesh",
+              "desired": 1,
+              "level_errors_px": [
+                0,
+                0.4846507693682946
+              ],
+              "object": "whole-far",
+              "resident": [
+                true,
+                true
+              ],
+              "selected": 1
+            },
+            {
+              "asset": "mesh",
+              "desired": 0,
+              "level_errors_px": [
+                0,
+                3.539417186307139
+              ],
+              "object": "whole-near",
+              "resident": [
+                true,
+                true
+              ],
+              "selected": 0
+            }
+          ],
+          "policy": {
+            "hysteresis": 0.15,
+            "target_pixels": 1
+          }
+        },
+        "canvas": {
+          "backingWidth": 1280,
+          "backingHeight": 699,
+          "cssWidth": 1280,
+          "cssHeight": 699,
+          "devicePixelRatio": 1
+        },
+        "capture": "capture.png"
+      },
+      "capture": {
+        "sha256": "c016c07e94aea59c8bce8e91cb270c64dd2530af19283b395a8209d13d2ff5d8",
+        "bytes": 4342,
+        "path": "webgpu/capture.png",
+        "width": 1280,
+        "height": 699,
+        "red_pixels": 116065,
+        "green_pixels": 116048,
+        "red_components": [
+          {
+            "pixels": 91506,
+            "x": 50,
+            "y": 107,
+            "width": 302,
+            "height": 303
+          },
+          {
+            "pixels": 11253,
+            "x": 148,
+            "y": 493,
+            "width": 106,
+            "height": 107
+          },
+          {
+            "pixels": 11236,
+            "x": 564,
+            "y": 539,
+            "width": 106,
+            "height": 106
+          },
+          {
+            "pixels": 2070,
+            "x": 1031,
+            "y": 130,
+            "width": 46,
+            "height": 45
+          }
+        ],
+        "green_components": [
+          {
+            "pixels": 91506,
+            "x": 383,
+            "y": 107,
+            "width": 302,
+            "height": 303
+          },
+          {
+            "pixels": 11236,
+            "x": 1026,
+            "y": 228,
+            "width": 106,
+            "height": 106
+          },
+          {
+            "pixels": 11236,
+            "x": 837,
+            "y": 539,
+            "width": 106,
+            "height": 106
+          },
+          {
+            "pixels": 2070,
+            "x": 1081,
+            "y": 130,
+            "width": 46,
+            "height": 45
+          }
+        ]
+      }
+    },
+    "webgl": {
+      "passed": true,
+      "backend": "Gl",
+      "browser_version": "Chrome/161.0.8219.4",
+      "lod": {
+        "policy": {
+          "target_pixels": 1.0,
+          "hysteresis": 0.15
+        },
+        "near_coarse_error_px": 3.539417186307139,
+        "far_coarse_error_px": 0.4846507693682946,
+        "instances": [
+          "whole-far",
+          "whole-near"
+        ]
+      },
+      "parts": [
+        {
+          "id": "container-empty",
+          "model": "mesh",
+          "node": 4294967295
+        },
+        {
+          "id": "hier-left",
+          "model": "mesh",
+          "node": 1
+        },
+        {
+          "id": "hier-right",
+          "model": "mesh",
+          "node": 2
+        },
+        {
+          "id": "hierarchy",
+          "model": "mesh",
+          "node": 4294967295
+        },
+        {
+          "id": "part-direct",
+          "model": "mesh",
+          "node": 2
+        },
+        {
+          "id": "part-raw",
+          "model": "raw",
+          "node": 1
+        }
+      ],
+      "regions": {
+        "part-direct": {
+          "rect": [
+            1022,
+            224,
+            1135,
+            338
+          ],
+          "red": 0,
+          "green": 11236
+        },
+        "part-raw": {
+          "rect": [
+            144,
+            489,
+            257,
+            602
+          ],
+          "red": 11253,
+          "green": 0
+        },
+        "hier-left": {
+          "rect": [
+            560,
+            534,
+            674,
+            648
+          ],
+          "red": 11236,
+          "green": 0
+        },
+        "hier-right": {
+          "rect": [
+            832,
+            534,
+            946,
+            648
+          ],
+          "red": 0,
+          "green": 11236
+        },
+        "container-empty": {
+          "rect": [
+            738,
+            122,
+            904,
+            213
+          ],
+          "red": 0,
+          "green": 0
+        }
+      },
+      "state": {
+        "package": "browser-model-parts.vpak",
+        "status": "browser-model-parts.vpak",
+        "backend": "Gl",
+        "ticks": 11,
+        "cameraTarget": [
+          0,
+          0,
+          0
+        ],
+        "objectIds": [
+          "camera",
+          "container-empty",
+          "hier-left",
+          "hier-right",
+          "hierarchy",
+          "part-direct",
+          "part-raw",
+          "sun",
+          "whole-far",
+          "whole-near"
+        ],
+        "parts": [
+          {
+            "id": "container-empty",
+            "model": "mesh",
+            "node": 4294967295
+          },
+          {
+            "id": "hier-left",
+            "model": "mesh",
+            "node": 1
+          },
+          {
+            "id": "hier-right",
+            "model": "mesh",
+            "node": 2
+          },
+          {
+            "id": "hierarchy",
+            "model": "mesh",
+            "node": 4294967295
+          },
+          {
+            "id": "part-direct",
+            "model": "mesh",
+            "node": 2
+          },
+          {
+            "id": "part-raw",
+            "model": "raw",
+            "node": 1
+          }
+        ],
+        "wholeModels": [
+          {
+            "id": "whole-far",
+            "model": "mesh"
+          },
+          {
+            "id": "whole-near",
+            "model": "mesh"
+          }
+        ],
+        "lod": {
+          "instances": [
+            {
+              "asset": "mesh",
+              "desired": 1,
+              "level_errors_px": [
+                0,
+                0.4846507693682946
+              ],
+              "object": "whole-far",
+              "resident": [
+                true,
+                true
+              ],
+              "selected": 1
+            },
+            {
+              "asset": "mesh",
+              "desired": 0,
+              "level_errors_px": [
+                0,
+                3.539417186307139
+              ],
+              "object": "whole-near",
+              "resident": [
+                true,
+                true
+              ],
+              "selected": 0
+            }
+          ],
+          "policy": {
+            "hysteresis": 0.15,
+            "target_pixels": 1
+          }
+        },
+        "canvas": {
+          "backingWidth": 1280,
+          "backingHeight": 699,
+          "cssWidth": 1280,
+          "cssHeight": 699,
+          "devicePixelRatio": 1
+        },
+        "capture": "capture.png"
+      },
+      "capture": {
+        "sha256": "c016c07e94aea59c8bce8e91cb270c64dd2530af19283b395a8209d13d2ff5d8",
+        "bytes": 4342,
+        "path": "webgl/capture.png",
+        "width": 1280,
+        "height": 699,
+        "red_pixels": 116065,
+        "green_pixels": 116048,
+        "red_components": [
+          {
+            "pixels": 91506,
+            "x": 50,
+            "y": 107,
+            "width": 302,
+            "height": 303
+          },
+          {
+            "pixels": 11253,
+            "x": 148,
+            "y": 493,
+            "width": 106,
+            "height": 107
+          },
+          {
+            "pixels": 11236,
+            "x": 564,
+            "y": 539,
+            "width": 106,
+            "height": 106
+          },
+          {
+            "pixels": 2070,
+            "x": 1031,
+            "y": 130,
+            "width": 46,
+            "height": 45
+          }
+        ],
+        "green_components": [
+          {
+            "pixels": 91506,
+            "x": 383,
+            "y": 107,
+            "width": 302,
+            "height": 303
+          },
+          {
+            "pixels": 11236,
+            "x": 1026,
+            "y": 228,
+            "width": 106,
+            "height": 106
+          },
+          {
+            "pixels": 11236,
+            "x": 837,
+            "y": 539,
+            "width": 106,
+            "height": 106
+          },
+          {
+            "pixels": 2070,
+            "x": 1081,
+            "y": 130,
+            "width": 46,
+            "height": 45
+          }
+        ]
+      }
+    }
+  }
+}

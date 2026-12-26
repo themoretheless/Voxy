@@ -1,0 +1,6 @@
+# command: python3 tools/check_engine_boundaries.py
+# cwd: /Users/themoretheless/Documents/Sources/voxy
+# utc: 2026-12-17T00:19:14Z
+# git head: d20f6f2ba855410108242332782db7bf3f7ba801 (dirty=809)
+
+Engine boundaries passed: 11 owners, 47 packages; production transitive dependencies checked.

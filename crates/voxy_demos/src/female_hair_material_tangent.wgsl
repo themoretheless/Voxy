@@ -1,5 +1,6 @@
 // Explicit solved material director; independent tangent stream following TressFX data flow.
-// Existing two-lobe lighting model is retained; this is not full Marschner shading.
+// Uses the same shared physically based fibre BSDF (`hair_bsdf.wgsl`) as the
+// geometric-tangent material; only the strand tangent source differs.
 struct Transform { mvp: mat4x4<f32>, previous_mvp: mat4x4<f32>, camera: vec4<f32> }
 @group(0) @binding(0) var<uniform> transform: Transform;
 struct Output {
@@ -30,19 +31,6 @@ fn unit(v: vec3<f32>) -> vec3<f32> { return v * inverseSqrt(max(dot(v,v),1e-12))
  let t = unit(select(fallback,in.tangent,dot(in.tangent,in.tangent)>1e-12));
  let l = unit(vec3<f32>(-0.4,0.7,0.6));
  let v = unit(in.to_camera);
- let h = unit(l+v);
- let primary = unit(t+n*0.12);
- let secondary = unit(t-n*0.22);
- let primary_dot = dot(primary,h);
- let p = max(0.0,1.0-primary_dot*primary_dot);
- let p2=p*p; let p4=p2*p2; let p8=p4*p4; let p16=p8*p8; let p32=p16*p16;
- let secondary_dot = dot(secondary,h);
- let s = max(0.0,1.0-secondary_dot*secondary_dot);
- let s2=s*s; let s4=s2*s2; let s8=s4*s4;
- let light_dot = dot(t,l);
- let diffuse = sqrt(max(0.0,1.0-light_dot*light_dot));
- let facing = max(dot(n,l),0.0);
- let specular = (vec3<f32>(0.12)*(p32*p2*p)
-  +vec3<f32>(0.065,0.035,0.018)*(s8*s4))*facing;
- return vec4<f32>(in.color.rgb*(0.28+0.72*diffuse)+specular,in.color.a);
+ let radiance = hair_shade(t,n,l,v,in.color.rgb,in.color.a,in.arc);
+ return vec4<f32>(radiance,1.0);
 }

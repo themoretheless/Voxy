@@ -50,7 +50,7 @@ impl Animator {
         let Some(snapshot) = &transition.source_pose else {
             return Ok(None);
         };
-        let active = dt.min((transition.duration - transition.elapsed).max(0.));
+        let active = transition.progress(dt).active;
         Ok(Some(FrozenSourceTick {
             snapshot,
             active_tick_fraction: if dt == 0. { 0. } else { active / dt },
@@ -79,7 +79,7 @@ impl Animator {
         if transition.source_pose.is_some() {
             return Ok(None);
         }
-        let active = dt.min((transition.duration - transition.elapsed).max(0.));
+        let active = transition.progress(dt).active;
         let duration = f64::from(transition.source.duration);
         let start = transition.source.phase(transition.source_time);
         let end = start + active * f64::from(self.speed);

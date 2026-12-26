@@ -3,24 +3,25 @@
 pub mod resident_body;
 use crate::DemoError;
 use glam::Vec3;
-use physics::secondary_motion::{Config as SecondaryConfig, ContactPlane, SecondaryMotion};
+use physics_bio::secondary_motion::{Config as SecondaryConfig, ContactPlane, SecondaryMotion};
+mod hair_controls;
+pub(crate) mod secondary_eyes;
 #[path = "skin_light_diffusion.rs"]
 mod skin_light_diffusion;
 #[path = "surface_normals.rs"]
 mod surface_normals;
-use physics::skin::{
+#[cfg(test)]
+#[path = "surface_normals_profile.rs"]
+mod surface_normals_profile;
+use crate::model_presentation as presentation_receipts;
+use crate::{tissue_diagnostics, view_settings};
+use physics_bio::skin::{
     Attachment, ContactScene, ContactSphere, Skin, SkinEmbedding, SkinMaterial, SolverConfig,
     SurfaceBinding,
 };
+use presentation_receipts::record as presentation_record;
 use std::collections::HashMap;
 use voxy_render::{ObjAsset, ObjLimits, SceneMesh, SceneVertex};
-#[path = "model_presentation.rs"]
-mod presentation_receipts;
-#[path = "tissue_diagnostics.rs"]
-mod tissue_diagnostics;
-#[path = "view_settings.rs"]
-mod view_settings;
-use presentation_receipts::record as presentation_record;
 const BODY: &str =
     include_str!("../../../assets/characters/blender-female/prepared/body-forehead-refined.obj");
 #[derive(Debug, PartialEq)]
@@ -54,6 +55,7 @@ pub struct FemaleDemo {
     pub surface_diffusion_enabled: bool,
     pub resident_surface_light: bool,
     transmission_cache: std::cell::RefCell<crate::female_transmission::Cache>,
+    relief_cache: std::cell::RefCell<crate::female_complexion::ReliefCache>,
     surface_light_guess: std::cell::RefCell<Option<Vec<[f64; 3]>>>,
     surface_light_input: std::cell::RefCell<Option<SurfaceLightInput>>,
     surface_light_normals: std::cell::RefCell<Vec<[f32; 3]>>,
@@ -64,6 +66,7 @@ pub struct FemaleDemo {
     body_vertices: usize,
     normals: Vec<Vec3>,
     prepared_normals: surface_normals::PreparedNormals,
+    film_normal_selection: surface_normals::NormalSelection,
     embedding: SkinEmbedding,
     skin_rig: crate::female_rig::FemaleRig,
     targets: Vec<[f64; 3]>,
@@ -93,10 +96,14 @@ pub struct FemaleDemo {
     parameter_revision: Option<std::time::SystemTime>,
     film_revision: Option<std::time::SystemTime>,
     view_revision: Option<std::time::SystemTime>,
+    last_hot_reload_poll: Option<std::time::Instant>,
     last_presentation_receipt: Option<std::time::Instant>,
     pub face_parameters: crate::face_parameters::FaceParameters,
     pub face_parameter_file: Option<std::path::PathBuf>,
     face_parameter_revision: Option<std::time::SystemTime>,
+    pub hair_parameters: crate::hair_parameters::HairParameters,
+    pub hair_parameter_file: Option<std::path::PathBuf>,
+    hair_parameter_revision: Option<std::time::SystemTime>,
     pub body_parameters: crate::body_parameters::BodyParameters,
     cold_response: Option<crate::body_parameters::ColdResponse>,
     pub secondary_only: bool,
@@ -104,6 +111,11 @@ pub struct FemaleDemo {
     last_pelvic_vertex_range: std::cell::Cell<[usize; 2]>,
     pub rig_pose_only: bool,
     pub animation_only: bool,
+    /// Opt-in: when `animation_only` + authored grounded gait (walk/jog/...)
+    /// are active, step the hair solver once per `advance` against the freshly
+    /// published gait pose (roots follow the head; collider uses the posed
+    /// body). Default `false` keeps skeleton-preview callers hair-free.
+    pub gait_hair_physics: bool,
     grounded_playback: Option<crate::humanoid_locomotion::GroundedPlayback>,
     physical_stance: Option<crate::female_physical_stance::PhysicalStance>,
     regions: Vec<crate::volume_regions::Region>,
@@ -397,6 +409,10 @@ impl FemaleDemo {
         model.simulate_hair = false;
         Ok(model)
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn from_assets(
         body_source: &str,
         eyes: [&str; 2],
@@ -575,15 +591,17 @@ impl FemaleDemo {
         let regions = crate::volume_regions::Region::build(&vertices[..body_vertices])?;
         let features =
             crate::female_features::FaceFeatures::new(&vertices[..body_vertices], &indices);
-        let pelvic =
-            crate::female_pelvic::PelvicAnatomy::new(&vertices[..body_vertices], &indices);
+        let pelvic = crate::female_pelvic::PelvicAnatomy::new(&vertices[..body_vertices], &indices);
         let lid_contour = (std::env::var("VOXY_EXPERIMENTAL_LID_CONTOUR").as_deref() != Ok("0"))
             .then(|| crate::female_face::LidContour::new(&vertices[..body_vertices], &indices));
         let lip_triangles = crate::female_features::open_mouth_surface(&vertices, &mut indices);
         eprintln!("Facial render mouth opening: {lip_triangles} seal triangles");
         let prepared_normals = surface_normals::PreparedNormals::new(&vertices, &indices);
+        let film_normal_selection =
+            prepared_normals.prepare_selection(vertices.len(), pelvic.body_recess_indices());
         Ok(Self {
             prepared_normals,
+            film_normal_selection,
             grasp_mesh: None,
             grasp_cache: std::collections::HashMap::new(),
             grasp_normals: Vec::new(),
@@ -599,6 +617,7 @@ impl FemaleDemo {
             surface_diffusion_enabled: true,
             resident_surface_light: false,
             transmission_cache: Default::default(),
+            relief_cache: Default::default(),
             surface_light_guess: Default::default(),
             surface_light_input: Default::default(),
             surface_light_normals: Default::default(),
@@ -636,17 +655,22 @@ impl FemaleDemo {
             parameter_revision: None,
             film_revision: None,
             view_revision: None,
+            last_hot_reload_poll: None,
             last_presentation_receipt: None,
             body_parameters: Default::default(),
             cold_response: None,
             face_parameters: Default::default(),
             face_parameter_file: None,
             face_parameter_revision: None,
+            hair_parameters: Default::default(),
+            hair_parameter_file: None,
+            hair_parameter_revision: None,
             secondary_only: false,
             gpu_secondary_fast: false,
             last_pelvic_vertex_range: std::cell::Cell::new([0, 0]),
             rig_pose_only: false,
             animation_only: false,
+            gait_hair_physics: false,
             grounded_playback: None,
             physical_stance: None,
             secondary: std::array::from_fn(|i| {
@@ -663,96 +687,10 @@ impl FemaleDemo {
             max_displacement: 0.0,
         })
     }
-    pub fn record_presentation(&mut self, frame: u64, size: [u32; 2]) {
-        let Some(path) = &self.parameter_file else {
-            return;
-        };
-        if let Some(id) = presentation_receipts::pending_film_state(path)
-            && let Err(error) = presentation_receipts::publish_film_state(
-                path,
-                &id,
-                &self.body_parameters.to_json(),
-                self.time,
-                frame,
-                self.film
-                    .as_ref()
-                    .map(super::surface_film_preview::FilmPreview::state_snapshot),
-            )
-        {
-            eprintln!("Film state capture failed: {error}");
-        }
-        if self
-            .last_presentation_receipt
-            .is_some_and(|t| t.elapsed().as_secs_f64() < 0.5)
-        {
-            return;
-        }
-        if let Err(error) = presentation_record(
-            path,
-            &self.body_parameters.to_json(),
-            self.time,
-            frame,
-            size,
-            &serde_json::json!({"view":{"mode":if self.show_strain {"strain"} else if self.show_skin {"displacement"} else {"material"}},"skinShell":tissue_diagnostics::measurements(&self.skin,!self.animation_only),"fluid":self.film.as_ref().map(super::surface_film_preview::FilmPreview::measurements),
-                "tissueCageVolumesM3":self.regions.iter().map(super::volume_regions::Region::volume_m3).collect::<Vec<_>>(),
-                "tissueCageMassesKg":self.regions.iter().map(super::volume_regions::Region::mass_kg).collect::<Vec<_>>(),
-                "secondaryDynamics": {
-                    "enabled":self.secondary_only && !self.animation_only,
-                    "authoredJump":self.rig.authored_jump_source().is_some(),
-                    "authoredGait":self.rig.authored_gait_source().map(|(_,clip)|format!("{clip:?}")),
-                    "steps":self.steps,
-                    "rootDisplacementM":self.root_bob(self.time),
-                    "regionLocalDisplacementsM":self.regions.iter().map(|r| r.maximum_local_displacement(self.root_bob(self.time))).collect::<Vec<_>>(),
-                    "peakLocalDisplacementM":self.max_displacement
-                },
-                "tissueCageReferenceDensityKgM3":1000.,
-                "tissueCageOrder":["leftBreast","rightBreast","leftButtock","rightButtock","abdomen"],
-                "anatomicalVolumeMeasurement":false,
-                "coldResponse":{"enabled":self.cold_response.is_some(),
-                    "target":self.body_parameters.nipple_cold_response,
-                    "current":self.render_body_parameters().nipple_cold_response,
-                    "solverCoupled":false}}),
-        ) {
-            eprintln!("Presentation receipt write failed: {error}");
-        }
-        self.last_presentation_receipt = Some(std::time::Instant::now());
-    }
-    /// Enable visual response dynamics without rebasing the tissue solver per frame.
-    /// The saved body response remains the stimulus target, not the current response.
-    pub fn enable_cold_response(
-        &mut self,
-        initial: f64,
-        onset: f64,
-        recovery: f64,
-    ) -> Result<(), &'static str> {
-        self.cold_response = Some(crate::body_parameters::ColdResponse::new(
-            initial,
-            f64::from(self.body_parameters.nipple_cold_response),
-            onset,
-            recovery,
-        )?);
-        Ok(())
-    }
-    fn advance_cold_response(&mut self, dt: f64) -> Result<(), &'static str> {
-        self.cold_response = self.prepare_cold_response(dt)?;
-        Ok(())
-    }
-    fn prepare_cold_response(
-        &self,
-        dt: f64,
-    ) -> Result<Option<crate::body_parameters::ColdResponse>, &'static str> {
-        let mut next = self.cold_response;
-        if let Some(response) = &mut next {
-            response.set_target(f64::from(self.body_parameters.nipple_cold_response))?;
-            response.advance(dt)?;
-        }
-        Ok(next)
-    }
-    fn render_body_parameters(&self) -> crate::body_parameters::BodyParameters {
-        self.cold_response.map_or(self.body_parameters, |state| {
-            state.apply(self.body_parameters)
-        })
-    }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn set_body_parameters(
         &mut self,
         parameters: crate::body_parameters::BodyParameters,
@@ -830,13 +768,23 @@ impl FemaleDemo {
                     )?
                 });
             }
-            replacement.parameter_file = self.parameter_file.clone();
+            replacement.parameter_file.clone_from(&self.parameter_file);
             replacement.parameter_revision = self.parameter_revision;
             replacement.film_revision = self.film_revision;
             replacement.view_revision = self.view_revision;
-            replacement.face_parameter_file = self.face_parameter_file.clone();
+            replacement.last_hot_reload_poll = self.last_hot_reload_poll;
+            replacement
+                .face_parameter_file
+                .clone_from(&self.face_parameter_file);
             replacement.face_parameter_revision = self.face_parameter_revision;
             replacement.face_parameters = self.face_parameters.clone();
+            replacement
+                .hair_parameter_file
+                .clone_from(&self.hair_parameter_file);
+            replacement.hair_parameter_revision = self.hair_parameter_revision;
+            replacement
+                .rebuild_hair(self.hair_parameters.clone())
+                .map_err(|_| "cannot rebuild requested hairstyle on replacement model")?;
             replacement.show_skin = self.show_skin;
             replacement.show_strain = self.show_strain;
             replacement.show_complexion = self.show_complexion;
@@ -857,22 +805,23 @@ impl FemaleDemo {
                 let mesh = replacement
                     .mesh()
                     .map_err(|_| "invalid replacement fluid substrate")?;
-                replacement
-                    .film
-                    .as_mut()
-                    .unwrap()
-                    .update_substrate(mesh.vertices())?;
+                if let Some(film) = replacement.film.as_mut() {
+                    film.update_substrate(mesh.vertices())?;
+                }
             }
             *self = replacement;
             return Ok(());
         }
         let body_indices = &self.body_collision_indices;
         parameters.surface_quality(&self.vertices[..self.body_vertices], body_indices)?;
-        let hair = crate::female_hair::FemaleHair::new_parameterized(
-            &self.vertices[..self.body_vertices],
-            body_indices,
-            parameters,
-        )?;
+        let hair =
+            crate::female_hair::FemaleHair::new_parameterized_with_groom_and_hair_parameters(
+                &self.vertices[..self.body_vertices],
+                body_indices,
+                parameters,
+                false,
+                self.hair_parameters.clone(),
+            )?;
         let regions = crate::volume_regions::Region::build_parameterized(
             &self.vertices[..self.body_vertices],
             parameters,
@@ -956,67 +905,6 @@ impl FemaleDemo {
         )?);
         Ok(())
     }
-    fn advance_hair(&mut self, h: f64, time: f64, head: glam::Mat4) -> Result<(), &'static str> {
-        if !self.simulate_hair {
-            return Ok(());
-        }
-        let posed = self.hair_collider_pose(time);
-        self.hair
-            .advance(h, time, head, &posed[..self.body_vertices])
-    }
-    fn hair_collider_pose(&self, time: f64) -> Vec<SceneVertex> {
-        let mut posed = self.vertices.clone();
-        if self.secondary_only {
-            if !self.animation_only {
-                self.rig.deform_jump(&mut posed, time);
-            }
-        } else {
-            self.rig.deform(&mut posed, time as f32);
-        }
-        let bob = self.root_bob(time);
-        for v in &mut posed {
-            v.position[1] += bob as f32;
-        }
-        self.body_parameters.apply(&mut posed);
-        posed
-    }
-    fn hair_head_matrix(&self, time: f64) -> glam::Mat4 {
-        if let Some(stance) = &self.physical_stance {
-            return glam::Mat4::from_translation(stance.offset.as_vec3()) * stance.palette[3];
-        }
-        let bob = self.root_bob(time) as f32;
-        let head = if self.secondary_only {
-            if self.animation_only {
-                glam::Mat4::IDENTITY
-            } else {
-                self.rig.jump_head_matrix(time)
-            }
-        } else {
-            self.rig.head_matrix(time as f32)
-        };
-        glam::Mat4::from_translation(Vec3::new(0.0, bob, 0.0)) * head
-    }
-    // Conjugate the canonical head pose into the edited head's local affine
-    // frame. Collider/root positions still come from the full nonlinear morph.
-    fn hair_physics_head_matrix(&self, time: f64) -> glam::Mat4 {
-        if self.body_parameters == Default::default() {
-            return self.hair_head_matrix(time);
-        }
-        let center = Vec3::new(0., 0.72, 0.06);
-        let morph = |p: Vec3| Vec3::from_array(self.body_parameters.transform(p.to_array()));
-        let mapped = morph(center);
-        let x = (morph(center + Vec3::X * 0.01) - mapped) / 0.01;
-        let y = (morph(center + Vec3::Y * 0.01) - mapped) / 0.01;
-        let z = (morph(center + Vec3::Z * 0.01) - mapped) / 0.01;
-        let translation = mapped - x * center.x - y * center.y - z * center.z;
-        let frame = glam::Mat4::from_cols(
-            x.extend(0.),
-            y.extend(0.),
-            z.extend(0.),
-            translation.extend(1.),
-        );
-        frame * self.hair_head_matrix(time) * frame.inverse()
-    }
     // One trajectory drives the rendered root, hair attachments and tissue excitation.
     // The returned acceleration is the analytic second derivative of the position.
     fn root_motion(&self, time: f64) -> (f64, f64) {
@@ -1049,441 +937,25 @@ impl FemaleDemo {
         }
         pose
     }
-    /// Samples a rig pose for offscreen inspection without advancing the physical solver.
-    #[allow(dead_code)] // Also compiled directly into the offscreen render example.
-    pub fn set_grasp_target(&mut self, shape: &str) -> Result<(), Box<dyn std::error::Error>> {
-        self.set_grasp_target_with_offset(shape, Vec3::ZERO)
-    }
-    pub fn set_grasp_target_with_offset(
-        &mut self,
-        shape: &str,
-        offset: Vec3,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        use crate::female_rig::GraspObject;
-        if !offset.is_finite() {
-            return Err("grasp offset must be finite".into());
-        }
-        let cache_key = if offset == Vec3::ZERO {
-            shape.to_owned()
-        } else {
-            format!("{shape}@{},{},{}", offset.x, offset.y, offset.z)
-        };
-        if let Some((mesh, normals, prepared)) = self.grasp_cache.get(&cache_key) {
-            self.rig.apply_prepared_grasp(prepared);
-            self.skin_rig.apply_prepared_grasp(prepared);
-            self.grasp_mesh = Some(mesh.clone());
-            self.grasp_normals = normals.clone();
-            return Ok(());
-        }
-
-        let center = Vec3::new(0.350, -0.075, 0.078) + offset;
-        let (object, mesh) = if shape == "sphere" || shape == "cylinder" {
-            let sphere = shape == "sphere";
-            let radius = if sphere { 0.032 } else { 0.024 };
-            let half_length = 0.060;
-            let mut vertices = Vec::new();
-            let mut indices = Vec::new();
-            for row in 0..=16 {
-                let fraction = row as f32 / 16.;
-                let angle = fraction * std::f32::consts::PI;
-                let r = if sphere { radius * angle.sin() } else { radius };
-                let z = if sphere {
-                    radius * angle.cos()
-                } else {
-                    (fraction * 2. - 1.) * half_length
-                };
-                for column in 0..=32 {
-                    let theta = column as f32 / 32. * std::f32::consts::TAU;
-                    vertices.push(SceneVertex {
-                        position: (center + Vec3::new(r * theta.cos(), r * theta.sin(), z))
-                            .to_array(),
-                        uv: [0., 0.],
-                        color: [0.08, 0.35, 0.70, 1.],
-                    });
-                }
-            }
-            for row in 0..16 {
-                for column in 0..32 {
-                    let a = row * 33 + column;
-                    if sphere {
-                        indices.extend_from_slice(&[a, a + 33, a + 1, a + 1, a + 33, a + 34]);
-                    } else {
-                        indices.extend_from_slice(&[a, a + 1, a + 33, a + 1, a + 34, a + 33]);
-                    }
-                }
-            }
-            if !sphere {
-                for row in [0, 16] {
-                    let tip = vertices.len() as u32;
-                    vertices.push(SceneVertex {
-                        position: (center
-                            + Vec3::Z * if row == 0 { -half_length } else { half_length })
-                        .to_array(),
-                        uv: [0., 0.],
-                        color: [0.08, 0.35, 0.70, 1.],
-                    });
-                    for column in 0..32 {
-                        let a = row * 33 + column;
-                        indices.extend_from_slice(&if row == 0 {
-                            [tip, a + 1, a]
-                        } else {
-                            [tip, a, a + 1]
-                        });
-                    }
-                }
-            }
-            let object = if sphere {
-                GraspObject::Sphere { center, radius }
-            } else {
-                GraspObject::Cylinder {
-                    center,
-                    radius,
-                    half_length,
-                }
-            };
-            (object, SceneMesh::new(vertices, indices)?)
-        } else {
-            // Seat the slender preset closer to the palm than the wider targets.
-            let center = if shape == "handle" {
-                Vec3::new(0.360, -0.055, 0.078)
-            } else {
-                Vec3::new(0.350, -0.070, 0.078)
-            } + offset;
-            let text = if shape == "handle" {
-                include_str!("../../../assets/characters/grasp-handle.obj").to_owned()
-            } else {
-                std::fs::read_to_string(shape)?
-            };
-            let asset = ObjAsset::parse(&text, ObjLimits::default())?;
-            let mut vertices = asset.mesh.vertices().to_vec();
-            let low = vertices.iter().fold(Vec3::splat(f32::INFINITY), |p, v| {
-                p.min(Vec3::from_array(v.position))
-            });
-            let high = vertices
-                .iter()
-                .fold(Vec3::splat(f32::NEG_INFINITY), |p, v| {
-                    p.max(Vec3::from_array(v.position))
-                });
-            let scale = 0.075 / (high - low).max_element();
-            if !scale.is_finite() {
-                return Err("degenerate grasp object".into());
-            }
-            for v in &mut vertices {
-                v.position = (center
-                    + (Vec3::from_array(v.position) - (high + low) * 0.5)
-                        * scale
-                        * if shape == "handle" {
-                            Vec3::new(1., 1., 1.6)
-                        } else {
-                            Vec3::ONE
-                        })
-                .to_array();
-                v.color = [0.08, 0.35, 0.70, 1.];
-            }
-            let object = GraspObject::from_mesh(&vertices, asset.mesh.indices())?;
-            (
-                object,
-                SceneMesh::new(vertices, asset.mesh.indices().to_vec())?,
-            )
-        };
-        let object = std::sync::Arc::new(object);
-        self.rig.set_grasp_object(Some(object));
-        self.skin_rig.copy_grasp_target_from(&self.rig);
-        let mut normals = vec![Vec3::ZERO; mesh.vertices().len()];
-        for face in mesh.indices().chunks_exact(3) {
-            let p: [Vec3; 3] = std::array::from_fn(|j| {
-                Vec3::from_array(mesh.vertices()[face[j] as usize].position)
-            });
-            let normal = (p[1] - p[0]).cross(p[2] - p[0]);
-            for &i in face {
-                normals[i as usize] += normal;
-            }
-        }
-        self.grasp_normals = normals.into_iter().map(Vec3::normalize_or_zero).collect();
-        if matches!(shape, "cylinder" | "sphere" | "handle") {
-            self.grasp_cache.insert(
-                cache_key,
-                (
-                    mesh.clone(),
-                    self.grasp_normals.clone(),
-                    self.rig.prepared_grasp(),
-                ),
-            );
-        }
-        self.grasp_mesh = Some(mesh);
-        Ok(())
-    }
-    pub fn prepare_grasp_presets(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        for shape in ["cylinder", "sphere", "handle"] {
-            self.set_grasp_target(shape)?;
-        }
-        Ok(())
-    }
-    pub fn set_grasp_cycle(&mut self, enabled: bool) {
-        self.rig.set_grasp_cycle(enabled);
-        self.skin_rig.set_grasp_cycle(enabled);
-    }
-    pub fn set_hand_focus(&mut self, enabled: bool) {
-        self.hand_focus = enabled;
-        self.rig.set_body_motion(!enabled);
-        self.skin_rig.set_body_motion(!enabled);
-    }
-    pub fn adjust_grasp(&mut self, delta: f32) -> Result<(), &'static str> {
-        if !delta.is_finite() {
-            return Err("grasp adjustment must be finite");
-        }
-        let amount = (self.rig.grasp_amount(self.time as f32) + delta).clamp(0., 1.);
-        self.rig.set_grasp(amount)?;
-        self.skin_rig.set_grasp(amount)?;
-        Ok(())
-    }
-    /// Prescribed engineering strain fixture for offscreen diagnostic validation.
-    pub fn set_strain_fixture(&mut self, x_stretch: f64) -> Result<(), &'static str> {
-        if !x_stretch.is_finite() || !(0.5..=1.5).contains(&x_stretch) {
-            return Err("invalid diagnostic stretch");
-        }
-        let positions = self
-            .skin
-            .rest_positions()
-            .iter()
-            .map(|p| [p[0] * x_stretch, p[1], p[2]])
-            .collect();
-        self.skin
-            .set_state(positions, vec![[0.; 3]; self.skin.positions().len()])
-    }
-    pub fn gpu_hair_surface_frames(&self) -> Vec<voxy_render::FiberSurfaceFrame> {
-        self.hair.gpu_surface_frames()
-    }
-    pub fn gpu_hair_surface_transform(&self) -> glam::Mat4 {
-        if self.animation_only || !self.simulate_hair {
-            self.hair_physics_head_matrix(self.time)
-        } else {
-            glam::Mat4::IDENTITY
-        }
-    }
-    /// CPU reference/init only. Live resident directors are written by GPU scatter.
-    pub fn gpu_hair_vertex_tangents(
-        &self,
-        mesh: &voxy_render::SceneMesh,
-    ) -> Result<Vec<[f32; 4]>, voxy_render::SceneError> {
-        let frames = self.gpu_hair_surface_frames();
-        let count = mesh.vertices().iter().filter(|v| v.uv[0] == -7.).count();
-        if frames.is_empty()
-            || count == 0
-            || !count.is_multiple_of(frames.len())
-            || !(count / frames.len()).is_multiple_of(4)
-        {
-            return Err(voxy_render::SceneError::InvalidGeometry);
-        }
-        let per_frame = count / frames.len();
-        let pose = self.gpu_hair_surface_transform();
-        let mut tangents = vec![[0., 0., 1., 1.]; mesh.vertices().len()];
-        let mut hair_index = 0;
-        for (vertex, tangent) in mesh.vertices().iter().zip(&mut tangents) {
-            if vertex.uv[0] != -7. {
-                continue;
-            }
-            let director = pose.transform_vector3(glam::Vec3::from_slice(
-                &frames[hair_index / per_frame].w_blue,
-            ));
-            if !director.is_finite() || director.length_squared() < 1e-12 {
-                return Err(voxy_render::SceneError::InvalidGeometry);
-            }
-            let director = director.normalize();
-            *tangent = [director.x, director.y, director.z, 1.];
-            hair_index += 1;
-        }
-        Ok(tangents)
-    }
-    pub fn gpu_hair_surface_input(
-        &self,
-    ) -> Result<voxy_render::FiberSurfaceInput, voxy_render::SceneError> {
-        let mut input = self.hair.gpu_surface_input()?;
-        input.replace_transform(self.gpu_hair_surface_transform())?;
-        Ok(input)
-    }
-    pub fn simulation_time(&self) -> f64 {
-        self.time
-    }
-    pub fn preview_pose(&mut self, time: f64) {
-        self.time = time;
-    }
-    pub fn title(&self) -> String {
-        let mut legend = String::new();
-        if self.show_strain {
-            legend.push_str("Strain magnitude: blue 0%, green 5%, red >=10% | ");
-        } else if self.show_skin {
-            legend.push_str("Displacement: blue 0 mm, green 5 mm, red >=10 mm | ");
-        }
-        if self
-            .film
-            .as_ref()
-            .is_some_and(super::surface_film_preview::FilmPreview::thickness_view_enabled)
-        {
-            legend.push_str("Film: blue 0 um, green 50 um, red >=100 um; <0.1 um hidden | ");
-        }
-        format!("{legend}{}", self.base_title())
-    }
-    pub fn diagnostic_legend_labels(&self) -> Vec<[&'static str; 3]> {
-        let mut rows = Vec::new();
-        if self.show_strain {
-            rows.push(["0%", "5%", "10%+"]);
-        } else if self.show_skin {
-            rows.push(["0mm", "5mm", "10mm+"]);
-        }
-        if self
-            .film
-            .as_ref()
-            .is_some_and(super::surface_film_preview::FilmPreview::thickness_view_enabled)
-        {
-            rows.push(["0um", "50um", "100um+"]);
-        }
-        rows
-    }
-    pub fn diagnostic_legend_visible(&self) -> bool {
-        self.show_strain
-            || self.show_skin
-            || self
-                .film
-                .as_ref()
-                .is_some_and(super::surface_film_preview::FilmPreview::thickness_view_enabled)
-    }
-    fn base_title(&self) -> String {
-        if self.physical_stance.is_some() {
-            return "Voxy Physical Stance | foot support, squat and roll | Space: pause | arrows: orbit/zoom".into();
-        }
-        if let Some((_, clip)) = self.rig.authored_gait_source() {
-            return format!(
-                "Voxy {clip:?} | in-place skeletal preview | 1 idle / 2 walk / 3 jog / 4 sprint | Space: pause | arrows: orbit/zoom"
-            );
-        }
-        if self.hand_focus {
-            return format!(
-                "Voxy hand grasp {:.0}% | 1: cylinder | 2: sphere | 3: handle | [/]: open/close | G: cycle | Space: pause | arrows: orbit/zoom",
-                self.rig.grasp_amount(self.time as f32) * 100.
-            );
-        }
-        if self.face_parameter_file.is_some() {
-            return "Voxy face constructor | live preset | Space: pause | arrows: orbit/zoom"
-                .into();
-        }
-        if self.secondary_only {
-            return format!(
-                "Voxy body physics | jumps then settling | steps {} | peak response {:.1} mm | arrows: orbit/zoom | Space: pause",
-                self.steps,
-                self.max_displacement * 1000.
-            );
-        }
-        if self.animation_only {
-            return "Voxy skeletal animation | relaxed arm gesture | 6 s loop | B: skin details | Space: pause | arrows: orbit/zoom".into();
-        }
-        format!(
-            "Voxy {} | full-body skin | hair physics {} | arrows: orbit/zoom | P: pressure {} | C: probe {} | Fz {:.3} N | B: skin details | M: displacement 0-10 mm | K: strain 0-10% | Space: pause | max {:.1} mm | residual {:.2e} | step {:.1} ms",
-            self.body_parameters.body_model.as_str(),
-            if self.simulate_hair { "on" } else { "off" },
-            if self.pressing { "on" } else { "off" },
-            if self.probe_enabled { "in" } else { "out" },
-            self.probe_force,
-            self.max_displacement * 1000.0,
-            self.last_residual,
-            self.last_step_ms
+    /// Head transform, gaze, pupil and lid closure for the generated eyes at the
+    /// current pose; the same values that place the legacy globes.
+    #[must_use]
+    pub fn eye_frame(&self) -> crate::female_generated_eyes::EyeFrame {
+        crate::female_generated_eyes::EyeFrame::from_pose(
+            self.hair_head_matrix(self.time),
+            self.face_pose(),
+            self.face_parameters
+                .value("pupil_diameter_mm")
+                .unwrap_or(4.05)
+                * 0.0005,
         )
     }
-    pub fn focus(&self) -> Vec3 {
-        if self.hand_focus {
-            self.rig
-                .hand_matrix(self.time as f32, false)
-                .transform_point3(Vec3::new(0.380, -0.075, 0.080))
-        } else if self.face_parameter_file.is_some() {
-            Vec3::new(0., 0.70, 0.12)
-        } else {
-            Vec3::ZERO
-        }
-    }
-    pub fn eye(&self) -> Vec3 {
-        let focus = self.focus();
-        focus
-            + Vec3::new(
-                self.yaw.sin() * self.pitch.cos() * self.distance,
-                self.pitch.sin() * self.distance,
-                self.yaw.cos() * self.pitch.cos() * self.distance,
-            )
-    }
-    pub fn orbit(&mut self, x: f32, y: f32) {
-        use crate::orbit::ORBIT_PITCH_LIMIT;
-        self.yaw += x;
-        self.pitch = (self.pitch + y).clamp(-ORBIT_PITCH_LIMIT, ORBIT_PITCH_LIMIT);
-    }
-    pub fn zoom(&mut self, amount: f32) {
-        let (minimum, step) = crate::orbit::zoom_range(self.hand_focus);
-        self.distance =
-            (self.distance + amount * step).clamp(minimum, crate::orbit::ORBIT_MAX_DISTANCE);
-    }
-    fn support_offset(&self, rest: [f64; 3], time: f64) -> f64 {
-        self.support_offset_with_secondary(rest, time, &self.secondary)
-    }
-    fn support_offset_with_secondary(
-        &self,
-        rest: [f64; 3],
-        time: f64,
-        secondary: &[SecondaryMotion; 4],
-    ) -> f64 {
-        if self.animation_only {
-            return 0.0;
-        }
-        let bob = self.root_bob(time);
-        if self.rig_pose_only {
-            return bob;
-        }
-        let mut offset = bob;
-        for (i, state) in secondary.iter().enumerate() {
-            let center = [
-                if i % 2 == 0 { -0.1 } else { 0.1 },
-                if i < 2 { 0.36 } else { -0.10 },
-                if i < 2 { 0.10 } else { -0.11 },
-            ];
-            let radius = [0.11_f64, 0.12, 0.10];
-            let distance: f64 = (0..3)
-                .map(|k| ((rest[k] - center[k]) / radius[k]).powi(2))
-                .sum();
-            offset += state.offset()[1] * (-distance).exp();
-        }
-        offset
-    }
-    pub fn background_view_replica(&self) -> Result<Self, Box<dyn std::error::Error>> {
-        if !self.secondary_only
-            || self.animation_only
-            || self.rig_pose_only
-            || self.parameter_file.is_some()
-            || self.face_parameter_file.is_some()
-            || self.film.is_some()
-            || self.cold_response.is_some()
-            || self.body_parameters != Default::default()
-        {
-            return Err(
-                "background full-model mode requires the unparameterized secondary example".into(),
-            );
-        }
-        // This copy is a passive UI/view facade. Only the transferred original is advanced.
-        let mut view = Self::new()?;
-        view.secondary_only = true;
-        if let Some(source) = self.rig.authored_jump_source() {
-            view.install_authored_jump_source(source)?;
-        }
-        view.simulate_hair = self.simulate_hair;
-        view.yaw = self.yaw;
-        view.pitch = self.pitch;
-        view.distance = self.distance;
-        view.pressing = self.pressing;
-        view.probe_enabled = self.probe_enabled;
-        view.show_skin = self.show_skin;
-        view.show_complexion = self.show_complexion;
-        view.show_strain = self.show_strain;
-        view.show_hair = self.show_hair;
-        view.face_parameters = self.face_parameters.clone();
-        view.preview_expression = self.preview_expression;
-        Ok(view)
-    }
+}
+
+mod presentation;
+
+#[allow(dead_code)]
+impl FemaleDemo {
     fn exchange_substep(&mut self, staged: &mut PreparedDemoSubstep) {
         macro_rules! exchange {($($field:ident),*)=>{$(std::mem::swap(&mut self.$field,&mut staged.$field);)*};}
         exchange!(
@@ -1522,7 +994,9 @@ impl FemaleDemo {
         let result = (|| {
             if self.film.is_some() {
                 let vertices = self.film_substrate_vertices()?;
-                self.film.as_mut().unwrap().advance(&vertices, dt)?;
+                if let Some(film) = self.film.as_mut() {
+                    film.advance(&vertices, dt)?;
+                }
             }
             Ok(())
         })();
@@ -1532,88 +1006,120 @@ impl FemaleDemo {
         result
     }
     pub fn advance(&mut self, dt: f64) -> Result<(), &'static str> {
-        self.advance_impl(dt, None)
+        self.advance_impl(dt, None, None)
     }
     pub fn advance_with_hair_solver(
         &mut self,
         dt: f64,
         solver: &mut (dyn physics::hair::HairLinearSolver + Send),
     ) -> Result<(), &'static str> {
-        self.advance_impl(dt, Some(solver))
+        self.advance_impl(dt, Some(solver), None)
     }
+    // On a grounded animation the rig has already sampled this exact
+    // pose before the independent groom solve. Let a synchronous native
+    // scene build its CPU-lit body during that solve, without queuing
+    // another frame or advancing either clock again.
+    pub(crate) fn advance_with_gait_body(
+        &mut self,
+        dt: f64,
+    ) -> Result<Option<Result<voxy_render::SceneMesh, voxy_render::SceneError>>, &'static str> {
+        let mut body = None;
+        self.advance_impl(dt, None, Some(&mut body))?;
+        Ok(body)
+    }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn advance_impl(
         &mut self,
         dt: f64,
         mut hair_solver: Option<&mut (dyn physics::hair::HairLinearSolver + Send)>,
+        gait_body: Option<&mut Option<Result<voxy_render::SceneMesh, voxy_render::SceneError>>>,
     ) -> Result<(), &'static str> {
         if self.rig_pose_only {
             return Err("pose-only rig preview cannot advance physical state");
         }
-        if let Some(path) = &self.face_parameter_file
-            && let Ok(revision) = std::fs::metadata(path).and_then(|m| m.modified())
-            && self.face_parameter_revision != Some(revision)
-        {
-            match std::fs::read_to_string(path)
-                .map_err(DemoError::from)
-                .and_then(|text| crate::face_parameters::FaceParameters::from_json(&text))
+        let uninitialized_watch = (self.face_parameter_file.is_some()
+            && self.face_parameter_revision.is_none())
+            || (self.hair_parameter_file.is_some() && self.hair_parameter_revision.is_none())
+            || (self.parameter_file.is_some() && self.parameter_revision.is_none());
+        let should_poll_hot_reload = (self.face_parameter_file.is_some()
+            || self.hair_parameter_file.is_some()
+            || self.parameter_file.is_some())
+            && (uninitialized_watch
+                || self
+                    .last_hot_reload_poll
+                    .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(250)));
+        if should_poll_hot_reload {
+            self.last_hot_reload_poll = Some(std::time::Instant::now());
+            if let Some(path) = &self.face_parameter_file
+                && let Ok(revision) = std::fs::metadata(path).and_then(|m| m.modified())
+                && self.face_parameter_revision != Some(revision)
             {
-                Ok(parameters) => {
-                    self.face_parameters = parameters;
-                    eprintln!("Face preset applied: {}", path.display());
-                }
-                Err(error) => eprintln!("Face parameter reload rejected: {error}"),
-            }
-            self.face_parameter_revision = Some(revision);
-        }
-        if let Some(path) = &self.parameter_file
-            && let Ok(revision) = std::fs::metadata(path).and_then(|m| m.modified())
-            && self.parameter_revision != Some(revision)
-        {
-            match std::fs::read_to_string(path)
-                .map_err(DemoError::from)
-                .and_then(|text| {
-                    crate::body_parameters::BodyParameters::from_json(&text)
-                        .map_err(|e| DemoError::Message(e.to_string()))
-                }) {
-                Ok(parameters) => {
-                    if let Err(error) = self.set_body_parameters(parameters) {
-                        eprintln!("Body geometry rebuild rejected: {error}");
+                match std::fs::read_to_string(path)
+                    .map_err(DemoError::from)
+                    .and_then(|text| crate::face_parameters::FaceParameters::from_json(&text))
+                {
+                    Ok(parameters) => {
+                        self.face_parameters = parameters;
+                        eprintln!("Face preset applied: {}", path.display());
                     }
+                    Err(error) => eprintln!("Face parameter reload rejected: {error}"),
                 }
-                Err(error) => eprintln!("Body parameter reload rejected: {error}"),
+                self.face_parameter_revision = Some(revision);
             }
-            self.parameter_revision = Some(revision);
-        }
-
-        if let Some(body_path) = &self.parameter_file {
-            let path = view_settings::path(body_path);
-            if let Ok(revision) = std::fs::metadata(&path).and_then(|m| m.modified())
-                && self.view_revision != Some(revision)
+            self.poll_hair_parameter_file();
+            if let Some(path) = &self.parameter_file
+                && let Ok(revision) = std::fs::metadata(path).and_then(|m| m.modified())
+                && self.parameter_revision != Some(revision)
             {
-                match view_settings::ViewSettings::read(&path) {
-                    Ok(settings) => {
-                        self.show_strain = settings.mode == "strain";
-                        self.show_skin = settings.mode == "displacement";
-                    }
-                    Err(error) => eprintln!("View reload rejected: {error}"),
-                }
-                self.view_revision = Some(revision);
-            }
-        }
-        if let (Some(body_path), Some(film)) = (&self.parameter_file, &mut self.film) {
-            let path = crate::film_settings::path(body_path);
-            if let Ok(revision) = std::fs::metadata(&path).and_then(|m| m.modified())
-                && self.film_revision != Some(revision)
-            {
-                match crate::film_settings::FilmSettings::read(&path) {
-                    Ok(settings) => {
-                        if let Err(error) = film.configure(settings) {
-                            eprintln!("Film settings rejected: {error}");
+                match std::fs::read_to_string(path)
+                    .map_err(DemoError::from)
+                    .and_then(|text| {
+                        crate::body_parameters::BodyParameters::from_json(&text)
+                            .map_err(|e| DemoError::Message(e.to_string()))
+                    }) {
+                    Ok(parameters) => {
+                        if let Err(error) = self.set_body_parameters(parameters) {
+                            eprintln!("Body geometry rebuild rejected: {error}");
                         }
                     }
-                    Err(error) => eprintln!("Film settings reload rejected: {error}"),
+                    Err(error) => eprintln!("Body parameter reload rejected: {error}"),
                 }
-                self.film_revision = Some(revision);
+                self.parameter_revision = Some(revision);
+            }
+
+            if let Some(body_path) = &self.parameter_file {
+                let path = view_settings::path(body_path);
+                if let Ok(revision) = std::fs::metadata(&path).and_then(|m| m.modified())
+                    && self.view_revision != Some(revision)
+                {
+                    match view_settings::ViewSettings::read(&path) {
+                        Ok(settings) => {
+                            self.show_strain = settings.mode == "strain";
+                            self.show_skin = settings.mode == "displacement";
+                        }
+                        Err(error) => eprintln!("View reload rejected: {error}"),
+                    }
+                    self.view_revision = Some(revision);
+                }
+            }
+            if let (Some(body_path), Some(film)) = (&self.parameter_file, &mut self.film) {
+                let path = crate::film_settings::path(body_path);
+                if let Ok(revision) = std::fs::metadata(&path).and_then(|m| m.modified())
+                    && self.film_revision != Some(revision)
+                {
+                    match crate::film_settings::FilmSettings::read(&path) {
+                        Ok(settings) => {
+                            if let Err(error) = film.configure(settings) {
+                                eprintln!("Film settings rejected: {error}");
+                            }
+                        }
+                        Err(error) => eprintln!("Film settings reload rejected: {error}"),
+                    }
+                    self.film_revision = Some(revision);
+                }
             }
         }
         if !dt.is_finite() || dt < 0.0 {
@@ -1650,12 +1156,36 @@ impl FemaleDemo {
                 self.advance_cold_response(dt)?;
                 self.time += dt;
                 self.animation_time = self.time;
+                if self.gait_hair_physics && self.grounded_playback.is_some() && self.simulate_hair
+                {
+                    let head = self.hair_physics_head_matrix(self.time);
+                    if let Some(body) = gait_body {
+                        let posed = self.hair_collider_pose(self.time);
+                        let hair = &self.hair;
+                        let time = self.time;
+                        let collider = &posed[..self.body_vertices];
+                        let (staged, mesh) = std::thread::scope(|scope| {
+                            let job =
+                                scope.spawn(physics::hair::inherit_contact_frame(move || {
+                                    hair.prepare_advance(dt, time, head, collider)
+                                }));
+                            let mesh = self.mesh_without_hair();
+                            (job.join().expect("gait solver panicked"), mesh)
+                        });
+                        self.hair.publish_prepared(staged?);
+                        *body = Some(mesh);
+                    } else {
+                        self.advance_hair(dt, self.time, head)?;
+                    }
+                }
                 if self.film.is_some() && dt > 0. {
                     if dt > 0.1 {
                         return Err("film animation timestep exceeds 0.1 seconds");
                     }
                     let vertices = self.film_substrate_vertices()?;
-                    self.film.as_mut().unwrap().advance(&vertices, dt)?;
+                    if let Some(film) = self.film.as_mut() {
+                        film.advance(&vertices, dt)?;
+                    }
                 }
                 Ok(())
             })();
@@ -1780,7 +1310,7 @@ impl FemaleDemo {
                 });
                 let (next_skin, next_hair, skin_ms, hair_ms) = std::thread::scope(|scope| {
                     let hair_step = hair_pose.as_ref().map(|posed| {
-                        scope.spawn(move || {
+                        scope.spawn(physics::hair::inherit_contact_frame(move || {
                             let started = std::time::Instant::now();
                             let result = match backend {
                                 Some(backend) => hair.prepare_advance_with_solver(
@@ -1795,7 +1325,7 @@ impl FemaleDemo {
                                 }
                             };
                             (result, started.elapsed().as_secs_f64() * 1000.)
-                        })
+                        }))
                     });
                     let started = std::time::Instant::now();
                     let skin_result = skin.prepare_adaptive_with_contacts(
@@ -1919,7 +1449,7 @@ impl FemaleDemo {
                 .map(|backend| &mut **backend as &mut (dyn physics::hair::HairLinearSolver + Send));
             let (next_skin, next_hair, report, skin_ms, hair_ms) = std::thread::scope(|scope| {
                 let hair_step = hair_pose.as_ref().map(|posed| {
-                    scope.spawn(move || {
+                    scope.spawn(physics::hair::inherit_contact_frame(move || {
                         let started = std::time::Instant::now();
                         let result = match backend {
                             Some(backend) => hair.prepare_advance_with_solver(
@@ -1932,7 +1462,7 @@ impl FemaleDemo {
                             None => hair.prepare_advance(h, time, head, &posed[..body_vertices]),
                         };
                         (result, started.elapsed().as_secs_f64() * 1000.)
-                    })
+                    }))
                 });
                 let started = std::time::Instant::now();
                 let report = skin.prepare_adaptive_with_contacts(
@@ -2018,802 +1548,15 @@ impl FemaleDemo {
         }
         Ok(())
     }
-    pub fn can_use_gpu_secondary(&self) -> bool {
-        self.secondary_only
-            && !self.rig_pose_only
-            && !self.animation_only
-            && self.film.is_none()
-            && self.cold_response.is_none()
-            && self.parameter_file.is_none()
-            && self.face_parameter_file.is_none()
-            && self.body_parameters == Default::default()
-            && self.time == 0.
-    }
-    #[allow(clippy::cast_possible_truncation)]
-    pub fn gpu_secondary_binding(
-        &self,
-        count: usize,
-    ) -> Result<(Vec<u32>, Vec<voxy_render::SurfaceDeformationWeight>, u32), voxy_render::SceneError>
-    {
-        if !self.secondary_only
-            || self.rig_pose_only
-            || self.film.is_some()
-            || self.simulate_hair
-            || self.cold_response.is_some()
-            || self.parameter_file.is_some()
-            || self.body_parameters != Default::default()
-            || self.time != 0.
-        {
-            return Err(voxy_render::SceneError::InvalidGeometry);
-        }
-        let mut rows = vec![
-            vec![voxy_render::SurfaceDeformationWeight {
-                control: 0,
-                weight: 1.
-            }];
-            count
-        ];
-        for (index, vertex) in self.vertices.iter().enumerate().take(self.body_vertices) {
-            for i in 0..4 {
-                let center = [
-                    if i % 2 == 0 { -0.1 } else { 0.1 },
-                    if i < 2 { 0.36 } else { -0.10 },
-                    if i < 2 { 0.10 } else { -0.11 },
-                ];
-                let radius = [0.11_f64, 0.12, 0.10];
-                let distance: f64 = (0..3)
-                    .map(|k| ((f64::from(vertex.position[k]) - center[k]) / radius[k]).powi(2))
-                    .sum();
-                rows[index].push(voxy_render::SurfaceDeformationWeight {
-                    control: 1 + i as u32,
-                    weight: (-distance).exp() as f32,
-                });
-            }
-        }
-        for (i, region) in self.regions.iter().enumerate() {
-            region.gpu_displacement_weights(5 + i as u32 * 7, &mut rows);
-        }
-        let base_controls = 5 + self.regions.len() as u32 * 7;
-        let [pelvic_start, _pelvic_end] = self.last_pelvic_vertex_range.get();
-        if pelvic_start > 0 && !self.pelvic.is_empty() {
-            self.pelvic.append_gpu_secondary_weights(
-                pelvic_start,
-                base_controls,
-                base_controls + 1,
-                &mut rows,
-            );
-        }
-        let mut offsets = vec![0];
-        let mut weights = Vec::new();
-        for row in rows {
-            weights.extend(row);
-            offsets.push(weights.len() as u32);
-        }
-        Ok((offsets, weights, base_controls + 2))
-    }
-    pub fn can_use_resident_surface_light(&self, fraction: f32) -> bool {
-        !self.show_skin
-            && !self.show_strain
-            && self.surface_diffusion_enabled
-            && self.film.is_none()
-            && self.face_parameters == crate::face_parameters::FaceParameters::default()
-            && self
-                .face_parameters
-                .value("skin_surface_light")
-                .unwrap_or(0.35)
-                == fraction
-    }
-    pub fn surface_light_normals(&self) -> std::cell::Ref<'_, Vec<[f32; 3]>> {
-        self.surface_light_normals.borrow()
-    }
-    pub fn gpu_secondary_body_vertices(&self) -> u32 {
-        self.body_vertices as u32
-    }
-    pub fn gpu_jump_weights(&self) -> Vec<voxy_render::SurfaceRigidSkinWeight> {
-        self.rig.gpu_jump_weights()
-    }
-    pub fn gpu_secondary_jump_weights(&self, total_vertices: usize) -> Vec<voxy_render::SurfaceRigidSkinWeight> {
-        let mut weights = self.rig.gpu_jump_weights();
-        let [pelvic_start, pelvic_end] = self.last_pelvic_vertex_range.get();
-        if pelvic_start >= weights.len()
-            && pelvic_end > pelvic_start
-            && pelvic_end <= total_vertices
-            && !self.pelvic.is_empty()
-        {
-            let head_weight = voxy_render::SurfaceRigidSkinWeight {
-                joints: [3, 0, 0, 0],
-                weights: [1.0, 0.0, 0.0, 0.0],
-            };
-            weights.resize(pelvic_start, head_weight);
-            let base_weights = self.rig.gpu_jump_weights();
-            self.pelvic.append_gpu_jump_weights(&base_weights, &mut weights);
-        }
-        weights
-    }
-    pub fn gpu_jump_palette(&self) -> Vec<glam::Mat4> {
-        if let Some(stance) = &self.physical_stance {
-            let actor = glam::Mat4::from_translation(stance.offset.as_vec3());
-            return stance
-                .palette
-                .iter()
-                .map(|matrix| actor * *matrix)
-                .collect();
-        }
-        self.rig
-            .jump_palette(if self.animation_only { 5. } else { self.time })
-    }
-    pub fn gpu_secondary_controls(&self) -> Vec<[f32; 4]> {
-        let bob = self.root_bob(self.time);
-        let mut controls = vec![[0., bob as f32, 0., 0.]];
-        controls.extend(
-            self.secondary
-                .iter()
-                .map(|s| [0., s.offset()[1] as f32, 0., 0.]),
-        );
-        for region in &self.regions {
-            controls.extend(region.gpu_displacements(bob));
-        }
-        let motion = self.pelvic_motion_state();
-        let pulse_delta = if self.time == 0.0 && self.steps == 0 {
-            0.0
-        } else {
-            0.5 * (motion.time * 2.6).sin() * 0.30
-                + 0.35 * motion.prolapse_pulse.clamp(-1.0, 1.0)
-                + 0.25 * motion.sphincter_tone.clamp(-1.0, 1.0)
-        };
-        let squeeze_delta = motion.gluteal_compression.clamp(-1.0, 1.0);
-        controls.push([0.0, -pulse_delta, 0.0, 0.0]);
-        controls.push([0.0, -squeeze_delta, 0.0, 0.0]);
-        controls
-    }
-    pub fn mesh(&self) -> Result<SceneMesh, voxy_render::SceneError> {
-        self.mesh_with_hair(self.show_hair)
-    }
-    pub fn mesh_with_full_hair(&self) -> Result<SceneMesh, voxy_render::SceneError> {
-        self.mesh_with_hair(true)
-    }
-    pub fn mesh_without_hair(&self) -> Result<SceneMesh, voxy_render::SceneError> {
-        self.mesh_with_hair(false)
-    }
-    fn pre_skin_surface_vertices(&self) -> Vec<SceneVertex> {
-        let mut checkpoint =
-            std::env::var_os("VOXY_FACE_MESH_TRACE").map(|_| std::time::Instant::now());
-        let mut mark = |stage: &str| {
-            if let Some(start) = checkpoint.as_mut() {
-                eprintln!(
-                    "FACE DEFORMATION t={:.3} stage={stage} ms={:.3}",
-                    self.time,
-                    start.elapsed().as_secs_f64() * 1000.
-                );
-                *start = std::time::Instant::now();
-            }
-        };
-        let mut vertices = self.vertices.clone();
-        self.face_parameters
-            .apply_wrinkles(&mut vertices[..self.body_vertices]);
-        mark("clone_and_wrinkles");
-        if self.show_complexion && !self.show_skin && !self.show_strain {
-            crate::female_complexion::apply(
-                &mut vertices[..self.body_vertices],
-                &self.normals[..self.body_vertices],
-            );
-        }
-        mark("complexion");
-        crate::female_face::deform_with_contour(
-            &mut vertices,
-            self.body_vertices,
-            self.face_pose(),
-            self.lid_contour.as_ref(),
-        );
-        mark("expression");
-        vertices
-    }
-    fn posed_surface_vertices(&self) -> Vec<SceneVertex> {
-        let mut vertices = self.pre_skin_surface_vertices();
-        let mut checkpoint =
-            std::env::var_os("VOXY_FACE_MESH_TRACE").map(|_| std::time::Instant::now());
-        let mut mark = |stage: &str| {
-            if let Some(start) = checkpoint.as_mut() {
-                eprintln!(
-                    "FACE DEFORMATION t={:.3} stage={stage} ms={:.3}",
-                    self.time,
-                    start.elapsed().as_secs_f64() * 1000.
-                );
-                *start = std::time::Instant::now();
-            }
-        };
-        if let Some(stance) = &self.physical_stance {
-            self.rig
-                .deform_pose(&mut vertices, self.time as f32, &stance.pose);
-            for vertex in &mut vertices {
-                let position = Vec3::from_array(vertex.position).as_dvec3() + stance.offset;
-                vertex.position = position.as_vec3().to_array();
-            }
-        } else if self.secondary_only {
-            if !self.animation_only {
-                self.rig.deform_jump(&mut vertices, self.time);
-            }
-        } else {
-            self.rig.deform(&mut vertices, self.time as f32);
-        }
-        mark("rig");
-        for (vertex, rest) in vertices.iter_mut().zip(&self.vertices) {
-            vertex.position[1] +=
-                self.support_offset(rest.position.map(f64::from), self.time) as f32;
-        }
-        mark("support");
-        vertices
-    }
-    /// Sparse physical-shell transfer only. This does not replace skeletal,
-    /// facial, or region deformation and must follow an independently posed base.
-    pub fn gpu_shell_binding(
-        &self,
-        count: usize,
-    ) -> Result<(Vec<u32>, Vec<voxy_render::SurfaceDeformationWeight>, u32), voxy_render::SceneError>
-    {
-        use voxy_render::{SceneError, SurfaceDeformationWeight};
-        if count < self.body_vertices
-            || count > u32::MAX as usize
-            || self.skin.positions().len() > u32::MAX as usize
-        {
-            return Err(SceneError::GeometryCapacityExceeded);
-        }
-        let mut rows = vec![Vec::new(); count];
-        for binding in self.embedding.bindings() {
-            let ids = self.embedding.shell_triangles()[binding.triangle];
-            for (control, weight) in ids.into_iter().zip(binding.weights) {
-                rows[binding.vertex].push(SurfaceDeformationWeight {
-                    control: control as u32,
-                    weight: weight as f32,
-                });
-            }
-        }
-        let mut offsets = Vec::with_capacity(count + 1);
-        let mut weights = Vec::new();
-        offsets.push(0);
-        for row in rows {
-            weights.extend(row);
-            offsets.push(
-                u32::try_from(weights.len()).map_err(|_| SceneError::GeometryCapacityExceeded)?,
-            );
-        }
-        Ok((offsets, weights, self.skin.positions().len() as u32))
-    }
-    pub fn gpu_shell_controls(&self) -> Result<Vec<[f32; 4]>, voxy_render::SceneError> {
-        use voxy_render::SceneError;
-        if self.skin.positions().len() != self.targets.len() {
-            return Err(SceneError::InvalidGeometry);
-        }
-        self.skin
-            .positions()
-            .iter()
-            .zip(&self.targets)
-            .map(|(shell, reference)| {
-                // Subtract in the physical solver's precision before conversion:
-                // uploading absolute f32 poses would cancel small displacements.
-                let delta = if self.rig_pose_only {
-                    [0.; 3]
-                } else {
-                    std::array::from_fn(|k| (shell[k] - reference[k]) as f32)
-                };
-                if delta.iter().any(|v| !v.is_finite()) {
-                    return Err(SceneError::NonFiniteVertex);
-                }
-                Ok([delta[0], delta[1], delta[2], 0.])
-            })
-            .collect()
-    }
-    fn surface_displacement(&self) -> Result<Vec<[f64; 3]>, &'static str> {
-        if self.rig_pose_only {
-            Ok(vec![[0.; 3]; self.body_vertices])
-        } else {
-            self.embedding.deform(
-                self.skin.positions(),
-                &self.targets,
-                &vec![[0.; 3]; self.body_vertices],
-            )
-        }
-    }
-    fn pelvic_motion_state(&self) -> crate::female_pelvic::PelvicMotionState {
-        let gluteal_compression = if self.animation_only || self.rig_pose_only {
-            0.0
-        } else {
-            ((-0.5 * (self.secondary[2].offset()[1] + self.secondary[3].offset()[1])) as f32 * 45.0)
-                .clamp(-0.35, 1.0)
-        };
-        let t = self.time as f32;
-        let prolapse_pulse = if self.time == 0.0 && self.steps == 0 {
-            0.0
-        } else {
-            0.65 * (t * 2.8).sin() + 0.35 * (t * 5.6 + 0.7).cos()
-        };
-        let sphincter_tone = if self.time == 0.0 && self.steps == 0 {
-            0.0
-        } else {
-            0.60 * (t * 3.2 + 0.4).cos() + 0.40 * gluteal_compression
-        };
-        crate::female_pelvic::PelvicMotionState {
-            time: t,
-            gluteal_compression,
-            prolapse_pulse,
-            sphincter_tone,
-        }
-    }
-    fn finish_surface_vertices(
-        &self,
-        vertices: &mut [SceneVertex],
-        displacement: &[[f64; 3]],
-        body_end: usize,
-    ) {
-        self.face_parameters
-            .apply_shape(vertices, self.hair_head_matrix(self.time));
-        self.render_body_parameters()
-            .apply(&mut vertices[..body_end]);
-        for (vertex, delta) in vertices.iter_mut().zip(displacement) {
-            for k in 0..3 {
-                vertex.position[k] += delta[k] as f32;
-            }
-        }
-        if self.secondary_only && !self.rig_pose_only {
-            for region in &self.regions {
-                region.apply(&self.vertices, vertices, self.root_bob(self.time));
-            }
-        }
-    }
-    fn film_substrate_vertices(&self) -> Result<Vec<SceneVertex>, &'static str> {
-        let mut vertices = self.posed_surface_vertices();
-        let displacement = self.surface_displacement()?;
-        let body_end = vertices.len();
-        self.finish_surface_vertices(&mut vertices, &displacement, body_end);
-        vertices.truncate(self.body_vertices);
-        Ok(vertices)
-    }
-    fn mesh_with_hair(&self, include_hair: bool) -> Result<SceneMesh, voxy_render::SceneError> {
-        self.mesh_with_hair_and_bindings(include_hair, None)
-    }
-    pub fn mesh_with_gpu_light_bindings(
-        &self,
-        include_hair: bool,
-    ) -> Result<(SceneMesh, Vec<voxy_render::SurfaceColorBinding>), voxy_render::SceneError> {
-        let mut bindings = Vec::new();
-        let mesh = self.mesh_with_hair_and_bindings(include_hair, Some(&mut bindings))?;
-        Ok((mesh, bindings))
-    }
-    fn mesh_with_hair_and_bindings(
-        &self,
-        include_hair: bool,
-        inherited_colors: Option<&mut Vec<voxy_render::SurfaceColorBinding>>,
-    ) -> Result<SceneMesh, voxy_render::SceneError> {
-        let trace = std::env::var_os("VOXY_FACE_MESH_TRACE").is_some();
-        let mut checkpoint = std::time::Instant::now();
-        let mut mark = |stage: &str| {
-            if trace {
-                eprintln!(
-                    "FACE MESH t={:.3} stage={stage} ms={:.3}",
-                    self.time,
-                    checkpoint.elapsed().as_secs_f64() * 1000.
-                );
-                checkpoint = std::time::Instant::now();
-            }
-        };
-        let mut vertices = self.posed_surface_vertices();
-        let displacement = self
-            .surface_displacement()
-            .expect("validated finite shell and binding dimensions");
-        let mut normal_geometry = vertices.clone();
-        self.render_body_parameters().apply(&mut normal_geometry);
-        for (vertex, delta) in normal_geometry.iter_mut().zip(&displacement) {
-            for k in 0..3 {
-                vertex.position[k] += delta[k] as f32;
-            }
-        }
-        if self.secondary_only && !self.rig_pose_only {
-            for region in &self.regions {
-                region.apply(
-                    &self.vertices,
-                    &mut normal_geometry,
-                    self.root_bob(self.time),
-                );
-            }
-        }
-        mark("deformation");
-        let mut normals = self
-            .prepared_normals
-            .transport(&normal_geometry, &self.normals);
-        if std::env::var("VOXY_FACE_DIAGNOSTIC_GEOMETRIC_NORMALS").as_deref() == Ok("1") {
-            let direct = self
-                .prepared_normals
-                .geometric(&normal_geometry, &self.normals);
-            let differences: Vec<_> = self
-                .vertices
-                .iter()
-                .enumerate()
-                .filter(|(_, v)| {
-                    v.position[0].abs() < 0.05
-                        && (0.748..0.785).contains(&v.position[1])
-                        && v.position[2] > 0.11
-                })
-                .map(|(i, _)| normals[i].dot(direct[i]).clamp(-1., 1.).acos().to_degrees())
-                .collect();
-            eprintln!(
-                "FOREHEAD NORMALS count={} mean_degrees={:.4} max_degrees={:.4}",
-                differences.len(),
-                differences.iter().sum::<f32>() / differences.len().max(1) as f32,
-                differences.iter().copied().fold(0., f32::max)
-            );
-            normals = direct;
-        }
-        if std::env::var_os("VOXY_GPU_SURFACE_LIGHT").is_some() || cfg!(test) {
-            *self.surface_light_normals.borrow_mut() = normals[..self.body_vertices]
-                .iter()
-                .map(|n| n.to_array())
-                .collect();
-        }
-        mark("normals");
-        let key = crate::female_transmission::key_direction();
-        let fill = Vec3::new(0.8, 0.2, 0.5).normalize();
-        let surface_fraction = self
-            .face_parameters
-            .value("skin_surface_light")
-            .unwrap_or(0.35);
-        let surface_light = if self.surface_diffusion_enabled
-            && !self.resident_surface_light
-            && !self.show_skin
-            && !self.show_strain
-            && surface_fraction < 1.
-            && std::env::var("VOXY_FACE_DIAGNOSTIC_NO_DIFFUSION").as_deref() != Ok("1")
-        {
-            let points: Vec<_> = normal_geometry[..self.body_vertices]
-                .iter()
-                .map(|v| v.position)
-                .collect();
-            let triangles: Vec<_> = self
-                .indices
-                .chunks_exact(3)
-                .filter(|t| t.iter().all(|i| (*i as usize) < self.body_vertices))
-                .map(|t| [t[0] as usize, t[1] as usize, t[2] as usize])
-                .collect();
-            let source: Vec<_> = (0..self.body_vertices)
-                .map(|i| {
-                    let n = normals[i].try_normalize().unwrap_or(self.normals[i]);
-                    [f64::from(0.2 + 0.6 * n.dot(key).max(0.) + 0.2 * n.dot(fill).max(0.)); 3]
-                })
-                .collect();
-            let mut guess = self.surface_light_guess.borrow_mut();
-            let input = SurfaceLightInput {
-                points,
-                triangles,
-                source,
-            };
-            let mut previous = self.surface_light_input.borrow_mut();
-            let light = if previous.as_ref() == Some(&input) && guess.is_some() {
-                guess.as_ref().unwrap().clone()
-            } else {
-                skin_light_diffusion::diffuse_with_initial(
-                    &input.points,
-                    &input.triangles,
-                    &input.source,
-                    [0.002, 0.001, 0.0005],
-                    guess.as_deref(),
-                )
-                .map_err(|error| {
-                    if trace {
-                        eprintln!("face mesh diffusion rejected: {error}");
-                    }
-                    voxy_render::SceneError::InvalidGeometry
-                })?
-            };
-            *previous = Some(input);
-            *guess = Some(light.clone());
-            Some(light)
-        } else {
-            None
-        };
-        mark("diffusion");
-        let eye_pose = self.face_pose();
-        let head = self.hair_head_matrix(self.time);
-        for (i, v) in vertices.iter_mut().enumerate() {
-            let n = normals[i].try_normalize().unwrap_or(self.normals[i]);
-            let lighting = 0.2 + 0.6 * n.dot(key).max(0.0) + 0.2 * n.dot(fill).max(0.0);
-            if i >= self.body_vertices {
-                v.uv = crate::female_eyes::uv(Vec3::from_array(self.vertices[i].position));
-                if crate::female_eyes::is_eye_uv(v.uv) {
-                    // OBJ corner splits must not turn the globe into flat-shaded patches.
-                    let bind = Vec3::from_array(self.vertices[i].position);
-                    let radial = (bind - crate::female_eyes::center(bind.x)).normalize();
-                    let n = head
-                        .transform_vector3(eye_pose.eye_rotation(bind.x) * radial)
-                        .normalize();
-                    v.color = [0.5 + 0.5 * n.x, 0.5 + 0.5 * n.y, 0.5 + 0.5 * n.z, 1.];
-                } else {
-                    v.color = [0.78 * lighting, 0.79 * lighting, 0.75 * lighting, 1.];
-                }
-                continue;
-            }
-            if v.uv == [0.; 2]
-                && (self.body_parameters.areola_radius_mm != 18.5
-                    || self.body_parameters.areola_pigmentation != 1.
-                    || self.body_parameters.left_areola_size != 1.
-                    || self.body_parameters.right_areola_size != 1.)
-            {
-                // Untextured-skin UV metadata; shader decodes radius and strength.
-                v.uv = [
-                    2. + self
-                        .body_parameters
-                        .areola_radius_at(self.vertices[i].position[0])
-                        / 1000.,
-                    self.body_parameters.areola_pigmentation,
-                ];
-            }
-            let base = [0.72, 0.46, 0.34];
-            // Artistic two-depth approximation: retain a local surface response
-            // alongside the diffused component instead of blurring all creases.
-            // The convex blend keeps the same response on uniformly lit skin.
-            let irradiance = surface_light.as_ref().map_or([lighting; 3], |light| {
-                light[i].map(|v| surface_fraction * lighting + (1. - surface_fraction) * v as f32)
-            });
-            v.color = [
-                base[0] * irradiance[0],
-                base[1] * irradiance[1],
-                base[2] * irradiance[2],
-                1.0,
-            ];
-        }
-        if self.show_skin {
-            for b in self.embedding.bindings() {
-                let ids = self.skin.triangles()[b.triangle];
-                let displacement: [f64; 3] = std::array::from_fn(|axis| {
-                    (0..3)
-                        .map(|j| {
-                            b.weights[j]
-                                * (self.skin.positions()[ids[j]][axis] - self.targets[ids[j]][axis])
-                        })
-                        .sum()
-                });
-                let amount = (displacement.iter().map(|v| v * v).sum::<f64>().sqrt() / 0.01)
-                    .clamp(0., 1.) as f32;
-                vertices[b.vertex].color = [amount, 0.25 + 0.5 * (1. - amount), 1. - amount, 1.];
-                vertices[b.vertex].uv = [-4., amount];
-            }
-        }
-        if self.show_strain {
-            let metrics = self
-                .skin
-                .surface_metrics()
-                .map_err(|_| voxy_render::SceneError::InvalidGeometry)?;
-            for binding in self.embedding.bindings() {
-                let value = metrics[binding.triangle]
-                    .principal_stretches
-                    .iter()
-                    .map(|stretch| (stretch - 1.).abs())
-                    .fold(0., f64::max);
-                let amount = (value / 0.1).clamp(0., 1.) as f32;
-                vertices[binding.vertex].color =
-                    [amount, 0.25 + 0.5 * (1. - amount), 1. - amount, 1.];
-                vertices[binding.vertex].uv = [-4., amount];
-            }
-        }
-        let mut indices = self.indices.clone();
-        if std::env::var("VOXY_FACE_DIAGNOSTIC_NO_EYES").as_deref() == Ok("1") {
-            indices = indices
-                .chunks_exact(3)
-                .filter(|ids| ids.iter().all(|&i| (i as usize) < self.body_vertices))
-                .flatten()
-                .copied()
-                .collect();
-        }
-        mark("vertex_lighting");
-        let posed_face = vertices[..self.body_vertices].to_vec();
-        self.features.append_configured_with_bindings(
-            &posed_face,
-            &normals[..self.body_vertices],
-            &mut vertices,
-            &mut indices,
-            self.hair_head_matrix(self.time),
-            self.face_pose(),
-            &self.face_parameters,
-            inherited_colors,
-        );
-        mark("face_features");
-        let face_end = vertices.len();
-        let pelvic_index_start = indices.len();
-        let mut pelvic_normals = Vec::new();
-        self.pelvic.append_with_normals(
-            &normal_geometry[..self.body_vertices],
-            &normals[..self.body_vertices],
-            &mut vertices,
-            &mut indices,
-            Some(&mut pelvic_normals),
-            self.pelvic_motion_state(),
-        );
-        self.last_pelvic_vertex_range.set([face_end, vertices.len()]);
-        let hair_start = vertices.len();
-        let _hair_index_start = indices.len();
-        let mut hair_normals = Vec::new();
-        if include_hair {
-            self.hair
-                .append_with_normals(&mut vertices, &mut indices, &mut hair_normals);
-        }
-        let hair_end = vertices.len();
-        let hair_index_end = indices.len();
-        if self.animation_only || !self.simulate_hair {
-            let head = self.hair_physics_head_matrix(self.time);
-            for vertex in &mut vertices[hair_start..] {
-                vertex.position = head
-                    .transform_point3(Vec3::from_array(vertex.position))
-                    .to_array();
-            }
-            for normal in &mut hair_normals {
-                *normal = head
-                    .transform_vector3(Vec3::from_array(*normal))
-                    .normalize_or_zero()
-                    .to_array();
-            }
-        }
-        self.finish_surface_vertices(&mut vertices, &displacement, face_end);
-        self.pelvic
-            .recess_covered_body_vertices(&normals[..self.body_vertices], &mut vertices);
-
-        mark("hair_and_shapes");
-        if let Some(film) = &self.film {
-            film.apply(&mut vertices, &mut indices, self.eye());
-        }
-        // Keep GPU capacity and topology stable across interactive probe toggles.
-        {
-            let center = if self.probe_enabled || self.probe_depth > 0. {
-                self.probe_center
-            } else {
-                [0., 0., 100.]
-            }; // Clipped beyond the camera's far plane.
-            let base = vertices.len() as u32;
-            for row in 0..=12 {
-                let phi = row as f32 * std::f32::consts::PI / 12.;
-                for column in 0..=24 {
-                    let theta = column as f32 * std::f32::consts::TAU / 24.;
-                    let normal =
-                        Vec3::new(phi.sin() * theta.cos(), phi.cos(), phi.sin() * theta.sin());
-                    let position = Vec3::from_array(center.map(|v| v as f32)) + normal * 0.02;
-                    let light = 0.3 + 0.7 * normal.dot(key).max(0.);
-                    vertices.push(SceneVertex {
-                        position: position.to_array(),
-                        uv: [0.; 2],
-                        color: [0.15 * light, 0.65 * light, light, 1.],
-                    });
-                }
-            }
-            for row in 0..12 {
-                for column in 0..24 {
-                    let a = base + row * 25 + column;
-                    indices.extend_from_slice(&[a, a + 25, a + 1, a + 1, a + 25, a + 26]);
-                }
-            }
-        }
-        if let Some(object) = &self.grasp_mesh {
-            for right in [false, true] {
-                let matrix = self.rig.hand_matrix(self.time as f32, right)
-                    * glam::Mat4::from_scale(Vec3::new(if right { -1. } else { 1. }, 1., 1.));
-                let base = vertices.len() as u32;
-                vertices.extend(object.vertices().iter().enumerate().map(|(i, v)| {
-                    let light = 0.3
-                        + 0.7
-                            * matrix
-                                .transform_vector3(self.grasp_normals[i])
-                                .dot(key)
-                                .max(0.);
-                    SceneVertex {
-                        position: matrix
-                            .transform_point3(Vec3::from_array(v.position))
-                            .to_array(),
-                        color: [
-                            v.color[0] * light,
-                            v.color[1] * light,
-                            v.color[2] * light,
-                            v.color[3],
-                        ],
-                        ..*v
-                    }
-                }));
-                for face in object.indices().chunks_exact(3) {
-                    let ids = if right {
-                        [face[0], face[2], face[1]]
-                    } else {
-                        [face[0], face[1], face[2]]
-                    };
-                    indices.extend(ids.map(|i| base + i));
-                }
-            }
-        }
-        mark("film_and_probe");
-        crate::female_transmission::apply(
-            &mut vertices,
-            &indices,
-            &self.vertices,
-            self.body_vertices,
-            self.hair_head_matrix(self.time),
-            &mut self.transmission_cache.borrow_mut(),
-        );
-        mark("transmission");
-        let mut coordinates = vec![[0.; 3]; vertices.len()];
-        for (coordinate, vertex) in coordinates
-            .iter_mut()
-            .zip(&self.vertices[..self.body_vertices])
-        {
-            *coordinate = vertex.position;
-        }
-        // Eye-only metadata: pigment/relief annulus radius in metres.
-        let pupil_radius = self
-            .face_parameters
-            .value("pupil_diameter_mm")
-            .unwrap_or(4.05)
-            * 0.0005;
-        for (coordinate, vertex) in coordinates.iter_mut().zip(&vertices) {
-            if crate::female_eyes::is_eye_uv(vertex.uv) {
-                *coordinate = [0., 0., pupil_radius];
-            }
-        }
-        // Hair radial normals come directly from the solved Cosserat frame, and
-        // pelvic manifold normals come directly from the 129x193 grid evaluation.
-        // Weld only the much smaller non-hair, non-pelvic surfaces.
-        let authored_normals = if self.film.is_none()
-            && self.face_parameters == crate::face_parameters::FaceParameters::default()
-        {
-            let prefix = SceneMesh::new(
-                vertices[..face_end].to_vec(),
-                indices[..pelvic_index_start].to_vec(),
-            )?
-            .with_prepared_upload_streams();
-            let suffix_indices = indices[hair_index_end..]
-                .iter()
-                .map(|i| {
-                    i.checked_sub(hair_end as u32)
-                        .ok_or(voxy_render::SceneError::InvalidGeometry)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let suffix = SceneMesh::new(vertices[hair_end..].to_vec(), suffix_indices)?
-                .with_prepared_upload_streams();
-            let mut combined = prefix.authored_normals().unwrap().to_vec();
-            // The same transported base normals already drive CPU lighting.
-            // Keep them in the draw stream whether the groom is separate or not.
-            for (output, normal) in combined.iter_mut().zip(&normals) {
-                *output = normal.to_array();
-            }
-            combined.append(&mut pelvic_normals);
-            combined.append(&mut hair_normals);
-            combined.extend_from_slice(suffix.authored_normals().unwrap());
-            Some(combined)
-        } else {
-            None
-        };
-        let mesh = SceneMesh::new(vertices, indices)?.with_material_coordinates(coordinates)?;
-        let mesh = if let Some(normals) = authored_normals {
-            mesh.with_normals(normals)?
-        } else {
-            mesh
-        };
-        mark("mesh_validation");
-        if let Some(film) = &self.film {
-            mesh.with_material_parameters(film.optical_parameters())
-        } else {
-            Ok(mesh)
-        }
-    }
-    pub fn verify(&self) -> Result<(), &'static str> {
-        if self.steps < 8
-            || self.max_displacement < 1e-6
-            || self.embedding.bindings().len() != self.body_vertices
-        {
-            return Err("female skin smoke did not observe deformation");
-        }
-        if self.simulate_hair {
-            self.hair.verify(self.hair_head_matrix(self.time))?;
-        }
-        Ok(())
-    }
 }
 #[cfg(test)]
 mod tests {
     #[test]
     #[ignore = "exports actual lash centerlines and strict skin crossings"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn audit_lash_skin_crossings() {
         let mut demo = super::FemaleDemo::new().unwrap();
         if let Ok(path) = std::env::var("VOXY_FACE_DIAGNOSTIC_PRESET") {
@@ -2871,7 +1614,10 @@ mod tests {
                 .iter()
                 .filter(|v| v.uv == [-0.25, 0.45])
                 .collect();
-            assert_eq!(lashes.len(), 144 * 102);
+            assert_eq!(
+                lashes.len(),
+                2 * crate::female_features::LASHES_PER_SIDE * 102
+            );
             let mut curves = Vec::new();
             let mut distal_crossings = 0;
             let mut root_crossings = 0;
@@ -2931,7 +1677,7 @@ mod tests {
                                 eprintln!("LASH TUBE DETAIL {}",serde_json::json!({
                                     "closure":closure,"strand":index,"row":row,"edge":[a.to_array(),b.to_array()],
                                     "triangle":triangles[triangle].map(|p|p.to_array()),
-                                    "centers":centers.iter().map(|p|p.to_array()).collect::<Vec<_>>(),
+                                    "centers":centers.iter().map(glam::DVec3::to_array).collect::<Vec<_>>(),
                                     "rings":strand.iter().map(|v|v.position).collect::<Vec<_>>()
                                 }));
                             }
@@ -2941,7 +1687,7 @@ mod tests {
                     tube_crossings += usize::from(!tube_hits.is_empty());
                 }
                 curves.push(serde_json::json!({"strand":index,"upper":index%72<48,
-                    "points":centers.iter().map(|p|p.to_array()).collect::<Vec<_>>(),"crossingSpans":hits,"tubeCrossingSpans":tube_hits}));
+                    "points":centers.iter().map(glam::DVec3::to_array).collect::<Vec<_>>(),"crossingSpans":hits,"tubeCrossingSpans":tube_hits}));
             }
             eprintln!(
                 "LASH SKIN closure={closure} root_crossing_strands={root_crossings} distal_crossing_strands={distal_crossings}"
@@ -2959,6 +1705,7 @@ mod tests {
         .unwrap();
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn surface_light_control_changes_irradiance_without_rebuilding_diffusion_or_geometry() {
         let mut demo = super::FemaleDemo::new().unwrap();
         demo.animation_only = true;
@@ -2996,6 +1743,7 @@ mod tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn forehead_wrinkle_relief_follows_brow_pose_without_reapplying_mask() {
         let mut demo = super::FemaleDemo::new().unwrap();
         demo.animation_only = true;
@@ -3045,6 +1793,7 @@ mod tests {
         assert_eq!(raised.indices(), raised_creased.indices());
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn camera_gaze_converges_from_both_eye_centers() {
         let mut demo = super::FemaleDemo::new().unwrap();
         demo.preview_expression = Some(Default::default());
@@ -3060,6 +1809,7 @@ mod tests {
     }
     use super::*;
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn grasp_preset_switch_preserves_pose_and_failed_load_keeps_target() {
         let mut demo = FemaleDemo::new().unwrap();
         demo.animation_only = true;
@@ -3146,6 +1896,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn full_character_follows_elapsed_frame_time() {
         for frames in [180, 120] {
             let mut demo = FemaleDemo::new().unwrap();
@@ -3181,6 +1932,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn physical_skin_preserves_forearm_surface() {
         let mut demo = FemaleDemo::new().unwrap();
         demo.simulate_hair = false;
@@ -3233,6 +1985,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn probe_contacts_actual_surface_and_retracts() {
         let mut demo = FemaleDemo::new().unwrap();
         demo.simulate_hair = false;
@@ -3269,6 +2022,7 @@ mod tests {
         println!("SKIN PROBE: peak axial reaction {maximum_force:.6} N; retracts without overlap");
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn complexion_follows_face_animation_and_leaves_eyes_untinted() {
         let mut demo = FemaleDemo::new().unwrap();
         demo.animation_only = true;
@@ -3326,6 +2080,7 @@ mod tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn animation_preview_uses_elapsed_time_without_skin_solver() {
         let mut demo = FemaleDemo::new().unwrap();
         demo.animation_only = true;
@@ -3337,6 +2092,7 @@ mod tests {
         assert_eq!(demo.skin.positions(), demo.skin.rest_positions());
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn ordinary_gesture_keeps_rendered_feet_at_their_support_height() {
         let mut demo = FemaleDemo::new().unwrap();
         let rest = demo.mesh().unwrap();
@@ -3361,6 +2117,7 @@ mod tests {
         }
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn secondary_face_and_hair_colliders_share_the_rendered_head_pose() {
         let mut demo = FemaleDemo::new().unwrap();
         demo.secondary_only = true;
@@ -3396,6 +2153,7 @@ mod tests {
         ));
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn jump_excitation_matches_visible_root_and_stops_during_settling() {
         let mut demo = FemaleDemo::new().unwrap();
         // A stationary root must not receive an invisible jump force.
@@ -3440,6 +2198,7 @@ mod tests {
         std::fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn delayed_full_model_frame_matches_six_fixed_physics_steps() {
         let mut delayed = FemaleDemo::new().unwrap();
         let mut fixed = FemaleDemo::new().unwrap();
@@ -3491,6 +2250,7 @@ mod tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn gpu_body_stream_preserves_every_non_hair_vertex() {
         let mut demo = FemaleDemo::new().unwrap();
         demo.secondary_only = true;
@@ -3520,6 +2280,7 @@ mod tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn parallel_full_secondary_preserves_skin_and_hair_contacts() {
         let mut demo = FemaleDemo::new().unwrap();
         demo.secondary_only = true;
@@ -3555,6 +2316,7 @@ mod tests {
         assert_eq!(demo.steps, 8);
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn film_substrate_matches_rendered_body_without_visual_work() {
         let mut demo = FemaleDemo::new().unwrap();
         demo.simulate_hair = false;
@@ -3624,6 +2386,7 @@ mod tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn rejected_skin_step_preserves_secondary_regions_and_attachment_state() {
         let snapshot = |demo: &FemaleDemo| {
             format!(
@@ -3658,6 +2421,7 @@ mod tests {
         }
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn full_secondary_demo_advances_skin_and_all_volume_regions() {
         let mut demo = FemaleDemo::new().unwrap();
         demo.secondary_only = true;
@@ -3707,6 +2471,7 @@ mod tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn preview_has_visible_soft_region_motion_and_settles() {
         let mut demo = FemaleDemo::new().unwrap();
         demo.secondary_only = true;
@@ -3754,6 +2519,7 @@ mod tests {
         assert!(demo.secondary.iter().all(|s| s.velocity()[1].abs() < 0.003));
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn secondary_motion_changes_actual_model_vertices() {
         let mut demo = FemaleDemo::new().unwrap();
         demo.simulate_hair = false;
@@ -3780,6 +2546,7 @@ mod tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn real_mesh_loads_and_skin_deforms_rendered_surface() {
         let mut demo = FemaleDemo::new().unwrap();
         demo.simulate_hair = false;
@@ -3840,6 +2607,7 @@ mod tests {
 #[cfg(test)]
 mod morphology_tests {
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn face_live_reload_keeps_last_valid_preset() {
         let mut demo = super::FemaleDemo::new().unwrap();
         demo.animation_only = true;
@@ -3858,6 +2626,116 @@ mod morphology_tests {
     }
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
+    fn hair_live_reload_rebuilds_only_on_change_and_keeps_last_valid_preset() {
+        use crate::hair_parameters::{HairParameters, Hairstyle};
+
+        let mut demo = super::FemaleDemo::new().unwrap();
+        demo.animation_only = true;
+        let path =
+            std::env::temp_dir().join(format!("voxy-hair-reload-{}.json", std::process::id()));
+        let write = |text: &str| std::fs::write(&path, text).unwrap();
+        write(r#"{"style":"bob","length_m":0.2,"density":0.5}"#);
+        demo = demo.with_hair_parameter_file(path.clone()).unwrap();
+        assert_eq!(demo.hair_parameters.style, Hairstyle::Bob);
+        assert_eq!(demo.hair_parameters.value("length_m"), Some(0.2));
+        let bob_guides = demo.hair.gpu_surface_frames().len() / 21;
+        assert!(
+            bob_guides < 469,
+            "bob should use fewer guides: {bob_guides}"
+        );
+        let bob_state = demo.hair.state_debug();
+        let bob_mesh = demo.mesh().unwrap();
+        let bob_hair_vertices = bob_mesh
+            .vertices()
+            .iter()
+            .filter(|vertex| vertex.uv[0] == -7.0)
+            .count();
+        assert_eq!(
+            bob_hair_vertices,
+            bob_guides * 21 * crate::hair_parameters::FOLLOWERS_PER_GUIDE * 4
+        );
+
+        // Unchanged content: touching/rewriting the same JSON must not rebuild
+        // the live solver state (the hair keeps its simulated positions).
+        write(r#"{"style":"bob","length_m":0.2,"density":0.5}"#);
+        demo.hair_parameter_revision = None;
+        demo.advance(0.).unwrap();
+        assert_eq!(
+            demo.hair.state_debug(),
+            bob_state,
+            "unchanged preset rebuilt hair"
+        );
+        assert_eq!(demo.hair_parameters.style, Hairstyle::Bob);
+
+        // Invalid JSON and out-of-range controls keep the last valid groom.
+        write("{not json");
+        demo.hair_parameter_revision = None;
+        demo.advance(0.02).unwrap();
+        assert_eq!(demo.hair_parameters.style, Hairstyle::Bob);
+        assert_eq!(demo.hair_parameters.value("length_m"), Some(0.2));
+        write(r#"{"style":"mohawk"}"#);
+        demo.hair_parameter_revision = None;
+        demo.advance(0.04).unwrap();
+        assert_eq!(demo.hair_parameters.style, Hairstyle::Bob);
+        write(r#"{"style":"bob","length_m":0.2,"density":0.5,"eumelanin":0.2}"#);
+        demo.hair_parameter_revision = None;
+        demo.advance(0.06).unwrap();
+        assert_eq!(demo.hair_parameters.style, Hairstyle::Bob);
+        assert_eq!(demo.hair_parameters.eumelanin, 0.2);
+        // Pigment-only changes rebuild the canonical groom with identical guide
+        // state and change the appended fibre colour.
+        assert_eq!(
+            demo.hair.state_debug(),
+            bob_state,
+            "pigment-only preset changed guide state"
+        );
+        assert_eq!(demo.hair.gpu_surface_frames().len() / 21, bob_guides);
+        let pigment_mesh = demo.mesh().unwrap();
+        let recoloured = bob_mesh
+            .vertices()
+            .iter()
+            .zip(pigment_mesh.vertices())
+            .filter(|(a, b)| a.uv[0] == -7.0 && a.color != b.color)
+            .count();
+        assert!(
+            recoloured > 0,
+            "pigment-only preset did not recolour the hair"
+        );
+        // A geometry change rebuilds and changes the solver state.
+        write(r#"{"style":"bob","length_m":0.23,"density":0.5,"eumelanin":0.2}"#);
+        demo.hair_parameter_revision = None;
+        demo.advance(0.08).unwrap();
+        assert_eq!(demo.hair_parameters.value("length_m"), Some(0.23));
+        assert_ne!(
+            demo.hair.state_debug(),
+            bob_state,
+            "geometry preset did not rebuild"
+        );
+
+        // `set_hair_parameters` accepts a parsed preset and is a no-op when equal.
+        let same = demo.hair_parameters.clone();
+        let before = demo.hair.state_debug();
+        demo.set_hair_parameters(same).unwrap();
+        assert_eq!(
+            demo.hair.state_debug(),
+            before,
+            "equal parameters rebuilt hair"
+        );
+        let invalid = HairParameters::default().patched(&serde_json::json!({"length_m": 9.0}));
+        assert!(invalid.is_err());
+        let invalid_direct = HairParameters {
+            length_m: 99.0,
+            ..HairParameters::default()
+        };
+        assert!(demo.set_hair_parameters(invalid_direct).is_err());
+        assert_eq!(demo.hair_parameters.style, Hairstyle::Bob);
+
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn face_constructor_preserves_animated_topology_and_attachment_density() {
         let mut demo = super::FemaleDemo::new().unwrap();
         demo.animation_only = true;
@@ -3888,6 +2766,7 @@ mod morphology_tests {
     }
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn parameters_preserve_real_model_topology_and_motion() {
         let mut demo = super::FemaleDemo::new().unwrap();
         demo.secondary_only = true;
@@ -3930,6 +2809,7 @@ mod morphology_tests {
 #[cfg(test)]
 mod parameter_reload_tests {
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn watched_file_updates_and_invalid_json_keeps_last_body() {
         let path = std::env::temp_dir().join(format!("voxy-reload-{}.json", std::process::id()));
         std::fs::write(&path, "{\"height_cm\":182,\"breast_size\":1.3}").unwrap();
@@ -3951,6 +2831,7 @@ mod parameter_reload_tests {
 #[cfg(test)]
 mod film_tests {
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn actual_model_accepts_film_and_advances_a_frame() {
         let mut demo = super::FemaleDemo::new().unwrap();
         demo.secondary_only = true;
@@ -3970,6 +2851,7 @@ mod film_tests {
 #[cfg(test)]
 mod parameter_skin_rebase_tests {
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn pupil_parameter_changes_only_eye_metadata_not_geometry_or_skin() {
         let mut demo = super::FemaleDemo::new().unwrap();
         demo.animation_only = true;
@@ -4008,6 +2890,7 @@ mod parameter_skin_rebase_tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn skin_material_coordinates_stay_attached_across_morph_and_animation() {
         let mut demo = super::FemaleDemo::new().unwrap();
         demo.animation_only = true;
@@ -4053,6 +2936,7 @@ mod parameter_skin_rebase_tests {
     }
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn parameter_edit_rebases_shell_without_accumulating_morphs() {
         let mut demo = super::FemaleDemo::new().unwrap();
         demo.secondary_only = true;
@@ -4104,6 +2988,7 @@ mod parameter_skin_rebase_tests {
 #[cfg(test)]
 mod parameterized_hair_tests {
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn edited_groom_and_collider_advance_in_the_same_space() {
         let mut demo = super::FemaleDemo::new().unwrap();
         demo.secondary_only = true;
@@ -4135,6 +3020,7 @@ mod parameterized_hair_tests {
 #[cfg(test)]
 mod nipple_refinement_tests {
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn response_advances_with_animation_time_and_survives_target_changes() {
         let mut demo = super::FemaleDemo::new().unwrap();
         demo.animation_only = true;
@@ -4182,6 +3068,7 @@ mod nipple_refinement_tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn response_uses_integrated_solver_time_instead_of_unconsumed_frame_time() {
         let mut demo = super::FemaleDemo::new().unwrap();
         demo.secondary_only = true;
@@ -4203,6 +3090,7 @@ mod nipple_refinement_tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn refined_landmarks_have_complete_bindings_and_visible_cold_deformation() {
         let mut demo = super::FemaleDemo::new().unwrap();
         demo.surface_diffusion_enabled = false;
@@ -4255,6 +3143,7 @@ mod nipple_refinement_tests {
 #[cfg(test)]
 mod film_state_capture_tests {
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn moving_body_film_conserves_source_adjusted_mass_over_two_seconds() {
         let mut demo = super::FemaleDemo::new().unwrap();
         demo.secondary_only = true;
@@ -4352,14 +3241,17 @@ mod film_state_capture_tests {
         assert!((actual - initial - demo.time * 1e-9 * density).abs() < initial * 1e-12);
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn physical_film_uses_consumed_solver_time_and_current_surface() {
         check_physical_film_clock(true);
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn full_skin_solver_film_uses_consumed_time_and_current_surface() {
         check_physical_film_clock(false);
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn animated_film_uses_current_pose_and_rejects_truncated_time() {
         let mut demo = super::FemaleDemo::new().unwrap();
         demo.animation_only = true;
@@ -4414,6 +3306,7 @@ mod film_state_capture_tests {
         assert_eq!(demo.film.as_ref().unwrap().state_snapshot(), state);
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn viewer_callback_exports_actual_film_once_for_the_requested_frame() {
         let directory = std::env::temp_dir().join(format!(
             "voxy-viewer-film-{}-{}",
@@ -4460,6 +3353,7 @@ mod film_state_capture_tests {
 #[cfg(test)]
 mod male_asset_tests {
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn male_source_has_complete_bindings_and_advances() {
         let mut male = super::FemaleDemo::new_male().unwrap();
         assert_eq!(male.body_vertices, 44_880);
@@ -4483,6 +3377,7 @@ mod male_asset_tests {
 #[cfg(test)]
 mod model_selection_tests {
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn source_switch_rebuilds_bindings_and_preserves_view_controls() {
         let mut model = super::FemaleDemo::new().unwrap();
         model.show_strain = true;
@@ -4512,6 +3407,7 @@ mod model_selection_tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn source_switch_transfers_existing_fluid_without_mass_loss() {
         let mut model = super::FemaleDemo::new().unwrap();
         model.enable_film([0., 0.20, 0.13], 0.04, 5e-8).unwrap();
@@ -4549,6 +3445,7 @@ mod model_selection_tests {
 #[cfg(test)]
 mod source_switch_geometry_tests {
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn switched_film_uses_morphed_geometry_in_the_first_frame() {
         let mut model = super::FemaleDemo::new().unwrap();
         model.animation_only = true;
@@ -4584,6 +3481,7 @@ mod source_switch_geometry_tests {
 #[cfg(test)]
 mod same_source_film_morph_tests {
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn morphed_film_updates_immediately_without_resetting_time_or_mass() {
         let mut model = super::FemaleDemo::new().unwrap();
         model.animation_only = true;
@@ -4628,6 +3526,7 @@ mod same_source_film_morph_tests {
         assert!((reset["massKg"].as_f64().unwrap() - mass).abs() / mass < 1e-12);
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn appearance_only_edit_preserves_live_physics_and_film() {
         let mut model = super::FemaleDemo::new().unwrap();
         model.animation_only = true;
@@ -4681,22 +3580,236 @@ mod warm_light_tests {
 #[cfg(test)]
 mod authored_jump_integration_tests {
     use super::*;
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct JumpFrameCheckpoint {
+        version: u32,
+        executable_blake3: String,
+        frame: usize,
+        continuous_contacts: bool,
+        rows: Vec<serde_json::Value>,
+        time: f64,
+        animation_time: f64,
+        accumulator: f64,
+        max_displacement: f64,
+        targets: Vec<[f64; 3]>,
+        secondary: [[[f64; 3]; 2]; 4],
+        lashes: Vec<[[f64; 3]; 2]>,
+        regions: Vec<physics_bio::tissue::TissueCheckpoint>,
+        skin: physics_bio::skin::SkinCheckpoint,
+        hair: crate::female_hair::FemaleHairCheckpoint,
+    }
+
+    fn jump_pose_digest(demo: &FemaleDemo) -> String {
+        let mut pose = blake3::Hasher::new();
+        for position in demo.skin.positions() {
+            for coordinate in position {
+                pose.update(&coordinate.to_le_bytes());
+            }
+        }
+        for frame in demo.hair.gpu_surface_frames() {
+            for vector in [frame.position_arc, frame.u_red, frame.v_green, frame.w_blue] {
+                for coordinate in vector {
+                    pose.update(&coordinate.to_le_bytes());
+                }
+            }
+        }
+        pose.finalize().to_hex().to_string()
+    }
+
+    impl JumpFrameCheckpoint {
+        fn executable_digest() -> &'static str {
+            static DIGEST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            DIGEST.get_or_init(|| {
+                let executable = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+                let mut hash = blake3::Hasher::new();
+                hash.update_reader(executable).unwrap();
+                hash.finalize().to_hex().to_string()
+            })
+        }
+
+        fn restore(self, demo: &mut FemaleDemo) -> Result<(), &'static str> {
+            if self.version != 2
+                || self.executable_blake3 != Self::executable_digest()
+                || self.frame > 720
+                || [self.time, self.animation_time, self.accumulator]
+                    .iter()
+                    .any(|v| !v.is_finite())
+                || !self.max_displacement.is_finite()
+                || self.max_displacement < 0.
+                || self.targets.len() != demo.targets.len()
+                || !self.targets.iter().flatten().all(|v| v.is_finite())
+                || self.regions.len() != demo.regions.len()
+            {
+                return Err("invalid jump checkpoint");
+            }
+
+            let mut skin = demo.skin.clone();
+            skin.restore_checkpoint(self.skin)?;
+            let mut hair = demo.hair.prepare_checkpoint(self.hair)?;
+            let mut secondary = demo.secondary.clone();
+            for (motion, state) in secondary.iter_mut().zip(self.secondary) {
+                motion.restore_kinematics(state)?;
+            }
+            let lashes = demo.features.prepare_lash_checkpoint(self.lashes)?;
+            let mut regions = demo.regions.clone();
+            for (region, state) in regions.iter_mut().zip(self.regions) {
+                region.restore_checkpoint(state)?;
+            }
+
+            demo.skin = skin;
+            demo.hair.exchange_prepared(&mut hair);
+            demo.secondary = secondary;
+            demo.features.publish_lashes(lashes);
+            demo.regions = regions;
+            demo.targets = self.targets;
+            demo.time = self.time;
+            demo.animation_time = self.animation_time;
+            demo.steps = self.frame;
+            demo.accumulator = self.accumulator;
+            demo.max_displacement = self.max_displacement;
+            Ok(())
+        }
+
+        fn write(
+            demo: &FemaleDemo,
+            directory: &std::path::Path,
+            continuous_contacts: bool,
+            rows: &[serde_json::Value],
+        ) -> std::io::Result<()> {
+            let checkpoint = Self {
+                version: 2,
+                executable_blake3: Self::executable_digest().to_owned(),
+                frame: demo.steps,
+                continuous_contacts,
+                rows: rows.to_vec(),
+                time: demo.time,
+                animation_time: demo.animation_time,
+                accumulator: demo.accumulator,
+                max_displacement: demo.max_displacement,
+                targets: demo.targets.clone(),
+                secondary: demo
+                    .secondary
+                    .each_ref()
+                    .map(|motion| [motion.offset(), motion.velocity()]),
+                lashes: demo.features.lash_checkpoint(),
+                regions: demo
+                    .regions
+                    .iter()
+                    .map(crate::volume_regions::Region::checkpoint)
+                    .collect(),
+                skin: demo.skin.checkpoint(),
+                hair: demo.hair.checkpoint(),
+            };
+            let temporary = directory.join("frame-state.json.tmp");
+            let file = std::fs::File::create(&temporary)?;
+            let mut writer = std::io::BufWriter::new(file);
+            serde_json::to_writer(&mut writer, &checkpoint)?;
+            std::io::Write::flush(&mut writer)?;
+            std::fs::rename(temporary, directory.join("frame-state.json"))
+        }
+    }
+
+    #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
+    fn jump_checkpoint_repeats_next_authored_frame() {
+        compare_next_authored_frame_after_checkpoint(false);
+    }
+
+    #[test]
+    #[ignore = "full-density continuous contacts can take several minutes per frame"]
+    fn jump_checkpoint_repeats_next_continuous_authored_frame() {
+        compare_next_authored_frame_after_checkpoint(true);
+    }
+
+    fn compare_next_authored_frame_after_checkpoint(continuous_contacts: bool) {
+        let mut demo = FemaleDemo::new().unwrap();
+        demo.secondary_only = true;
+        demo.simulate_hair = true;
+        demo.enable_authored_jump().unwrap();
+        if continuous_contacts {
+            demo.hair.qualify_continuous_contacts();
+        }
+        demo.advance(1. / 120.).unwrap();
+
+        let path = std::env::temp_dir().join(format!(
+            "voxy-jump-checkpoint-{}-{continuous_contacts}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&path).unwrap();
+        let state_path = path.join("frame-state.json");
+        JumpFrameCheckpoint::write(&demo, &path, continuous_contacts, &[]).unwrap();
+        let checkpoint: JumpFrameCheckpoint =
+            serde_json::from_slice(&std::fs::read(&state_path).unwrap()).unwrap();
+
+        demo.advance(1. / 120.).unwrap();
+        JumpFrameCheckpoint::write(&demo, &path, continuous_contacts, &[]).unwrap();
+        let expected = std::fs::read(&state_path).unwrap();
+
+        let mut restored = FemaleDemo::new().unwrap();
+        restored.secondary_only = true;
+        restored.simulate_hair = true;
+        restored.enable_authored_jump().unwrap();
+        if continuous_contacts {
+            restored.hair.qualify_continuous_contacts();
+        }
+        checkpoint.restore(&mut restored).unwrap();
+        restored.advance(1. / 120.).unwrap();
+        JumpFrameCheckpoint::write(&restored, &path, continuous_contacts, &[]).unwrap();
+        let actual = std::fs::read(&state_path).unwrap();
+        std::fs::remove_dir_all(path).unwrap();
+        assert_eq!(blake3::hash(&actual), blake3::hash(&expected));
+    }
+
     #[test]
     #[ignore = "real GPU and original full-density coupled authored jump with continuous contacts"]
     fn coupled_authored_jump_real_gpu_hair_first_frame() {
-        qualify_coupled_gpu_frames(true, 1);
+        qualify_coupled_gpu_frames(true, 1, true, None);
     }
     #[test]
     #[ignore = "real GPU and original full-density coupled authored jump in default runtime contact mode"]
     fn coupled_authored_jump_real_gpu_hair_default_first_frame() {
-        qualify_coupled_gpu_frames(false, 1);
+        qualify_coupled_gpu_frames(false, 1, true, None);
     }
     #[test]
     #[ignore = "real GPU, full-density continuous-contact authored jump including the difficult second frame"]
     fn coupled_authored_jump_real_gpu_hair_two_frames() {
-        qualify_coupled_gpu_frames(true, 2);
+        qualify_coupled_gpu_frames(true, 2, true, None);
     }
-    fn qualify_coupled_gpu_frames(continuous: bool, frames: usize) {
+    #[test]
+    #[ignore = "requires real GPU; paired first frame of the full-density continuous-contact jump"]
+    fn coupled_authored_jump_real_gpu_refinement_readback_parity() {
+        let full = qualify_coupled_gpu_frames(true, 1, true, None);
+        let tail = qualify_coupled_gpu_frames(true, 1, false, None);
+        assert!(
+            full == tail,
+            "readback changed the published pose or GPU work"
+        );
+    }
+    #[test]
+    #[ignore = "requires real GPU; paired full-density first frame with selective precision fallback"]
+    fn coupled_authored_jump_real_gpu_five_fallback_parity() {
+        let ordinary = qualify_coupled_gpu_frames(true, 1, true, Some(false));
+        let selective = qualify_coupled_gpu_frames(true, 1, true, Some(true));
+        assert!(
+            ordinary == selective,
+            "selective fallback changed the pose or GPU work"
+        );
+    }
+
+    #[derive(PartialEq)]
+    struct CoupledFrameResult {
+        skin_bits: Vec<u64>,
+        hair_bits: Vec<u32>,
+        contact_submissions: usize,
+        native_fallbacks: usize,
+    }
+    fn qualify_coupled_gpu_frames(
+        continuous: bool,
+        frames: usize,
+        full_readback: bool,
+        five_fallback: Option<bool>,
+    ) -> CoupledFrameResult {
         assert!((1..=2).contains(&frames));
         let instance = voxy_render::GraphicsOptions::default().create_instance();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
@@ -4711,6 +3824,10 @@ mod authored_jump_integration_tests {
             crate::gpu_hair_solver::GpuHairLinearSolver::new_coupled(&device, &queue),
         )
         .unwrap();
+        solver.joint_full_refinement_readback = full_readback;
+        if let Some(enabled) = five_fallback {
+            solver.set_five_fallback_for_qualification(enabled);
+        }
         let mut demo = FemaleDemo::new().unwrap();
         demo.secondary_only = true;
         demo.simulate_hair = true;
@@ -4751,7 +3868,7 @@ mod authored_jump_integration_tests {
                     .all(|v| v.is_finite())
             );
             eprintln!(
-                "COUPLED HAIR GPU passed_frames={frame} bounded_frames={frames} required_full_cycle=720 continuous_contacts={continuous} elapsed_s={} structural_calls={} refinement_dispatches={} joint_coordinate_calls={} joint_equality_dispatches={} joint_equality_submissions={} coordinate_batches={} reused_qr_columns={} dual_hint_attempts={} early_release_directions={} admitted={} native_fallbacks={} scope=bounded_frames_only_no_full_cycle_or_FPS_claim",
+                "COUPLED HAIR GPU passed_frames={frame} bounded_frames={frames} required_full_cycle=720 continuous_contacts={continuous} full_refinement_readback={full_readback} elapsed_s={} structural_calls={} refinement_dispatches={} joint_coordinate_calls={} joint_equality_dispatches={} joint_equality_submissions={} coordinate_batches={} reused_qr_columns={} dual_hint_attempts={} early_release_directions={} admitted={} native_fallbacks={} scope=bounded_frames_only_no_full_cycle_or_FPS_claim",
                 began.elapsed().as_secs_f64(),
                 solver.calls,
                 solver.refinement_dispatches,
@@ -4766,8 +3883,31 @@ mod authored_jump_integration_tests {
                 solver.joint_native_fallbacks
             );
         }
+        CoupledFrameResult {
+            skin_bits: demo
+                .skin
+                .positions()
+                .iter()
+                .flatten()
+                .map(|v| v.to_bits())
+                .collect(),
+            hair_bits: demo
+                .hair
+                .gpu_surface_frames()
+                .into_iter()
+                .flat_map(|frame| {
+                    [frame.position_arc, frame.u_red, frame.v_green, frame.w_blue]
+                        .into_iter()
+                        .flatten()
+                        .map(f32::to_bits)
+                })
+                .collect(),
+            contact_submissions: solver.joint_equality_submissions,
+            native_fallbacks: solver.joint_native_fallbacks,
+        }
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn coupled_hair_backend_preserves_publication_and_native_retry() {
         struct Backend {
             calls: usize,
@@ -4839,7 +3979,18 @@ mod authored_jump_integration_tests {
     }
     #[test]
     #[ignore = "full 720-frame authored jump with original skin and 469-guide groom"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn authored_jump_full_coupled_cycle_qualification() {
+        const FULL_CYCLE_FRAMES: usize = 720;
+        let frame_limit = std::env::var("VOXY_AUTHORED_JUMP_FRAME_LIMIT")
+            .ok()
+            .map_or(FULL_CYCLE_FRAMES, |limit| {
+                limit.parse::<usize>().expect("invalid frame limit")
+            });
+        assert!((1..=FULL_CYCLE_FRAMES).contains(&frame_limit));
         let directory = std::path::PathBuf::from(
             std::env::var("VOXY_AUTHORED_JUMP_QUALIFICATION_DIR")
                 .expect("set qualification output directory"),
@@ -4880,19 +4031,53 @@ mod authored_jump_integration_tests {
             None
         };
         assert_eq!(demo.hair.gpu_surface_frames().len(), 469 * 21);
-        let mut rows = Vec::new();
+        let resume = std::env::var_os("VOXY_AUTHORED_JUMP_RESUME_FRAME_STATE");
+        let requested_frame_state = std::env::var_os("VOXY_AUTHORED_JUMP_WRITE_FRAME_STATE");
+        assert!(
+            !gpu_enabled || (resume.is_none() && requested_frame_state.is_none()),
+            "GPU checkpoint support requires preserving backend state"
+        );
+        let write_frame_state = !gpu_enabled;
+        let mut rows = if let Some(path) = resume {
+            let checkpoint: JumpFrameCheckpoint = serde_json::from_reader(std::io::BufReader::new(
+                std::fs::File::open(path).unwrap(),
+            ))
+            .unwrap();
+            assert_eq!(checkpoint.continuous_contacts, continuous_contacts);
+            assert!(checkpoint.frame <= frame_limit);
+            assert_eq!(checkpoint.rows.len(), checkpoint.frame);
+            for (index, row) in checkpoint.rows.iter().enumerate() {
+                assert_eq!(row["frame"].as_u64(), Some(index as u64 + 1));
+            }
+            let rows = checkpoint.rows.clone();
+            checkpoint.restore(&mut demo).unwrap();
+            if let Some(last) = rows.last() {
+                assert_eq!(last["time_s"].as_f64(), Some(demo.time));
+                assert_eq!(
+                    last["published_pose_blake3"].as_str(),
+                    Some(jump_pose_digest(&demo).as_str()),
+                    "checkpoint pose differs from the last accepted frame"
+                );
+            }
+            rows
+        } else {
+            Vec::new()
+        };
+        let resumed_after_frame = write_frame_state
+            .then_some(demo.steps)
+            .filter(|&frame| frame > 0);
         let write = |status: &str,
                      phase: &str,
                      frame: usize,
                      error: Option<&str>,
                      rows: &Vec<serde_json::Value>| {
-            let report = serde_json::json!({"status":status,"phase":phase,"process_id":std::process::id(),"updated_unix_ms":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis(),"attempted_frame":frame,"completed_frames":rows.len(),"required_frames":720,"simulated_seconds":rows.len() as f64/120.,"guide_count":469,"segments_per_guide":20,"authored_jump":true,"continuous_contacts":continuous_contacts,"gpu_hair_backend":gpu_enabled,"error":error,"steps":rows,"scope":"actual coupled simulation; skin and geometric admission CPU; no rendering or FPS claim"});
+            let report = serde_json::json!({"status":status,"phase":phase,"process_id":std::process::id(),"updated_unix_ms":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis(),"attempted_frame":frame,"completed_frames":rows.len(),"resumed_after_frame":resumed_after_frame,"required_frames":FULL_CYCLE_FRAMES,"requested_frames":frame_limit,"simulated_seconds":rows.len() as f64/120.,"guide_count":469,"segments_per_guide":20,"authored_jump":true,"continuous_contacts":continuous_contacts,"gpu_hair_backend":gpu_enabled,"error":error,"steps":rows,"scope":"actual coupled simulation; skin and geometric admission CPU; no rendering or FPS claim"});
             let temporary = directory.join("summary.json.tmp");
             std::fs::write(&temporary, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
             std::fs::rename(temporary, directory.join("summary.json")).unwrap();
         };
-        write("running", "initializing", 0, None, &rows);
-        for frame in 1..=720 {
+        write("running", "initializing", demo.steps, None, &rows);
+        for frame in demo.steps + 1..=frame_limit {
             let previous_time = demo.time;
             let previous_steps = demo.steps;
             let previous_skin = demo.skin.positions().to_vec();
@@ -4910,10 +4095,10 @@ mod authored_jump_integration_tests {
                 "AUTHORED FULL CYCLE BEGIN frame={frame}/720 completed={}",
                 rows.len()
             );
-            let advance = match gpu.as_mut() {
+            let advance = physics::hair::observe_contact_frame(frame, || match gpu.as_mut() {
                 Some(solver) => demo.advance_with_hair_solver(1. / 120., solver),
                 None => demo.advance(1. / 120.),
-            };
+            });
             if let Err(error) = advance {
                 let preserved = demo.time == previous_time
                     && demo.steps == previous_steps
@@ -4953,18 +4138,41 @@ mod authored_jump_integration_tests {
             }
             let elapsed = started.elapsed().as_secs_f64() * 1000.;
             let gpu_counts=gpu.as_ref().map(|solver|serde_json::json!({"structural_calls":solver.calls,"joint_coordinate_calls":solver.joint_coordinate_calls,"joint_equality_dispatches":solver.joint_equality_dispatches,"joint_equality_submissions":solver.joint_equality_submissions,"joint_result_cache_hits":solver.joint_result_cache_hits,"workspace_creations":solver.joint_workspace_creations,"workspace_reuses":solver.joint_workspace_reuses,"coordinate_batches":solver.joint_coordinate_batches,"joint_admitted":solver.joint_admitted,"native_contact_fallbacks":solver.joint_native_fallbacks}));
-            rows.push(serde_json::json!({"frame":frame,"time_s":demo.time,"elapsed_ms":elapsed,"skin_ms":demo.solver_ms[0],"hair_ms":demo.solver_ms[1],"gpu_counts":gpu_counts}));
+            if frame == 1 && std::env::var_os("VOXY_AUTHORED_JUMP_EXPORT_FIRST_POSE").is_some() {
+                let hair: Vec<_> = demo
+                    .hair
+                    .gpu_surface_frames()
+                    .iter()
+                    .map(|f| [f.position_arc, f.u_red, f.v_green, f.w_blue])
+                    .collect();
+                serde_json::to_writer(
+                    std::fs::File::create(directory.join("first-pose.json")).unwrap(),
+                    &serde_json::json!({"skin": demo.skin.positions(), "hair": hair}),
+                )
+                .unwrap();
+            }
+            let published_pose_blake3 = jump_pose_digest(&demo);
+            rows.push(serde_json::json!({"frame":frame,"time_s":demo.time,"elapsed_ms":elapsed,"skin_ms":demo.solver_ms[0],"hair_ms":demo.solver_ms[1],"gpu_counts":gpu_counts,"published_pose_blake3":published_pose_blake3,"hair_substeps":demo.hair.last_step_substeps()}));
+            if write_frame_state {
+                JumpFrameCheckpoint::write(&demo, &directory, continuous_contacts, &rows).unwrap();
+            }
             write("running", "completed_frame", frame, None, &rows);
             eprintln!(
                 "AUTHORED FULL CYCLE frame={frame}/720 time_s={} elapsed_ms={elapsed:.3} skin_ms={:.3} hair_ms={:.3}",
                 demo.time, demo.solver_ms[0], demo.solver_ms[1]
             );
         }
-        assert_eq!(demo.steps, 720);
-        write("passed", "complete", 720, None, &rows);
+        assert_eq!(demo.steps, frame_limit);
+        let status = if frame_limit == FULL_CYCLE_FRAMES {
+            "passed"
+        } else {
+            "partial"
+        };
+        write(status, "complete", frame_limit, None, &rows);
     }
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn authored_jump_initialization_preserves_rest_and_advances_coupled_skin_hair() {
         let mut demo = FemaleDemo::new().unwrap();
         demo.secondary_only = true;
@@ -5033,6 +4241,52 @@ mod authored_jump_integration_tests {
         ));
     }
     #[test]
+    #[cfg_attr(
+        not(feature = "slow-tests"),
+        ignore = "slow: authored gait asset parse in debug"
+    )]
+    fn gait_hair_physics_opt_in_steps_hair_under_authored_gait() {
+        use crate::humanoid_locomotion::LocomotionClip;
+        let snapshot = |frames: &[voxy_render::FiberSurfaceFrame]| {
+            frames
+                .iter()
+                .map(|frame| (frame.position_arc, frame.u_red, frame.v_green, frame.w_blue))
+                .collect::<Vec<_>>()
+        };
+        // One gait binding, two ticks: default (false) must leave hair untouched;
+        // opting in steps the solver against the freshly published gait pose.
+        let mut gait = FemaleDemo::new().unwrap();
+        gait.animation_only = true;
+        assert!(!gait.gait_hair_physics);
+        gait.enable_authored_gait(LocomotionClip::Walk).unwrap();
+        let before = snapshot(&gait.gpu_hair_surface_frames());
+        gait.advance(1. / 120.).unwrap();
+        assert!(!gait.hair_in_posed_space());
+        assert_eq!(gait.gpu_hair_surface_transform(), gait.hair_head_pose());
+        let after_skeleton_only = snapshot(&gait.gpu_hair_surface_frames());
+        assert_eq!(
+            before, after_skeleton_only,
+            "gait_hair_physics=false must leave hair untouched"
+        );
+        assert_eq!(gait.steps, 0);
+        gait.gait_hair_physics = true;
+        let before_opt_in = snapshot(&gait.gpu_hair_surface_frames());
+        gait.advance(1. / 120.).unwrap();
+        assert!(gait.hair_in_posed_space());
+        assert_eq!(gait.gpu_hair_surface_transform(), glam::Mat4::IDENTITY);
+        let after_opt_in = snapshot(&gait.gpu_hair_surface_frames());
+        assert_ne!(
+            before_opt_in, after_opt_in,
+            "gait_hair_physics=true must advance the hair solver"
+        );
+        assert_eq!(
+            gait.steps, 0,
+            "gait hair stepping must not claim nonlinear physical steps"
+        );
+    }
+
+    #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn grounded_preview_keeps_shared_source_when_replacing_the_body() {
         use crate::humanoid_locomotion::LocomotionClip;
         let mut demo = FemaleDemo::new().unwrap();
@@ -5167,6 +4421,10 @@ mod authored_jump_integration_tests {
     #[allow(
         clippy::await_holding_refcell_ref,
         reason = "single-threaded test: the input is only borrowed immutably while the GPU work awaits"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
     )]
     fn physical_stance_gpu_incident_matches_cpu_equation() {
         pollster::block_on(async {
@@ -5433,6 +4691,7 @@ mod authored_jump_integration_tests {
     }
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn physical_stance_preview_renders_the_accepted_pose() {
         let mut demo = FemaleDemo::new().unwrap();
         demo.enable_physical_stance().unwrap();

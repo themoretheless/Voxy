@@ -1,0 +1,41 @@
+--- a/src/liquid_runtime/runtime.rs
++++ b/src/liquid_runtime/runtime.rs
+@@ -861,9 +861,22 @@
+         } else {
+             let report = if let Some(config) = supports {
+                 let loads = vec![physics::contact::ContactWrench::default(); states.len()];
+-                let report = candidate
+-                    .liquid
+-                    .step_with_supported_rigid_body_point_forces(
++                let report = if has_points {
++                    candidate
++                        .liquid
++                        .step_with_supported_rigid_body_point_forces(
++                            dt,
++                            &mut states,
++                            &world,
++                            dynamics,
++                            128,
++                            rotation,
++                            &loads,
++                            &point_loads,
++                            config,
++                        )
++                } else {
++                    candidate.liquid.step_with_supported_rigid_body_forces(
+                         dt,
+                         &mut states,
+                         &world,
+@@ -871,10 +884,10 @@
+                         128,
+                         rotation,
+                         &loads,
+-                        &point_loads,
+                         config,
+                     )
+-                    .map_err(|e| world.impact_error(e, "scene supported liquid body step"))?;
++                }
++                .map_err(|e| world.impact_error(e, "scene supported liquid body step"))?;
+                 support_report = Some(report);
+                 report.rigid.world
+             } else if has_points {

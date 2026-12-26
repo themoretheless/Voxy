@@ -2,6 +2,104 @@
 use glam::{Vec2, Vec3};
 
 pub const MATERIAL_SHADER: &str = include_str!("female_material.wgsl");
+
+pub const SURFACE_SHADER: &str = include_str!("female_eye_surface.wgsl");
+
+/// Independent material texture: no eye texels are written into the skin/hair atlas.
+pub fn material_atlas() -> &'static voxy_model::eye::Rgba8Image {
+    use voxy_model::eye::{EyeConfig, Rgba8Image, generate};
+    static ATLAS: std::sync::OnceLock<Rgba8Image> = std::sync::OnceLock::new();
+    ATLAS.get_or_init(|| {
+        let eye = generate(&EyeConfig {
+            seed: 42,
+            texture_size: 512,
+            ..EyeConfig::default()
+        })
+        .expect("default character eye maps are valid");
+        let mut pixels = vec![0_u8; 1536 * 1024 * 4];
+        let mut copy = |x0: usize, y0: usize, source: &Rgba8Image| {
+            for y in 0..source.height() as usize {
+                let src = y * source.width() as usize * 4;
+                let dst = ((y0 + y) * 1536 + x0) * 4;
+                let len = source.width() as usize * 4;
+                pixels[dst..dst + len].copy_from_slice(&source.as_raw()[src..src + len]);
+            }
+        };
+        for (panel, source) in [
+            &eye.textures.iris_color,
+            &eye.textures.iris_normal,
+            &eye.textures.iris_orm,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            copy(panel * 512, 0, source);
+        }
+        for (panel, source) in [
+            &eye.textures.sclera_color,
+            &eye.textures.sclera_normal,
+            &eye.textures.sclera_orm,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            copy(panel * 512, 512, source);
+        }
+        // The eye is opaque. Iris colour textures use zero alpha outside their
+        // circular pigment disk; that mask must not discard the sclera through
+        // the shared material's early alpha test.
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel[3] = 255;
+        }
+        Rgba8Image::from_raw(1536, 1024, pixels).expect("character eye atlas dimensions")
+    })
+}
+
+/// Split only legacy globe triangles. Vertex IDs and all deformation streams stay aligned.
+pub fn partition_globes(
+    mesh: &voxy_render::SceneMesh,
+) -> Result<(voxy_render::SceneMesh, voxy_render::SceneMesh), voxy_render::SceneError> {
+    let mut body = Vec::new();
+    let mut eyes = Vec::new();
+    for triangle in mesh.indices().chunks_exact(3) {
+        let target = if is_globe_triangle(mesh, triangle) {
+            &mut eyes
+        } else {
+            &mut body
+        };
+        target.extend_from_slice(triangle);
+    }
+    let build = |indices| {
+        let mut split = voxy_render::SceneMesh::new(mesh.vertices().to_vec(), indices)?;
+        if let Some(coordinates) = mesh.explicit_material_coordinates() {
+            split = split.with_material_coordinates(coordinates.to_vec())?;
+        }
+        if let Some(normals) = mesh.authored_normals() {
+            split = split.with_normals(normals.to_vec())?;
+        }
+        Ok(split)
+    };
+    Ok((build(body)?, build(eyes)?))
+}
+
+/// `indices` of `mesh` without the legacy globe triangles, for hosts that draw
+/// generated eyes from an index partition of the character mesh.
+#[must_use]
+pub fn without_globes(mesh: &voxy_render::SceneMesh, indices: &[u32]) -> Vec<u32> {
+    indices
+        .chunks_exact(3)
+        .filter(|triangle| !is_globe_triangle(mesh, triangle))
+        .flatten()
+        .copied()
+        .collect()
+}
+
+fn is_globe_triangle(mesh: &voxy_render::SceneMesh, triangle: &[u32]) -> bool {
+    triangle
+        .iter()
+        .all(|&index| is_eye_uv(mesh.vertices()[index as usize].uv))
+}
+
 pub fn center(x: f32) -> Vec3 {
     if x > 0. {
         Vec3::new(0.032_892_3, 0.712_416, 0.121_601)
@@ -102,6 +200,37 @@ pub fn refined_globe(mesh: &voxy_render::SceneMesh) -> (Vec<voxy_render::SceneVe
     let mut vertices = mesh.vertices().to_vec();
     let mut indices = mesh.indices().to_vec();
     let origin = center(vertices[0].position[0]);
+    // The inherited globe is the eyelid-fitting outer surface. Replace only its
+    // anterior cap with the anatomical 7.8 mm corneal sphere. This keeps the
+    // original rig/gaze path and depth-tested lid contact without a second
+    // transparent draw that could paint over the iris.
+    let anatomy = voxy_model::eye::EyeAnatomy::default();
+    let cornea_center = anatomy.cornea_center_z_m();
+    for vertex in &mut vertices {
+        let offset = Vec3::from_array(vertex.position) - origin;
+        let radial = offset.truncate().length();
+        let blend = 1. - smooth(0.00535, 0.00675, radial);
+        let mut normal = offset.normalize();
+        if offset.z > 0. && blend > 0. {
+            let cornea_z = cornea_center
+                + (anatomy.cornea_radius_mm.powi(2) * 1e-6 - offset.x.powi(2) - offset.y.powi(2))
+                    .max(0.)
+                    .sqrt();
+            vertex.position = (origin
+                + Vec3::new(
+                    offset.x,
+                    offset.y,
+                    offset.z.mul_add(1. - blend, cornea_z * blend),
+                ))
+            .to_array();
+            let cornea_normal = Vec3::new(offset.x, offset.y, cornea_z - cornea_center)
+                / (anatomy.cornea_radius_mm * 0.001);
+            normal = normal.lerp(cornea_normal, blend).normalize();
+        }
+        // OBJ vertices have no useful RGB normals. Encode the complete smooth
+        // globe, not only the corneal cap, before the gaze transform consumes it.
+        vertex.color[..3].copy_from_slice(&(normal * 0.5 + Vec3::splat(0.5)).to_array());
+    }
     for _ in 0..2 {
         let mut edges = std::collections::HashMap::new();
         let mut refined = Vec::with_capacity(indices.len() * 4);
@@ -115,12 +244,36 @@ pub fn refined_globe(mesh: &voxy_render::SceneMesh) -> (Vec<voxy_render::SceneVe
                     let pb = Vec3::from_array(vb.position) - origin;
                     let radius = 0.5 * (pa.length() + pb.length());
                     let direction = (pa + pb).try_normalize().unwrap_or(Vec3::Z);
-                    let point = origin + direction * radius;
+                    let mut point = origin + direction * radius;
+                    let offset = point - origin;
+                    let radial = offset.truncate().length();
+                    let blend = 1. - smooth(0.00535, 0.00675, radial);
+                    if offset.z > 0. && blend > 0. {
+                        let cornea_z = cornea_center
+                            + (anatomy.cornea_radius_mm.powi(2) * 1e-6
+                                - offset.x.powi(2)
+                                - offset.y.powi(2))
+                            .max(0.)
+                            .sqrt();
+                        point.z = origin.z + offset.z.mul_add(1. - blend, cornea_z * blend);
+                    }
+                    let normal_offset = point - origin;
+                    let mut normal = normal_offset.normalize();
+                    if normal_offset.z > 0. && blend > 0. {
+                        let cornea_normal = Vec3::new(
+                            normal_offset.x,
+                            normal_offset.y,
+                            point.z - origin.z - cornea_center,
+                        ) / (anatomy.cornea_radius_mm * 0.001);
+                        normal = normal.lerp(cornea_normal, blend).normalize();
+                    }
+                    let mut color = va.color;
+                    color[..3].copy_from_slice(&(normal * 0.5 + Vec3::splat(0.5)).to_array());
                     let index = u32::try_from(vertices.len()).expect("eye vertices");
                     vertices.push(voxy_render::SceneVertex {
                         position: point.to_array(),
                         uv: uv(point),
-                        color: va.color,
+                        color,
                     });
                     index
                 })
@@ -139,6 +292,53 @@ pub fn refined_globe(mesh: &voxy_render::SceneMesh) -> (Vec<voxy_render::SceneVe
 mod tests {
     use super::*;
     #[test]
+    fn generated_material_has_an_independent_atlas() {
+        let atlas = material_atlas();
+        assert_eq!((atlas.width(), atlas.height()), (1536, 1024));
+        assert!(atlas.as_raw().chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert!(
+            atlas
+                .as_raw()
+                .chunks_exact(4)
+                .any(|pixel| pixel != [255; 4])
+        );
+        let pixel = |x: usize, y: usize| {
+            let offset = (y * atlas.width() as usize + x) * 4;
+            &atlas.as_raw()[offset..offset + 4]
+        };
+        // The lower iris must not be overwritten by the scleral panel.
+        assert_ne!(pixel(256, 384), pixel(256, 512 + 128));
+        assert!(pixel(256, 384)[1] > pixel(256, 384)[0]);
+    }
+    #[test]
+    fn index_partitions_lose_only_whole_globe_triangles() {
+        let vertex = |uv| voxy_render::SceneVertex {
+            position: [0.; 3],
+            uv,
+            color: [1.; 4],
+        };
+        let mesh = voxy_render::SceneMesh::new(
+            vec![
+                vertex([0.2, 0.02]),
+                vertex([0.2, 0.03]),
+                vertex([0.25, 0.02]),
+                vertex([0.6, 0.5]),
+            ],
+            vec![0, 1, 2, 0, 1, 3, 3, 1, 0],
+        )
+        .unwrap();
+        assert_eq!(
+            without_globes(&mesh, mesh.indices()),
+            [0, 1, 3, 3, 1, 0],
+            "only the triangle with every vertex on the globe atlas goes"
+        );
+        assert_eq!(without_globes(&mesh, &[0, 1, 2]), [] as [u32; 0]);
+        assert_eq!(
+            partition_globes(&mesh).unwrap().0.indices(),
+            without_globes(&mesh, mesh.indices())
+        );
+    }
+    #[test]
     fn equator_keeps_a_single_material_and_continuous_sclera_coordinates() {
         let center = center(1.);
         let front = uv(center + Vec3::new(0.009, 0.004, 0.000001));
@@ -148,7 +348,7 @@ mod tests {
         assert!(pigment(Vec2::from_array(front)).min_element() > 0.7);
     }
     #[test]
-    fn refinement_preserves_globe_radius_and_valid_topology() {
+    fn refinement_matches_anatomy_and_preserves_valid_topology() {
         let asset = voxy_render::ObjAsset::parse(
             include_str!("../../../assets/characters/blender-female/eye-l.obj"),
             voxy_render::ObjLimits::default(),
@@ -166,9 +366,27 @@ mod tests {
             .collect();
         let min = radii.iter().copied().fold(f32::INFINITY, f32::min);
         let max = radii.iter().copied().fold(0., f32::max);
+        let anatomy = voxy_model::eye::EyeAnatomy::default();
+        let cornea_center = anatomy.cornea_center_z_m();
         assert!(vertices.iter().all(|v| {
-            let r = Vec3::from_array(v.position).distance(origin);
-            r.is_finite() && r >= min - 1e-6 && r <= max + 1e-6
+            let offset = Vec3::from_array(v.position) - origin;
+            let r = offset.length();
+            let radial = offset.truncate().length();
+            let normal = Vec3::from_array(v.color[..3].try_into().unwrap()) * 2.0 - Vec3::ONE;
+            let valid = r.is_finite() && (normal.length() - 1.0).abs() < 1e-5;
+            if offset.z > 0.0 && radial < 0.00535 {
+                let expected_z = cornea_center
+                    + (anatomy.cornea_radius_mm.powi(2) * 1e-6
+                        - offset.x.powi(2)
+                        - offset.y.powi(2))
+                    .sqrt();
+                valid && (offset.z - expected_z).abs() < 2e-6
+            } else if offset.z <= 0.0 || radial > 0.00675 {
+                valid && r >= min - 1e-6 && r <= max + 1e-6
+            } else {
+                // The intervening annulus deliberately blends two different spheres.
+                valid
+            }
         }));
     }
     #[test]
@@ -198,5 +416,48 @@ mod tests {
         assert!(pigment(Vec2::from_array(posterior)).min_element() > 0.7);
         assert!(!is_eye_uv([0., 0.]));
         assert!(!is_eye_uv([0.5, 0.5]));
+        let dark = pupil_diameter_mm(0.01);
+        let bright = pupil_diameter_mm(1000.0);
+        assert!(dark > bright && bright >= 1.8 && dark <= 8.0);
+        assert!(saccade_peak_angular_velocity_deg_s(15.0) > 300.0);
+        assert!((minimum_jerk_saccade_progress(0.5) - 0.5).abs() < 1e-6);
     }
+}
+
+/// Computes the peak human saccadic angular velocity in degrees/second from saccade
+/// amplitude `amplitude_deg` using Bahill's main-sequence saturating exponential
+/// $\omega_{\max} = V_{\text{sat}} (1 - \exp(-A / A_0))$.
+#[must_use]
+pub fn saccade_peak_angular_velocity_deg_s(amplitude_deg: f32) -> f32 {
+    if !amplitude_deg.is_finite() || amplitude_deg <= 0.0 {
+        return 0.0;
+    }
+    let a = amplitude_deg.clamp(0.0, 90.0);
+    750.0 * (1.0 - (-a / 16.0).exp())
+}
+
+/// Evaluates the normalized minimum-jerk trajectory progress $10 u^3 - 15 u^4 + 6 u^5 \in [0, 1]$
+/// for saccadic eye rotation at normalized phase $u \in [0, 1]$.
+#[must_use]
+pub fn minimum_jerk_saccade_progress(phase: f32) -> f32 {
+    if !phase.is_finite() {
+        return 0.0;
+    }
+    let u = phase.clamp(0.0, 1.0);
+    u * u * u * (10.0 + u * (-15.0 + 6.0 * u))
+}
+
+/// Computes the physiological human pupil diameter in millimeters (`1.8..=8.0 mm`) as a
+/// function of adapting luminance `luminance_cd_m2` ($\text{cd/m}^2$) using the Stanley–Davies /
+/// Watson–Yellott pupillary light reflex formula.
+#[must_use]
+pub fn pupil_diameter_mm(luminance_cd_m2: f32) -> f32 {
+    if !luminance_cd_m2.is_finite() || luminance_cd_m2 <= 0.0 {
+        return 7.75;
+    }
+    // Field diameter a = 10 deg -> corneal flux density F = L * a = 10 * L
+    let f = (luminance_cd_m2 * 10.0).clamp(1e-4, 1e6);
+    let x = (f / 846.0).powf(0.41);
+    let d = 7.75 - 5.75 * (x / (x + 2.0));
+    d.clamp(1.8, 8.0)
 }

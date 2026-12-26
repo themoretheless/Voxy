@@ -1,153 +1,58 @@
-use std::fmt;
-use std::sync::Arc;
-
-use bytemuck::{Pod, Zeroable};
-use glam::camera::rh::{
-    proj::directx::{orthographic, perspective},
-    view::look_at_mat4,
-};
-use glam::{Mat4, Vec3, Vec4};
-use voxy_core::{CHUNK_EDGE, ChunkPos};
+use bytemuck::Zeroable;
+use glam::{Mat4, Vec3};
+use std::collections::BTreeMap;
+use voxy_core::ChunkPos;
 use voxy_lighting::LightVolume;
-use voxy_mesher::{ChunkMesh, FaceDir, Quad, QuadDiagonal, RenderLayer};
+use voxy_mesher::ChunkMesh;
+#[cfg(test)]
+use voxy_mesher::{FaceDir, Quad, QuadDiagonal, RenderLayer};
 use wgpu::util::DeviceExt;
 
+#[cfg(test)]
+use crate::MaterialLayer;
 use crate::skinned::{GpuSkinnedMesh, create_skin_layout, create_skinned_pipeline, upload_skinned};
-use crate::{BodycamPostProcess, BodycamRig, MaterialLayer, MaterialPack, MaterialSet};
+use crate::{BodycamPostProcess, BodycamRig, MaterialPack, MaterialSet};
 use crate::{SkinnedMesh, SkinnedUploadError};
+#[cfg(test)]
+use std::sync::Arc;
+mod bodycam_capture;
+mod camera_math;
+mod far_lod;
+mod packed_window;
+pub use far_lod::{
+    FAR_LOD_LIGHTING_POLICY, FAR_LOD_PHOTOREAL_POLICY, FAR_LOD_TRANSLUCENT_POLICY, FarGpuQuad,
+    PreparedFarLod,
+};
+pub use packed_window::{ChunkUpdateLayout, PreparedChunkUpdate, PreparedLitWindow};
+mod actor_draws;
+#[path = "resident_frame_timing.rs"]
+mod resident_frame_timing;
 mod skinned_lod;
+mod target;
+mod voxel_visibility;
+pub(crate) use voxel_visibility::TerrainWalls;
+pub use voxel_visibility::VoxelViewStats;
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Pod, Zeroable)]
-pub struct GpuQuad {
-    pub origin: [u8; 4],
-    pub extent_face: [u8; 4],
-    pub material_layer: [u16; 2],
-    pub ao_diagonal: [u8; 4],
-    pub chunk_slot: [u16; 2],
-}
-
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+use camera_math::PhotorealCameraUniform;
+#[cfg(test)]
+use camera_math::{CameraUniform, chunk_intersects_frustum};
+use camera_math::{
+    ChunkMeta, SharedCameraBindings, camera_half_extents, camera_uniform, camera_view_projection,
+    pack_light_words, photoreal_camera_uniform, relative_chunk_origin,
+};
+use pipelines::ResidentChunkSlot;
+pub use pipelines::{CameraView, GpuQuad, RenderOutcome, SkinnedMotionOutput, SurfaceState};
 pub use voxy_gpu_core::GpuIndirectMesh;
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-struct CameraUniform {
-    view_proj: [[f32; 4]; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-struct PhotorealCameraUniform {
-    view_proj: [[f32; 4]; 4],
-    camera_eye: [f32; 4],
-    flashlight_pos: [f32; 4],
-    flashlight_dir: [f32; 4],
-    subject_spheres: [[f32; 4]; 12],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-struct ChunkMeta {
-    relative_origin: [i32; 4],
-    light_info: [u32; 4],
-}
-
-impl From<Quad> for GpuQuad {
-    fn from(quad: Quad) -> Self {
-        Self {
-            origin: [quad.origin[0], quad.origin[1], quad.origin[2], 0],
-            extent_face: [
-                quad.extent_u.get(),
-                quad.extent_v.get(),
-                face_code(quad.face),
-                0,
-            ],
-            material_layer: [quad.material.0, layer_code(quad.layer)],
-            ao_diagonal: [
-                quad.ao[0],
-                quad.ao[1],
-                quad.ao[2],
-                (quad.ao[3] & 0x7f) | (u8::from(quad.diagonal == QuadDiagonal::Vu) << 7),
-            ],
-            chunk_slot: [0, 0],
-        }
-    }
-}
-
-impl GpuQuad {
-    fn with_chunk_slot(mut self, chunk_slot: u16) -> Self {
-        self.chunk_slot[0] = chunk_slot;
-        self
-    }
-}
-
-const fn face_code(face: FaceDir) -> u8 {
-    match face {
-        FaceDir::NegX => 0,
-        FaceDir::PosX => 1,
-        FaceDir::NegY => 2,
-        FaceDir::PosY => 3,
-        FaceDir::NegZ => 4,
-        FaceDir::PosZ => 5,
-    }
-}
-
-const fn layer_code(layer: RenderLayer) -> u16 {
-    match layer {
-        RenderLayer::Opaque => 0,
-        RenderLayer::Cutout => 1,
-        RenderLayer::Translucent => 2,
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SurfaceState {
-    Active,
-    Suspended,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RenderOutcome {
-    Presented,
-    Reconfigured,
-    SkippedTimeout,
-    SkippedOccluded,
-    SkippedValidation,
-    Suspended,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CameraView {
-    pub eye: Vec3,
-    pub target: Vec3,
-    pub up: Vec3,
-    pub vertical_fov_radians: f32,
-    pub near_plane: f32,
-}
-
-impl Default for CameraView {
-    fn default() -> Self {
-        Self {
-            eye: Vec3::new(52.0, 38.0, 52.0),
-            target: Vec3::new(16.0, 5.0, 16.0),
-            up: Vec3::Y,
-            vertical_fov_radians: 55_f32.to_radians(),
-            near_plane: 0.1,
-        }
-    }
-}
-
-/// Partial-scene skeletal motion from one successfully presented resident frame.
-#[derive(Debug)]
-pub struct SkinnedMotionOutput<'a> {
-    pub presentation_id: u64,
-    pub reset_history: bool,
-    pub motion: &'a wgpu::Texture,
-}
 
 #[derive(Debug)]
 pub struct Renderer {
-    surface: wgpu::Surface<'static>,
+    frame_timing: Option<resident_frame_timing::Timing>,
+    profile_pose: bool,
+    pose_timing: Option<(crate::RenderPoseProfile, std::time::Duration)>,
+    profile_acquire: std::time::Duration,
+    profile_gpu: [Option<f64>; 4],
+    surface: target::Target,
     adapter: wgpu::Adapter,
     readback_pool: crate::ComputeReadbackPool,
     compute_memory_budget: crate::ComputeMemoryBudget,
@@ -157,12 +62,14 @@ pub struct Renderer {
     config: wgpu::SurfaceConfiguration,
     state: SurfaceState,
     clear_color: wgpu::Color,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: pipelines::VoxelLayerPipelines,
     indirect_pipeline: wgpu::RenderPipeline,
     indirect_mesh: Option<GpuIndirectMesh>,
     skinned_pipeline: wgpu::RenderPipeline,
     skin_layout: wgpu::BindGroupLayout,
     skinned: Option<GpuSkinnedMesh>,
+    skinned_envelope: Option<crate::SceneSkinEnvelope>,
+    actor_groups: Option<actor_draws::Groups>,
     skinned_lod: Option<crate::skinned_lod_gpu::GpuSkinnedLod>,
     skinned_motion: Option<crate::skinned_motion::ResidentSkinnedMotion>,
     skinned_camera_history: crate::MotionHistory,
@@ -174,21 +81,43 @@ pub struct Renderer {
     camera_layout: wgpu::BindGroupLayout,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
+    shared_camera: Option<SharedCameraBindings>,
     camera: CameraView,
     chunk_meta_buffer: wgpu::Buffer,
+    chunk_meta_capacity: usize,
     light_buffer: wgpu::Buffer,
+    light_words_capacity: usize,
     material_layout: wgpu::BindGroupLayout,
     material_pack: MaterialPack,
     material_set: MaterialSet,
     material_bind_group: wgpu::BindGroup,
     quad_buffer: wgpu::Buffer,
+    quad_capacity: usize,
     quad_count: u32,
-    chunk_draws: Vec<([i32; 4], std::ops::Range<u32>)>,
+    chunk_upload_bytes: usize,
+    chunk_draws: Vec<pipelines::ChunkLayerDraws>,
+    resident_chunk_slots: BTreeMap<ChunkPos, ResidentChunkSlot>,
+    /// Bumped whenever the resident slot layout/origins are replaced; prepared near-chunk
+    /// updates validate against it so a stale worker result is never applied.
+    chunk_layout_epoch: u64,
     resident_camera_anchor: ChunkPos,
+    far_pipeline: pipelines::VoxelLayerPipelines,
+    far_photoreal_pipeline: pipelines::VoxelLayerPipelines,
+    far_quad_buffer: wgpu::Buffer,
+    far_quad_capacity: usize,
+    far_draws: Vec<far_lod::FarChunkDraws>,
+    far_quad_count: u32,
+    far_chunk_count: usize,
+    far_upload_bytes: usize,
+    far_camera_anchor: ChunkPos,
     depth_texture: wgpu::Texture,
     depth_view: wgpu::TextureView,
     native_vegetation: Option<crate::NativeVegetation>,
     bodycam_enabled: bool,
+    /// Opt-in far photoreal detail LOD (`--far-photoreal-fast`); false keeps full detail.
+    far_photoreal_fast: bool,
+    /// Opt-in near PBR detail LOD (`--near-photoreal-fast`); false keeps full detail.
+    near_photoreal_fast: bool,
     bodycam_rig: BodycamRig,
     bodycam_flashlight_pos: Vec3,
     bodycam_flashlight_dir: Vec3,
@@ -197,9 +126,11 @@ pub struct Renderer {
     photoreal_camera_layout: wgpu::BindGroupLayout,
     photoreal_camera_buffer: wgpu::Buffer,
     photoreal_camera_bind_group: wgpu::BindGroup,
-    photoreal_pipeline: wgpu::RenderPipeline,
+    shared_photoreal_camera: Option<SharedCameraBindings>,
+    photoreal_pipeline: pipelines::VoxelLayerPipelines,
     photoreal_indirect_pipeline: wgpu::RenderPipeline,
     photoreal_skinned_pipeline: wgpu::RenderPipeline,
+    photoreal_fibre_pipeline: wgpu::RenderPipeline,
     bodycam_post: BodycamPostProcess,
 }
 
@@ -220,7 +151,6 @@ impl Renderer {
     /// # Errors
     ///
     /// Returns a typed initialization error when surface, adapter, device, or capabilities fail.
-    #[allow(clippy::too_many_lines)]
     pub async fn new<T>(target: T, width: u32, height: u32) -> Result<Self, RendererError>
     where
         T: Into<wgpu::SurfaceTarget<'static>>,
@@ -232,7 +162,6 @@ impl Renderer {
     ///
     /// # Errors
     /// Returns an initialization error if the selected backend or surface is unavailable.
-    #[allow(clippy::too_many_lines)]
     pub async fn new_with_options<T>(
         target: T,
         width: u32,
@@ -250,7 +179,6 @@ impl Renderer {
     /// Instance backend policy must match `options`; its display must match target.
     /// # Errors
     /// Reports unavailable surfaces, adapters, devices and renderer capabilities.
-    #[allow(clippy::too_many_lines)]
     pub async fn new_with_instance<T>(
         target: T,
         width: u32,
@@ -264,11 +192,25 @@ impl Renderer {
         let surface = instance
             .create_surface(target)
             .map_err(RendererError::CreateSurface)?;
+        Self::initialize(Some(surface), width, height, options, instance).await
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
+    async fn initialize(
+        surface: Option<wgpu::Surface<'static>>,
+        width: u32,
+        height: u32,
+        options: crate::GraphicsOptions,
+        instance: wgpu::Instance,
+    ) -> Result<Self, RendererError> {
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: options.power_preference,
                 force_fallback_adapter: options.force_fallback_adapter,
-                compatible_surface: Some(&surface),
+                compatible_surface: surface.as_ref(),
                 apply_limit_buckets: false,
             })
             .await
@@ -279,6 +221,9 @@ impl Renderer {
             .contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS)
         {
             required_features |= wgpu::Features::MAPPABLE_PRIMARY_BUFFERS;
+        }
+        if options.profile_timestamps {
+            required_features |= adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
         }
         // Ray query is an experimental wgpu feature: requesting it is refused unless the
         // device also opts into experimental features, which needs `unsafe` and is not
@@ -299,17 +244,8 @@ impl Renderer {
         device.set_device_lost_callback(move |reason, message| {
             let _ = failure_callback.set(format!("{reason:?}: {message}"));
         });
-        let mut config = surface
-            .get_default_config(&adapter, width.max(1), height.max(1))
-            .ok_or(RendererError::UnsupportedSurface)?;
-        if let Some(mode) = options.present.mode()
-            && surface
-                .get_capabilities(&adapter)
-                .present_modes
-                .contains(&mode)
-        {
-            config.present_mode = mode;
-        }
+        let config =
+            target::Target::configuration(surface.as_ref(), &adapter, width, height, options)?;
         // This device is still private to initialization, so error scopes cannot
         // capture another caller's resource operations. Unsupported shader/limit
         // combinations and allocations must return errors rather than panic.
@@ -318,12 +254,18 @@ impl Renderer {
         let state = if width == 0 || height == 0 {
             SurfaceState::Suspended
         } else {
-            surface.configure(&device, &config);
             SurfaceState::Active
         };
+        let surface = target::Target::new(surface, &device, &config, state == SurfaceState::Active);
         let camera_layout = create_camera_layout(&device);
         let material_layout = create_material_layout(&device);
         let pipeline = create_pipeline(&device, config.format, &camera_layout, &material_layout);
+        let far_pipeline = pipelines::create_far_pipelines(
+            &device,
+            config.format,
+            &camera_layout,
+            &material_layout,
+        );
         let indirect_pipeline =
             create_indirect_pipeline(&device, config.format, &camera_layout, &material_layout);
         let skin_layout = create_skin_layout(&device);
@@ -335,14 +277,24 @@ impl Renderer {
             &skin_layout,
         );
         let photoreal_camera_layout = create_photoreal_camera_layout(&device);
-        let (photoreal_pipeline, photoreal_indirect_pipeline, photoreal_skinned_pipeline) =
-            create_photoreal_pipelines(
-                &device,
-                wgpu::TextureFormat::Rgba16Float,
-                &photoreal_camera_layout,
-                &material_layout,
-                &skin_layout,
-            );
+        let (
+            photoreal_pipeline,
+            photoreal_indirect_pipeline,
+            photoreal_skinned_pipeline,
+            photoreal_fibre_pipeline,
+        ) = create_photoreal_pipelines(
+            &device,
+            wgpu::TextureFormat::Rgba16Float,
+            &photoreal_camera_layout,
+            &material_layout,
+            &skin_layout,
+        );
+        let far_photoreal_pipeline = pipelines::create_far_photoreal_pipelines(
+            &device,
+            wgpu::TextureFormat::Rgba16Float,
+            &photoreal_camera_layout,
+            &material_layout,
+        );
         let bodycam_post =
             BodycamPostProcess::new(&device, config.format, config.width, config.height);
         let bodycam_rig = BodycamRig::default();
@@ -373,12 +325,12 @@ impl Renderer {
         let chunk_meta_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Voxy initial chunk metadata"),
             contents: bytemuck::bytes_of(&ChunkMeta::zeroed()),
-            usage: wgpu::BufferUsages::STORAGE,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
         let light_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Voxy initial light data"),
             contents: bytemuck::bytes_of(&u32::from_le_bytes([0xf0; 4])),
-            usage: wgpu::BufferUsages::STORAGE,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
         let camera_bind_group = create_camera_bind_group(
             &device,
@@ -394,14 +346,33 @@ impl Renderer {
             &chunk_meta_buffer,
             &light_buffer,
         );
+        let shared_camera = SharedCameraBindings::new(
+            &device,
+            &camera_layout,
+            &camera_buffer,
+            &chunk_meta_buffer,
+            &light_buffer,
+        );
+        let shared_photoreal_camera = SharedCameraBindings::new(
+            &device,
+            &photoreal_camera_layout,
+            &photoreal_camera_buffer,
+            &chunk_meta_buffer,
+            &light_buffer,
+        );
         let material_pack = default_material_pack();
-        let material_set = MaterialSet::upload(&device, &queue, &material_pack);
+        let material_set = MaterialSet::builtin(&device, &queue, &material_pack);
         let material_bind_group =
             create_material_bind_group(&device, &material_layout, &material_set);
         let quad_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Voxy empty quad buffer"),
             contents: bytemuck::bytes_of(&GpuQuad::zeroed()),
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        });
+        let far_quad_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Voxy empty far LOD quad buffer"),
+            contents: bytemuck::bytes_of(&FarGpuQuad::zeroed()),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
         let (depth_texture, depth_view) = create_depth(&device, config.width, config.height);
         let validation_error = validation_scope.pop().await;
@@ -409,7 +380,16 @@ impl Renderer {
         if let Some(error) = validation_error.or(allocation_error) {
             return Err(RendererError::Initialization(error));
         }
+        let frame_timing = options
+            .profile_timestamps
+            .then(|| resident_frame_timing::Timing::new(&device))
+            .flatten();
         Ok(Self {
+            frame_timing,
+            profile_pose: options.profile_timestamps,
+            pose_timing: None,
+            profile_acquire: std::time::Duration::ZERO,
+            profile_gpu: [None; 4],
             surface,
             adapter,
             readback_pool: crate::ComputeReadbackPool::for_device(&device),
@@ -431,6 +411,8 @@ impl Renderer {
             skinned_pipeline,
             skin_layout,
             skinned: None,
+            skinned_envelope: None,
+            actor_groups: None,
             skinned_lod: None,
             skinned_motion: None,
             skinned_camera_history: crate::MotionHistory::default(),
@@ -442,21 +424,39 @@ impl Renderer {
             camera_layout,
             camera_buffer,
             camera_bind_group,
+            shared_camera,
             camera,
             chunk_meta_buffer,
+            chunk_meta_capacity: 1,
             light_buffer,
+            light_words_capacity: 1,
             material_layout,
             material_pack,
             material_set,
             material_bind_group,
             quad_buffer,
+            quad_capacity: 1,
             quad_count: 0,
+            chunk_upload_bytes: 0,
             chunk_draws: Vec::new(),
+            resident_chunk_slots: BTreeMap::new(),
+            chunk_layout_epoch: 0,
             resident_camera_anchor: ChunkPos { x: 0, y: 0, z: 0 },
+            far_pipeline,
+            far_photoreal_pipeline,
+            far_quad_buffer,
+            far_quad_capacity: 1,
+            far_draws: Vec::new(),
+            far_quad_count: 0,
+            far_chunk_count: 0,
+            far_upload_bytes: 0,
+            far_camera_anchor: ChunkPos { x: 0, y: 0, z: 0 },
             depth_texture,
             depth_view,
             native_vegetation: None,
             bodycam_enabled: false,
+            far_photoreal_fast: false,
+            near_photoreal_fast: false,
             bodycam_rig,
             bodycam_flashlight_pos,
             bodycam_flashlight_dir,
@@ -465,9 +465,11 @@ impl Renderer {
             photoreal_camera_layout,
             photoreal_camera_buffer,
             photoreal_camera_bind_group,
+            shared_photoreal_camera,
             photoreal_pipeline,
             photoreal_indirect_pipeline,
             photoreal_skinned_pipeline,
+            photoreal_fibre_pipeline,
             bodycam_post,
         })
     }
@@ -484,24 +486,28 @@ impl Renderer {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
-        self.queue.write_buffer(
-            &self.camera_buffer,
-            0,
-            bytemuck::bytes_of(&camera_uniform(width, height, self.camera)),
-        );
-        self.queue.write_buffer(
-            &self.photoreal_camera_buffer,
-            0,
-            bytemuck::bytes_of(&photoreal_camera_uniform(
-                width,
-                height,
-                self.camera,
-                &self.bodycam_rig,
-                self.bodycam_flashlight_pos,
-                self.bodycam_flashlight_dir,
-                self.bodycam_wetness,
-            )),
-        );
+        if self.shared_camera.is_none() {
+            self.queue.write_buffer(
+                &self.camera_buffer,
+                0,
+                bytemuck::bytes_of(&camera_uniform(width, height, self.camera)),
+            );
+        }
+        if self.shared_photoreal_camera.is_none() {
+            self.queue.write_buffer(
+                &self.photoreal_camera_buffer,
+                0,
+                bytemuck::bytes_of(&photoreal_camera_uniform(
+                    width,
+                    height,
+                    self.camera,
+                    &self.bodycam_rig,
+                    self.bodycam_flashlight_pos,
+                    self.bodycam_flashlight_dir,
+                    self.bodycam_wetness,
+                )),
+            );
+        }
         self.bodycam_post
             .resize(&self.device, &self.queue, width, height);
         (self.depth_texture, self.depth_view) = create_depth(&self.device, width, height);
@@ -554,112 +560,117 @@ impl Renderer {
         self.upload_chunk_data(&chunks, camera_anchor)
     }
 
+    /// Upload a terrain window and publish its prepared vegetation placements together.
+    ///
+    /// # Errors
+    /// Returns allocation, validation, or terrain upload errors before replacing the placements.
+    pub fn upload_lit_window(
+        &mut self,
+        chunks: &[(ChunkPos, &ChunkMesh, &LightVolume)],
+        camera_anchor: ChunkPos,
+        vegetation: Option<crate::NativeVegetationWindow>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let prepared = self.prepare_vegetation(vegetation)?;
+        self.upload_lit_chunks(chunks, camera_anchor)?;
+        self.publish_vegetation(prepared);
+        Ok(())
+    }
+
+    /// Publish an already packed snapshot, updating origins for the current camera.
+    pub fn upload_prepared_lit_window(
+        &mut self,
+        mut packed: PreparedLitWindow,
+        camera_anchor: ChunkPos,
+        vegetation: Option<crate::NativeVegetationWindow>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.check_device()?;
+        packed.reanchor(camera_anchor)?;
+        let prepared = self.prepare_vegetation(vegetation)?;
+        self.publish_packed(packed);
+        self.publish_vegetation(prepared);
+        Ok(())
+    }
+
+    fn prepare_vegetation(
+        &self,
+        vegetation: Option<crate::NativeVegetationWindow>,
+    ) -> Result<
+        Option<crate::native_vegetation::PreparedVegetationWindow>,
+        Box<dyn std::error::Error>,
+    > {
+        let prepared = vegetation
+            .map(|window| {
+                self.native_vegetation
+                    .as_ref()
+                    .ok_or_else(|| {
+                        crate::ComputeError::Validation("native vegetation unavailable".into())
+                    })?
+                    .prepare_window(&self.device, window)
+            })
+            .transpose()?;
+        Ok(prepared)
+    }
+    fn publish_vegetation(
+        &mut self,
+        prepared: Option<crate::native_vegetation::PreparedVegetationWindow>,
+    ) {
+        if let Some(prepared) = prepared {
+            self.native_vegetation
+                .as_mut()
+                .expect("prepared native vegetation")
+                .publish_window(prepared);
+        }
+    }
+
+    /// Bytes submitted by the last successful chunk upload, including chunk metadata.
+    pub fn chunk_upload_bytes(&self) -> usize {
+        self.chunk_upload_bytes
+    }
+
+    /// Allocated size of the resident quad, light and chunk metadata buffers.
+    pub fn chunk_buffer_bytes(&self) -> u64 {
+        self.quad_buffer.size() + self.light_buffer.size() + self.chunk_meta_buffer.size()
+    }
+
+    /// Updates resident lit chunks when every replacement fits its existing slot.
+    /// Returns false before writing anything when a full layout replacement is needed.
+    ///
+    /// # Errors
+    ///
+    /// Rejects device failure or invalid light data.
+    pub fn try_update_lit_chunks(
+        &mut self,
+        chunks: &[(ChunkPos, &ChunkMesh, &LightVolume)],
+        camera_anchor: ChunkPos,
+    ) -> Result<bool, RendererError> {
+        self.check_device()?;
+        if camera_anchor != self.resident_camera_anchor {
+            return Ok(false);
+        }
+        let layout = self.chunk_update_layout();
+        let mut updates = Vec::with_capacity(chunks.len());
+        for &(pos, mesh, light) in chunks {
+            let Some(update) =
+                packed_window::PreparedChunkUpdate::prepare(&layout, pos, mesh, light.bytes())?
+            else {
+                return Ok(false);
+            };
+            updates.push(update);
+        }
+        self.apply_prepared_chunk_updates(layout.anchor(), layout.epoch(), &updates)
+    }
+
     fn upload_chunk_data(
         &mut self,
         chunks: &[(ChunkPos, &ChunkMesh, Option<&[u8]>)],
         camera_anchor: ChunkPos,
     ) -> Result<(), RendererError> {
         self.check_device()?;
-        if chunks.len() > 1024 {
-            return Err(RendererError::TooManyChunks(chunks.len()));
-        }
-        // Sizes are known up front: one light word per four packed light bytes and
-        // the summed quad counts, so neither vector regrows during the upload.
-        let mut quads = Vec::with_capacity(
-            chunks
-                .iter()
-                .map(|(_, mesh, _)| mesh.quad_count())
-                .sum::<usize>()
-                .max(1),
-        );
-        let mut metadata = Vec::with_capacity(chunks.len().max(1));
-        let mut light_words =
-            Vec::with_capacity((chunks.len() * voxy_core::CHUNK_VOLUME / 4).max(1));
-        let mut chunk_draws = Vec::with_capacity(chunks.len());
-        for &(pos, mesh, light) in chunks {
-            let relative_origin = relative_chunk_origin(pos, camera_anchor)?;
-            let start = u32::try_from(quads.len()).map_err(|_| RendererError::MeshTooLarge)?;
-            let slot = metadata.len();
-            let slot =
-                u16::try_from(slot).map_err(|_| RendererError::TooManyChunks(chunks.len()))?;
-            let light_word_offset =
-                u32::try_from(light_words.len()).map_err(|_| RendererError::LightDataTooLarge)?;
-            pack_light_words(light, &mut light_words)?;
-            metadata.push(ChunkMeta {
-                relative_origin,
-                light_info: [light_word_offset, 0, 0, 0],
-            });
-            quads.extend(
-                mesh.opaque
-                    .iter()
-                    .chain(mesh.cutout.iter())
-                    .chain(mesh.translucent.iter())
-                    .copied()
-                    .map(|quad| GpuQuad::from(quad).with_chunk_slot(slot)),
-            );
-            let end = u32::try_from(quads.len()).map_err(|_| RendererError::MeshTooLarge)?;
-            chunk_draws.push((relative_origin, start..end));
-        }
-        let quad_count = u32::try_from(quads.len()).map_err(|_| RendererError::MeshTooLarge)?;
-        if metadata.is_empty() {
-            metadata.push(ChunkMeta::zeroed());
-        }
-        if light_words.is_empty() {
-            light_words.push(u32::from_le_bytes([0xf0; 4]));
-        }
-        let metadata_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Voxy chunk metadata"),
-                contents: bytemuck::cast_slice(&metadata),
-                usage: wgpu::BufferUsages::STORAGE,
-            });
-        let quad_buffer = if quads.is_empty() {
-            None
-        } else {
-            Some(
-                self.device
-                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("Voxy resident chunk quads"),
-                        contents: bytemuck::cast_slice(&quads),
-                        usage: wgpu::BufferUsages::VERTEX,
-                    }),
-            )
-        };
-        let light_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Voxy resident packed light"),
-                contents: bytemuck::cast_slice(&light_words),
-                usage: wgpu::BufferUsages::STORAGE,
-            });
-        let camera_bind_group = create_camera_bind_group(
-            &self.device,
-            &self.camera_layout,
-            &self.camera_buffer,
-            &metadata_buffer,
-            &light_buffer,
-        );
-        let photoreal_camera_bind_group = create_camera_bind_group(
-            &self.device,
-            &self.photoreal_camera_layout,
-            &self.photoreal_camera_buffer,
-            &metadata_buffer,
-            &light_buffer,
-        );
-        self.chunk_meta_buffer = metadata_buffer;
-        self.light_buffer = light_buffer;
-        self.camera_bind_group = camera_bind_group;
-        self.photoreal_camera_bind_group = photoreal_camera_bind_group;
-        if let Some(buffer) = quad_buffer {
-            self.quad_buffer = buffer;
-        }
-        self.quad_count = quad_count;
-        self.chunk_draws = chunk_draws;
-        if self.resident_camera_anchor != camera_anchor {
-            self.reset_skinned_motion();
-            self.resident_camera_anchor = camera_anchor;
-        }
+        self.publish_packed(PreparedLitWindow::pack(
+            chunks,
+            camera_anchor,
+            self.quad_capacity,
+        )?);
         Ok(())
     }
 
@@ -694,28 +705,32 @@ impl Renderer {
             return Err(RendererError::InvalidCamera);
         }
         self.camera = camera;
-        self.queue.write_buffer(
-            &self.camera_buffer,
-            0,
-            bytemuck::bytes_of(&camera_uniform(
-                self.config.width,
-                self.config.height,
-                camera,
-            )),
-        );
-        self.queue.write_buffer(
-            &self.photoreal_camera_buffer,
-            0,
-            bytemuck::bytes_of(&photoreal_camera_uniform(
-                self.config.width,
-                self.config.height,
-                camera,
-                &self.bodycam_rig,
-                self.bodycam_flashlight_pos,
-                self.bodycam_flashlight_dir,
-                self.bodycam_wetness,
-            )),
-        );
+        if self.shared_camera.is_none() {
+            self.queue.write_buffer(
+                &self.camera_buffer,
+                0,
+                bytemuck::bytes_of(&camera_uniform(
+                    self.config.width,
+                    self.config.height,
+                    camera,
+                )),
+            );
+        }
+        if self.shared_photoreal_camera.is_none() {
+            self.queue.write_buffer(
+                &self.photoreal_camera_buffer,
+                0,
+                bytemuck::bytes_of(&photoreal_camera_uniform(
+                    self.config.width,
+                    self.config.height,
+                    camera,
+                    &self.bodycam_rig,
+                    self.bodycam_flashlight_pos,
+                    self.bodycam_flashlight_dir,
+                    self.bodycam_wetness,
+                )),
+            );
+        }
         Ok(())
     }
 
@@ -743,6 +758,8 @@ impl Renderer {
             )
             .map_err(RendererError::Skinned)?,
         );
+        self.skinned_envelope = voxel_visibility::actor_envelope(mesh);
+        self.actor_groups = None;
         self.skinned_lod = None;
         self.skinned_camera_history.reset();
         self.skinned_motion_output = None;
@@ -948,8 +965,14 @@ impl Renderer {
             .skinned_motion
             .as_ref()
             .ok_or(RendererError::NoSkinnedMesh)?;
-        skinned
-            .write_pose(&self.queue, motion.history.mesh(), joints, model)
+        self.pose_timing = skinned
+            .write_pose_timed(
+                &self.queue,
+                motion.history.mesh(),
+                joints,
+                model,
+                self.profile_pose,
+            )
             .map_err(RendererError::Skinned)?;
         if let Some(motion) = &mut self.skinned_motion {
             motion.joints.clone_from_slice(joints);
@@ -963,6 +986,13 @@ impl Renderer {
             self.bind_skinned_lod_level(0)?;
         }
         Ok(())
+    }
+
+    /// Take the latest measured pose admission and queue write durations.
+    pub fn take_profile_pose_timing(
+        &mut self,
+    ) -> Option<(crate::RenderPoseProfile, std::time::Duration)> {
+        self.pose_timing.take()
     }
 
     /// Updates the animated object's world transform without rebuilding its mesh.
@@ -1015,6 +1045,12 @@ impl Renderer {
     /// Returns surface/device-loss errors when native graphics must be recreated.
     pub fn render(&mut self) -> Result<RenderOutcome, RendererError> {
         self.check_device()?;
+        self.profile_acquire = std::time::Duration::ZERO;
+        self.profile_gpu = [None; 4];
+        if let Some(timing) = &mut self.frame_timing {
+            let _ = self.device.poll(wgpu::PollType::Poll);
+            self.profile_gpu = timing.collect(self.queue.get_timestamp_period());
+        }
         if self.state == SurfaceState::Suspended {
             return Ok(RenderOutcome::Suspended);
         }
@@ -1022,7 +1058,10 @@ impl Renderer {
             .resident_presented_frames
             .checked_add(1)
             .ok_or(RendererError::FrameIdExhausted)?;
-        let (frame, suboptimal) = match self.surface.get_current_texture() {
+        let acquire_start = std::time::Instant::now();
+        let acquired = self.surface.get_current_texture()?;
+        self.profile_acquire = acquire_start.elapsed();
+        let (frame, suboptimal) = match acquired {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
             wgpu::CurrentSurfaceTexture::Outdated => {
@@ -1041,7 +1080,7 @@ impl Renderer {
                 return Ok(RenderOutcome::SkippedValidation);
             }
         };
-        self.refresh_skinned_lod()?;
+        self.refresh_skinned_lod(self.bodycam_enabled)?;
         let (motion_pass, base_motion, reset_motion) = self.create_skinned_motion_pass()?;
         let view = frame
             .texture
@@ -1057,7 +1096,18 @@ impl Renderer {
             self.encode_resident_voxels(&mut encoder, &view);
         }
         encode_motion_layers(&mut encoder, motion_pass.as_ref(), base_motion.as_ref())?;
+        let timed_passes = if self.native_vegetation.is_some() {
+            4
+        } else {
+            1
+        };
+        if let Some(timing) = &self.frame_timing {
+            timing.resolve(&mut encoder, timed_passes);
+        }
         self.queue.submit([encoder.finish()]);
+        if let Some(timing) = &mut self.frame_timing {
+            timing.map(timed_passes);
+        }
         self.queue.present(frame);
         self.resident_presented_frames = frame_id;
         self.skinned_motion_metadata = motion_pass.as_ref().map(|_| (frame_id, reset_motion));
@@ -1072,7 +1122,60 @@ impl Renderer {
         }
     }
 
-    fn encode_resident_voxels(&self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
+    pub(crate) fn encode_resident_voxels(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+    ) {
+        self.encode_resident_voxels_to_targets(
+            encoder,
+            view,
+            &self.depth_view,
+            true,
+            self.resident_voxel_timestamps(),
+            self.vegetation_timestamps(),
+        );
+    }
+
+    /// Timestamp pair for the primary voxel pass when profiling is enabled.
+    pub(crate) fn resident_voxel_timestamps(&self) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        self.frame_timing
+            .as_ref()
+            .and_then(|timing| timing.writes(0))
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
+    pub(crate) fn encode_resident_voxels_to_targets(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+        clear: bool,
+        voxel_timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+        vegetation_timestamps: [Option<wgpu::RenderPassTimestampWrites<'_>>; 3],
+    ) {
+        let camera_group = self.shared_camera.as_ref().map_or_else(
+            || self.camera_bind_group.clone(),
+            |shared| {
+                shared.select(
+                    encoder,
+                    &self.camera_buffer,
+                    &self.camera_bind_group,
+                    bytemuck::bytes_of(&camera_uniform(
+                        self.config.width,
+                        self.config.height,
+                        self.camera,
+                    )),
+                )
+            },
+        );
+        let view_projection =
+            camera_view_projection(self.config.width, self.config.height, self.camera);
+        let ([visible, far], actors, plant_walls) =
+            self.visible_chunks(view_projection, [self.config.width, self.config.height]);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Voxy voxel pass"),
@@ -1081,50 +1184,91 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(self.clear_color),
+                        load: if clear {
+                            wgpu::LoadOp::Clear(self.clear_color)
+                        } else {
+                            wgpu::LoadOp::Load
+                        },
                         store: wgpu::StoreOp::Store,
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth_view,
+                    view: depth_view,
                     depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0.0),
+                        load: if clear {
+                            wgpu::LoadOp::Clear(0.0)
+                        } else {
+                            wgpu::LoadOp::Load
+                        },
                         store: wgpu::StoreOp::Store,
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: None,
+                timestamp_writes: voxel_timestamp_writes,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            if self.quad_count != 0 {
-                pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(0, &self.camera_bind_group, &[]);
-                pass.set_bind_group(1, &self.material_bind_group, &[]);
-                pass.set_vertex_buffer(0, self.quad_buffer.slice(..));
-                let view_projection =
-                    camera_view_projection(self.config.width, self.config.height, self.camera);
-                for (origin, instances) in &self.chunk_draws {
-                    if chunk_intersects_frustum(view_projection, *origin) {
-                        pass.draw(0..6, instances.clone());
-                    }
-                }
+            if !self.far_draws.is_empty() {
+                pipelines::encode_voxel_layers(
+                    &mut pass,
+                    &self.far_pipeline,
+                    &camera_group,
+                    &self.material_bind_group,
+                    &self.far_quad_buffer,
+                    &far,
+                    false,
+                );
             }
-            if let Some(skinned) = &self.skinned {
+            if self.quad_count != 0 {
+                pipelines::encode_voxel_layers(
+                    &mut pass,
+                    &self.pipeline,
+                    &camera_group,
+                    &self.material_bind_group,
+                    &self.quad_buffer,
+                    &visible,
+                    false,
+                );
+            }
+            if actors.visible()
+                && let Some(skinned) = &self.skinned
+            {
                 pass.set_pipeline(&self.skinned_pipeline);
-                pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                pass.set_bind_group(0, &camera_group, &[]);
                 pass.set_bind_group(1, &self.material_bind_group, &[]);
                 pass.set_bind_group(2, &skinned.bind_group, &[]);
                 pass.set_vertex_buffer(0, skinned.vertex.slice(..));
                 pass.set_index_buffer(skinned.index.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..skinned.index_count, 0, 0..1);
+                actors.lcd(&mut pass, skinned);
             }
             if let Some(indirect) = &self.indirect_mesh {
                 pass.set_pipeline(&self.indirect_pipeline);
-                pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                pass.set_bind_group(0, &camera_group, &[]);
                 pass.set_bind_group(1, &self.material_bind_group, &[]);
                 pass.set_vertex_buffer(0, indirect.vertex_buffer.slice(..));
                 pass.draw_indirect(&indirect.indirect_buffer, 0);
+            }
+            if !self.far_draws.is_empty() {
+                pipelines::encode_voxel_layers(
+                    &mut pass,
+                    &self.far_pipeline,
+                    &camera_group,
+                    &self.material_bind_group,
+                    &self.far_quad_buffer,
+                    &far,
+                    true,
+                );
+            }
+            if self.quad_count != 0 {
+                pipelines::encode_voxel_layers(
+                    &mut pass,
+                    &self.pipeline,
+                    &camera_group,
+                    &self.material_bind_group,
+                    &self.quad_buffer,
+                    &visible,
+                    true,
+                );
             }
         }
         if let Some(plants) = &self.native_vegetation {
@@ -1133,409 +1277,23 @@ impl Renderer {
                 &self.queue,
                 encoder,
                 view,
-                &self.depth_view,
-                camera_view_projection(self.config.width, self.config.height, self.camera),
+                depth_view,
+                view_projection,
                 self.camera.eye,
                 false,
+                self.vegetation_receiver_heights(),
+                plant_walls.as_ref(),
+                vegetation_timestamps,
             );
         }
     }
 
-    fn encode_bodycam_passes(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        output_view: &wgpu::TextureView,
-        frame_id: u64,
-    ) {
-        self.encode_bodycam_passes_with_scene(encoder, output_view, frame_id, None);
-    }
-
-    fn encode_bodycam_passes_with_scene(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        output_view: &wgpu::TextureView,
-        frame_id: u64,
-        scene_overlay: Option<(&crate::SceneRenderer, &[crate::SceneDraw<'_>])>,
-    ) {
-        self.bodycam_post
-            .update_from_rig(&self.queue, &self.bodycam_rig, frame_id);
-        let mut uniform = photoreal_camera_uniform(
-            self.config.width,
-            self.config.height,
-            self.camera,
-            &self.bodycam_rig,
-            self.bodycam_flashlight_pos,
-            self.bodycam_flashlight_dir,
-            self.bodycam_wetness,
-        );
-        uniform.subject_spheres = self.bodycam_subject_spheres;
-        self.queue.write_buffer(
-            &self.photoreal_camera_buffer,
-            0,
-            bytemuck::bytes_of(&uniform),
-        );
-        {
-            // CIE Overcast Sky linear HDR zenith/horizon skybox clear color
-            let hdr_sky_clear = wgpu::Color {
-                r: 1.32,
-                g: 1.44,
-                b: 1.62,
-                a: 1.0,
-            };
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Voxy photoreal HDR voxel pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: self.bodycam_post.hdr_view(),
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(hdr_sky_clear),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            if self.quad_count != 0 {
-                pass.set_pipeline(&self.photoreal_pipeline);
-                pass.set_bind_group(0, &self.photoreal_camera_bind_group, &[]);
-                pass.set_bind_group(1, &self.material_bind_group, &[]);
-                pass.set_vertex_buffer(0, self.quad_buffer.slice(..));
-                let view_projection = perspective_camera_view_projection(
-                    self.config.width,
-                    self.config.height,
-                    self.camera,
-                );
-                for (origin, instances) in &self.chunk_draws {
-                    if chunk_intersects_frustum(view_projection, *origin) {
-                        pass.draw(0..6, instances.clone());
-                    }
-                }
-            }
-            if let Some(skinned) = &self.skinned {
-                pass.set_pipeline(&self.photoreal_skinned_pipeline);
-                pass.set_bind_group(0, &self.photoreal_camera_bind_group, &[]);
-                pass.set_bind_group(1, &self.material_bind_group, &[]);
-                pass.set_bind_group(2, &skinned.bind_group, &[]);
-                pass.set_vertex_buffer(0, skinned.vertex.slice(..));
-                pass.set_index_buffer(skinned.index.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..skinned.index_count, 0, 0..1);
-            }
-            if let Some(indirect) = &self.indirect_mesh {
-                pass.set_pipeline(&self.photoreal_indirect_pipeline);
-                pass.set_bind_group(0, &self.photoreal_camera_bind_group, &[]);
-                pass.set_bind_group(1, &self.material_bind_group, &[]);
-                pass.set_vertex_buffer(0, indirect.vertex_buffer.slice(..));
-                pass.draw_indirect(&indirect.indirect_buffer, 0);
-            }
-        }
-        if let Some(plants) = &self.native_vegetation {
-            plants.encode(
-                &self.device,
-                &self.queue,
-                encoder,
-                self.bodycam_post.hdr_view(),
-                &self.depth_view,
-                perspective_camera_view_projection(
-                    self.config.width,
-                    self.config.height,
-                    self.camera,
-                ),
-                self.camera.eye,
-                true,
-            );
-        }
-        if let Some((scene, draws)) = scene_overlay {
-            scene.encode_over(
-                encoder,
-                self.bodycam_post.hdr_view(),
-                &self.depth_view,
-                draws,
-            );
-        }
-        self.bodycam_post.encode(encoder, output_view);
-    }
-
-    /// Enable or disable the photorealistic *Bodycam* / *Unrecord* rendering mode
-    /// (Perspective HDR PBR + CIE Overcast GI + GTAO Multi-Bounce + Physical Lens/CMOS/ISP).
-    pub fn set_bodycam_enabled(&mut self, enabled: bool) {
-        if self.bodycam_enabled != enabled {
-            self.bodycam_enabled = enabled;
-            self.reset_skinned_motion();
-        }
-    }
-
-    #[must_use]
-    pub const fn bodycam_enabled(&self) -> bool {
-        self.bodycam_enabled
-    }
-
-    #[must_use]
-    pub const fn bodycam_rig(&self) -> &BodycamRig {
-        &self.bodycam_rig
-    }
-
-    pub fn bodycam_rig_mut(&mut self) -> &mut BodycamRig {
-        &mut self.bodycam_rig
-    }
-
-    /// Updates the tactical flashlight world pose and surface wetness (`0.0..=1.0`).
-    /// Analytic sphere proxies used for soft contact occlusion on voxel surfaces.
-    /// # Errors
-    /// Rejects invalid centers/radii before changing the active proxy set.
-    pub fn set_subject_shadow_spheres(
-        &mut self,
-        spheres: &[[f32; 4]],
-    ) -> Result<(), RendererError> {
-        if spheres.len() > 12
-            || spheres
-                .iter()
-                .any(|s| s.iter().any(|x| !x.is_finite()) || s[3] < 0.0)
-        {
-            return Err(RendererError::Skinned(SkinnedUploadError::NonFiniteMatrix));
-        }
-        let mut next = [[0.0; 4]; 12];
-        next[..spheres.len()].copy_from_slice(spheres);
-        self.bodycam_subject_spheres = next;
-        Ok(())
-    }
-
-    pub fn set_bodycam_flashlight_and_wetness(
-        &mut self,
-        origin: Vec3,
-        direction: Vec3,
-        wetness: f32,
-    ) {
-        if origin.is_finite() {
-            self.bodycam_flashlight_pos = origin;
-        }
-        if direction.is_finite() && direction.length_squared() > f32::EPSILON {
-            self.bodycam_flashlight_dir = direction.normalize();
-        }
-        if wetness.is_finite() {
-            self.bodycam_wetness = wetness.clamp(0.0, 1.0);
-        }
-    }
-
-    /// Encodes the full linear HDR PBR + Bodycam Optical/CMOS/ISP post-process frame
-    /// into an arbitrary target texture view (matching `surface_format()`), enabling
-    /// deterministic headless or offscreen PNG snapshot capture.
-    pub fn encode_bodycam_frame_to_view(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        output_view: &wgpu::TextureView,
-        frame_id: u64,
-    ) {
-        self.encode_bodycam_passes(encoder, output_view, frame_id);
-    }
-
-    #[must_use]
-    pub const fn surface_format(&self) -> wgpu::TextureFormat {
-        self.config.format
-    }
-
-    /// Renders a photorealistic Bodycam HDR PBR + Optical/CMOS/ISP frame into an
-    /// offscreen texture and reads back the RGBA8 sRGB bytes `(width, height, rgba8)`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RendererError::DeviceLost`] if the GPU buffer mapping fails.
-    pub fn capture_bodycam_rgba8(
-        &mut self,
-        frame_id: u64,
-    ) -> Result<(u32, u32, Vec<u8>), RendererError> {
-        self.capture_bodycam_with_scene_rgba8(frame_id, None)
-    }
-
-    /// Renders a photorealistic Bodycam HDR PBR voxel pass plus optional 3D `SceneRenderer`
-    /// draws (such as the anatomical female character) into the linear HDR target, applies
-    /// the physical Lens/CMOS/ISP post-process pass, and reads back RGBA8 sRGB bytes.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RendererError::DeviceLost`] if the GPU buffer mapping fails.
-    pub fn capture_bodycam_with_scene_rgba8(
-        &mut self,
-        frame_id: u64,
-        scene_overlay: Option<(&crate::SceneRenderer, &[crate::SceneDraw<'_>])>,
-    ) -> Result<(u32, u32, Vec<u8>), RendererError> {
-        self.capture_world_snapshot(frame_id, scene_overlay, true)
-    }
-    /// Read back the current world, including vegetation, through its active projection/render mode.
-    /// # Errors
-    /// Returns GPU or readback failures.
-    pub fn capture_world_rgba8(
-        &mut self,
-        frame_id: u64,
-    ) -> Result<(u32, u32, Vec<u8>), RendererError> {
-        self.capture_world_snapshot(frame_id, None, self.bodycam_enabled)
-    }
-    /// Validation capture with the same world/camera and the native vegetation layer temporarily omitted.
-    /// # Errors
-    /// Returns GPU/readback failures, restoring the vegetation owner on either result.
-    pub fn capture_world_without_vegetation_rgba8(
-        &mut self,
-        frame_id: u64,
-    ) -> Result<(u32, u32, Vec<u8>), RendererError> {
-        let plants = self.native_vegetation.take();
-        let result = self.capture_world_rgba8(frame_id);
-        self.native_vegetation = plants;
-        result
-    }
-    fn capture_world_snapshot(
-        &mut self,
-        frame_id: u64,
-        scene_overlay: Option<(&crate::SceneRenderer, &[crate::SceneDraw<'_>])>,
-        bodycam: bool,
-    ) -> Result<(u32, u32, Vec<u8>), RendererError> {
-        self.check_device()?;
-        let width = self.config.width.max(1);
-        let height = self.config.height.max(1);
-        let format = self.config.format;
-        let offscreen = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Voxy bodycam snapshot target"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = offscreen.create_view(&wgpu::TextureViewDescriptor::default());
-        let unpadded_bytes_per_row = width * 4;
-        let padded_bytes_per_row = unpadded_bytes_per_row
-            .div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
-            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Voxy bodycam snapshot readback"),
-            size: u64::from(padded_bytes_per_row) * u64::from(height),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Voxy bodycam snapshot encoder"),
-            });
-        if bodycam {
-            self.encode_bodycam_passes_with_scene(&mut encoder, &view, frame_id, scene_overlay);
-        } else {
-            self.encode_resident_voxels(&mut encoder, &view);
-        }
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &offscreen,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &readback,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded_bytes_per_row),
-                    rows_per_image: Some(height),
-                },
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
-        self.queue.submit([encoder.finish()]);
-        let slice = readback.slice(..);
-        slice.map_async(wgpu::MapMode::Read, |_| {});
-        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
-        let mapped = slice
-            .get_mapped_range()
-            .map_err(|err| RendererError::DeviceLost(err.to_string()))?;
-        let is_bgra = matches!(
-            format,
-            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
-        );
-        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
-        for row in 0..height as usize {
-            let start = row * padded_bytes_per_row as usize;
-            let row_bytes = &mapped[start..start + unpadded_bytes_per_row as usize];
-            if is_bgra {
-                for px in row_bytes.chunks_exact(4) {
-                    rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
-                }
-            } else {
-                rgba.extend_from_slice(row_bytes);
-            }
-        }
-        drop(mapped);
-        readback.unmap();
-        Ok((width, height, rgba))
-    }
-
-    /// Presents a photorealistic Bodycam HDR PBR voxel pass plus optional 3D `SceneRenderer`
-    /// draws into the active window surface.
-    ///
-    /// # Errors
-    ///
-    /// Returns surface or device-loss errors if presentation fails.
-    pub fn render_bodycam_with_scene(
-        &mut self,
-        scene: &crate::SceneRenderer,
-        draws: &[crate::SceneDraw<'_>],
-    ) -> Result<RenderOutcome, RendererError> {
-        self.check_device()?;
-        if self.state == SurfaceState::Suspended {
-            return Ok(RenderOutcome::Suspended);
-        }
-        let frame_id = self
-            .resident_presented_frames
-            .checked_add(1)
-            .ok_or(RendererError::FrameIdExhausted)?;
-        let (frame, suboptimal) = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
-            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
-            wgpu::CurrentSurfaceTexture::Outdated => {
-                self.surface.configure(&self.device, &self.config);
-                return Ok(RenderOutcome::Reconfigured);
-            }
-            wgpu::CurrentSurfaceTexture::Lost => return Err(RendererError::SurfaceLost),
-            wgpu::CurrentSurfaceTexture::Timeout => return Ok(RenderOutcome::SkippedTimeout),
-            wgpu::CurrentSurfaceTexture::Occluded => return Ok(RenderOutcome::SkippedOccluded),
-            wgpu::CurrentSurfaceTexture::Validation => {
-                return Ok(RenderOutcome::SkippedValidation);
-            }
-        };
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Voxy bodycam + scene frame encoder"),
-            });
-        self.encode_bodycam_passes_with_scene(&mut encoder, &view, frame_id, Some((scene, draws)));
-        self.queue.submit([encoder.finish()]);
-        self.queue.present(frame);
-        self.resident_presented_frames = frame_id;
-        if suboptimal {
-            self.surface.configure(&self.device, &self.config);
-            Ok(RenderOutcome::Reconfigured)
-        } else {
-            Ok(RenderOutcome::Presented)
-        }
+    pub(super) fn vegetation_timestamps(&self) -> [Option<wgpu::RenderPassTimestampWrites<'_>>; 3] {
+        [1, 2, 3].map(|pass| {
+            self.frame_timing
+                .as_ref()
+                .and_then(|timing| timing.writes(pass))
+        })
     }
 
     fn commit_skinned_temporal_history(&mut self) {
@@ -1556,849 +1314,16 @@ impl Renderer {
             self.reset_skinned_motion();
         }
     }
-
-    /// Creates the general scene pipelines for this surface's color format.
-    #[must_use]
-    pub fn create_scene_renderer(&self) -> crate::SceneRenderer {
-        crate::SceneRenderer::new(&self.device, self.config.format)
-    }
-
-    /// Creates a `SceneRenderer` targeting the linear `Rgba16Float` HDR buffer used by
-    /// the photorealistic Bodycam / CleanCam / Camcorder pipeline.
-    #[must_use]
-    pub fn create_hdr_scene_renderer(&self) -> crate::SceneRenderer {
-        crate::SceneRenderer::new(&self.device, wgpu::TextureFormat::Rgba16Float)
-    }
-
-    /// Presents a general scene using this renderer's surface lifecycle.
-    /// Scene resources must have been created on this device.
-    ///
-    /// # Errors
-    /// Returns surface/device-loss errors requiring the platform shell to recreate graphics.
-    pub fn render_scene(
-        &mut self,
-        scene: &crate::SceneRenderer,
-        draws: &[crate::SceneDraw<'_>],
-    ) -> Result<RenderOutcome, RendererError> {
-        self.check_device()?;
-        self.reset_skinned_motion();
-        if self.state == SurfaceState::Suspended {
-            return Ok(RenderOutcome::Suspended);
-        }
-        let (frame, suboptimal) = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
-            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
-            wgpu::CurrentSurfaceTexture::Outdated => {
-                self.surface.configure(&self.device, &self.config);
-                return Ok(RenderOutcome::Reconfigured);
-            }
-            wgpu::CurrentSurfaceTexture::Lost => return Err(RendererError::SurfaceLost),
-            wgpu::CurrentSurfaceTexture::Timeout => return Ok(RenderOutcome::SkippedTimeout),
-            wgpu::CurrentSurfaceTexture::Occluded => return Ok(RenderOutcome::SkippedOccluded),
-            wgpu::CurrentSurfaceTexture::Validation => {
-                return Ok(RenderOutcome::SkippedValidation);
-            }
-        };
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Voxy frame encoder"),
-            });
-        scene.encode(
-            &mut encoder,
-            &view,
-            &self.depth_view,
-            self.clear_color,
-            draws,
-        );
-        self.queue.submit([encoder.finish()]);
-        self.queue.present(frame);
-        if suboptimal {
-            self.surface.configure(&self.device, &self.config);
-            Ok(RenderOutcome::Reconfigured)
-        } else {
-            Ok(RenderOutcome::Presented)
-        }
-    }
-
-    #[must_use]
-    pub const fn surface_state(&self) -> SurfaceState {
-        self.state
-    }
-
-    pub fn set_native_vegetation(&mut self, plants: Option<crate::NativeVegetation>) {
-        self.native_vegetation = plants;
-    }
-    /// # Errors
-    /// Rejects changed instance counts beyond the initially reserved world capacity.
-    pub fn update_native_vegetation_instances(
-        &mut self,
-        instances: &[Vec<crate::archive_scene::ArchiveInstance>],
-    ) -> Result<(), crate::ComputeError> {
-        if let Some(plants) = &mut self.native_vegetation {
-            plants.update_instances(&self.queue, instances)?;
-        }
-        Ok(())
-    }
-    #[must_use]
-    pub fn adapter_info(&self) -> wgpu::AdapterInfo {
-        self.adapter.get_info()
-    }
-
-    /// Shared managed compute-storage budget retained by this device owner.
-    #[must_use]
-    pub fn compute_memory_budget(&self) -> &crate::ComputeMemoryBudget {
-        &self.compute_memory_budget
-    }
-
-    /// Shared staging pool retained for the lifetime of this renderer.
-    #[must_use]
-    pub fn readback_pool(&self) -> &crate::ComputeReadbackPool {
-        &self.readback_pool
-    }
-
-    #[must_use]
-    pub fn device(&self) -> &wgpu::Device {
-        &self.device
-    }
-
-    #[must_use]
-    pub fn queue(&self) -> &wgpu::Queue {
-        &self.queue
-    }
-
-    #[must_use]
-    pub fn has_ray_query(&self) -> bool {
-        self.device
-            .features()
-            .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
-    }
-
-    #[must_use]
-    pub fn has_mappable_primary_buffers(&self) -> bool {
-        self.device
-            .features()
-            .contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS)
-    }
-
-    pub fn set_indirect_mesh(&mut self, mesh: Option<GpuIndirectMesh>) {
-        self.indirect_mesh = mesh;
-    }
-
-    #[must_use]
-    pub fn indirect_mesh(&self) -> Option<&GpuIndirectMesh> {
-        self.indirect_mesh.as_ref()
-    }
 }
 
-fn create_camera_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("Voxy camera layout"),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-        ],
-    })
-}
-
-fn create_photoreal_camera_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("Voxy photoreal camera layout"),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-        ],
-    })
-}
-
-fn create_photoreal_pipelines(
-    device: &wgpu::Device,
-    hdr_format: wgpu::TextureFormat,
-    camera_layout: &wgpu::BindGroupLayout,
-    material_layout: &wgpu::BindGroupLayout,
-    skin_layout: &wgpu::BindGroupLayout,
-) -> (
-    wgpu::RenderPipeline,
-    wgpu::RenderPipeline,
-    wgpu::RenderPipeline,
-) {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("Voxy photoreal HDR PBR shader"),
-        source: wgpu::ShaderSource::Wgsl(
-            concat!(
-                include_str!("skin_hair.wgsl"),
-                include_str!("voxel_photoreal.wgsl")
-            )
-            .into(),
-        ),
-    });
-    let voxel_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("Voxy photoreal voxel pipeline layout"),
-        bind_group_layouts: &[Some(camera_layout), Some(material_layout)],
-        immediate_size: 0,
-    });
-    let skinned_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("Voxy photoreal skinned pipeline layout"),
-        bind_group_layouts: &[
-            Some(camera_layout),
-            Some(material_layout),
-            Some(skin_layout),
-        ],
-        immediate_size: 0,
-    });
-
-    let quad_attrs = wgpu::vertex_attr_array![
-        0 => Uint8x4,
-        1 => Uint8x4,
-        2 => Uint16x2,
-        3 => Uint8x4,
-        4 => Uint16x2
-    ];
-    let quad_buffer_layout = wgpu::VertexBufferLayout {
-        array_stride: size_of::<GpuQuad>() as wgpu::BufferAddress,
-        step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &quad_attrs,
-    };
-
-    let indirect_attrs = wgpu::vertex_attr_array![
-        0 => Float32x3,
-        1 => Uint32,
-        2 => Uint32,
-        3 => Uint32,
-        4 => Float32x2
-    ];
-    let indirect_buffer_layout = wgpu::VertexBufferLayout {
-        array_stride: 32,
-        step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &indirect_attrs,
-    };
-
-    let skin_attrs = wgpu::vertex_attr_array![
-        0 => Float32x3,
-        1 => Float32x3,
-        2 => Float32x2,
-        3 => Uint16x4,
-        4 => Unorm16x4
-    ];
-    let skin_buffer_layout = wgpu::VertexBufferLayout {
-        array_stride: size_of::<crate::SkinnedVertex>() as wgpu::BufferAddress,
-        step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &skin_attrs,
-    };
-
-    let depth_stencil = Some(wgpu::DepthStencilState {
-        format: wgpu::TextureFormat::Depth32Float,
-        depth_write_enabled: Some(true),
-        depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
-        stencil: wgpu::StencilState::default(),
-        bias: wgpu::DepthBiasState::default(),
-    });
-
-    let voxel_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("Voxy photoreal voxel pipeline"),
-        layout: Some(&voxel_layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_voxel"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(quad_buffer_layout)],
-        },
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            cull_mode: None,
-            ..Default::default()
-        },
-        depth_stencil: depth_stencil.clone(),
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: hdr_format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    });
-
-    let indirect_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("Voxy photoreal indirect voxel pipeline"),
-        layout: Some(&voxel_layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_indirect"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(indirect_buffer_layout)],
-        },
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            cull_mode: None,
-            ..Default::default()
-        },
-        depth_stencil: depth_stencil.clone(),
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: hdr_format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    });
-
-    let skinned_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("Voxy photoreal skinned pipeline"),
-        layout: Some(&skinned_layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_skinned"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(skin_buffer_layout)],
-        },
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            cull_mode: Some(wgpu::Face::Back),
-            ..Default::default()
-        },
-        depth_stencil,
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: hdr_format,
-                blend: Some(wgpu::BlendState::REPLACE),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    });
-
-    (voxel_pipeline, indirect_pipeline, skinned_pipeline)
-}
-
-fn create_camera_bind_group(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    camera: &wgpu::Buffer,
-    chunk_metadata: &wgpu::Buffer,
-    light_data: &wgpu::Buffer,
-) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("Voxy frame data bind group"),
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: camera.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: chunk_metadata.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: light_data.as_entire_binding(),
-            },
-        ],
-    })
-}
-
-fn create_material_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("Voxy material layout"),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2Array,
-                    multisampled: false,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-        ],
-    })
-}
-
-fn create_material_bind_group(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    materials: &MaterialSet,
-) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("Voxy material bind group"),
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&materials.view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(&materials.sampler),
-            },
-        ],
-    })
-}
-
-fn create_pipeline(
-    device: &wgpu::Device,
-    color_format: wgpu::TextureFormat,
-    camera_layout: &wgpu::BindGroupLayout,
-    material_layout: &wgpu::BindGroupLayout,
-) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("Voxy voxel shader"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("voxel.wgsl").into()),
-    });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("Voxy voxel pipeline layout"),
-        bind_group_layouts: &[Some(camera_layout), Some(material_layout)],
-        immediate_size: 0,
-    });
-    let attributes = wgpu::vertex_attr_array![
-        0 => Uint8x4,
-        1 => Uint8x4,
-        2 => Uint16x2,
-        3 => Uint8x4,
-        4 => Uint16x2
-    ];
-    let vertex_buffer = wgpu::VertexBufferLayout {
-        array_stride: size_of::<GpuQuad>() as wgpu::BufferAddress,
-        step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &attributes,
-    };
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("Voxy voxel pipeline"),
-        layout: Some(&layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(vertex_buffer)],
-        },
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            cull_mode: None,
-            ..Default::default()
-        },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Depth32Float,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }),
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: color_format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
-}
-
-fn create_indirect_pipeline(
-    device: &wgpu::Device,
-    color_format: wgpu::TextureFormat,
-    camera_layout: &wgpu::BindGroupLayout,
-    material_layout: &wgpu::BindGroupLayout,
-) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("Voxy voxel indirect shader"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("voxel_indirect.wgsl").into()),
-    });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("Voxy voxel indirect pipeline layout"),
-        bind_group_layouts: &[Some(camera_layout), Some(material_layout)],
-        immediate_size: 0,
-    });
-    let attributes = wgpu::vertex_attr_array![
-        0 => Float32x3,
-        1 => Uint32,
-        2 => Uint32,
-        3 => Uint32,
-        4 => Float32x2
-    ];
-    let vertex_buffer = wgpu::VertexBufferLayout {
-        array_stride: 32,
-        step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &attributes,
-    };
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("Voxy voxel indirect pipeline"),
-        layout: Some(&layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(vertex_buffer)],
-        },
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            cull_mode: None,
-            ..Default::default()
-        },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Depth32Float,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }),
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: color_format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
-}
-
-fn create_depth(
-    device: &wgpu::Device,
-    width: u32,
-    height: u32,
-) -> (wgpu::Texture, wgpu::TextureView) {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("Voxy depth texture"),
-        size: wgpu::Extent3d {
-            width: width.max(1),
-            height: height.max(1),
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Depth32Float,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    (texture, view)
-}
-
-#[allow(clippy::cast_precision_loss)]
-fn camera_uniform(width: u32, height: u32, camera: CameraView) -> CameraUniform {
-    CameraUniform {
-        view_proj: camera_view_projection(width, height, camera).to_cols_array_2d(),
-    }
-}
-
-#[allow(clippy::cast_precision_loss)]
-fn photoreal_camera_uniform(
-    width: u32,
-    height: u32,
-    camera: CameraView,
-    rig: &BodycamRig,
-    flashlight_pos: Vec3,
-    flashlight_dir: Vec3,
-    wetness: f32,
-) -> PhotorealCameraUniform {
-    PhotorealCameraUniform {
-        subject_spheres: [[0.0; 4]; 12],
-        view_proj: perspective_camera_view_projection(width, height, camera).to_cols_array_2d(),
-        camera_eye: [
-            camera.eye.x,
-            camera.eye.y,
-            camera.eye.z,
-            rig.elapsed_seconds,
-        ],
-        flashlight_pos: [
-            flashlight_pos.x,
-            flashlight_pos.y,
-            flashlight_pos.z,
-            if rig.flashlight_enabled { 1.0 } else { 0.0 },
-        ],
-        flashlight_dir: [
-            flashlight_dir.x,
-            flashlight_dir.y,
-            flashlight_dir.z,
-            wetness,
-        ],
-    }
-}
-
-#[allow(clippy::cast_precision_loss)]
-fn perspective_camera_view_projection(width: u32, height: u32, camera: CameraView) -> Mat4 {
-    let aspect = width.max(1) as f32 / height.max(1) as f32;
-    let fov = camera.vertical_fov_radians.clamp(0.15, 2.65);
-    let near = camera.near_plane.clamp(0.02, 10.0);
-    // Reverse-Z perspective projection: near maps to z=1, far (512.0) maps to z=0.
-    let projection = perspective(fov, aspect, 512.0, near);
-    let view = look_at_mat4(camera.eye, camera.target, camera.up);
-    projection * view
-}
-
-#[allow(clippy::cast_precision_loss)]
-fn camera_view_projection(width: u32, height: u32, camera: CameraView) -> Mat4 {
-    let [half_width, half_height] = camera_half_extents(width, height, camera);
-    // Swap near/far to retain the renderer's reverse-Z depth convention.
-    let projection = orthographic(
-        -half_width,
-        half_width,
-        -half_height,
-        half_height,
-        512.0,
-        camera.near_plane,
-    );
-    let view = look_at_mat4(camera.eye, camera.target, camera.up);
-    projection * view
-}
-
-#[allow(clippy::cast_precision_loss)]
-fn camera_half_extents(width: u32, height: u32, camera: CameraView) -> [f32; 2] {
-    let aspect = width.max(1) as f32 / height.max(1) as f32;
-    let distance = camera.eye.distance(camera.target);
-    let half_height = (distance * (camera.vertical_fov_radians * 0.5).tan()).max(1.0);
-    let half_width = half_height * aspect;
-    [half_width, half_height]
-}
-
-fn chunk_intersects_frustum(view_projection: Mat4, relative_origin: [i32; 4]) -> bool {
-    #[allow(clippy::cast_precision_loss)]
-    let min = Vec3::new(
-        relative_origin[0] as f32,
-        relative_origin[1] as f32,
-        relative_origin[2] as f32,
-    );
-    #[allow(clippy::cast_precision_loss)]
-    let max = min + Vec3::splat(CHUNK_EDGE as f32);
-    let corners = [
-        Vec3::new(min.x, min.y, min.z),
-        Vec3::new(max.x, min.y, min.z),
-        Vec3::new(min.x, max.y, min.z),
-        Vec3::new(max.x, max.y, min.z),
-        Vec3::new(min.x, min.y, max.z),
-        Vec3::new(max.x, min.y, max.z),
-        Vec3::new(min.x, max.y, max.z),
-        Vec3::new(max.x, max.y, max.z),
-    ]
-    .map(|corner| view_projection * corner.extend(1.0));
-    let planes: [fn(Vec4) -> f32; 6] = [
-        |point| point.x + point.w,
-        |point| point.w - point.x,
-        |point| point.y + point.w,
-        |point| point.w - point.y,
-        |point| point.z,
-        |point| point.w - point.z,
-    ];
-    planes
-        .into_iter()
-        .all(|plane| corners.iter().any(|&corner| plane(corner) >= 0.0))
-}
-
-fn default_material_pack() -> MaterialPack {
-    let colors: [[u8; 4]; 5] = [
-        [48, 65, 42, 255],
-        [90, 105, 66, 255],
-        [132, 145, 87, 255],
-        [76, 91, 57, 255],
-        [151, 161, 99, 120],
-    ];
-    let layers = colors
-        .into_iter()
-        .map(|color| {
-            let mut bytes = Vec::with_capacity(16 * 16 * 4);
-            for y in 0..16 {
-                for x in 0..16 {
-                    bytes.extend(color.map(|channel| {
-                        if channel == 255 || (x / 4 + y / 4) % 2 == 0 {
-                            channel
-                        } else {
-                            u8::try_from(u16::from(channel) * 82 / 100).unwrap_or(channel)
-                        }
-                    }));
-                }
-            }
-            MaterialLayer {
-                rgba8_srgb: Arc::from(bytes),
-            }
-        })
-        .collect();
-    MaterialPack::new(16, 16, layers).expect("built-in material pack is valid")
-}
-
-fn relative_chunk_origin(pos: ChunkPos, anchor: ChunkPos) -> Result<[i32; 4], RendererError> {
-    fn component(value: i64, anchor: i64) -> Result<i32, RendererError> {
-        value
-            .checked_sub(anchor)
-            .and_then(|delta| delta.checked_mul(CHUNK_EDGE))
-            .and_then(|voxels| i32::try_from(voxels).ok())
-            .ok_or(RendererError::OriginOutOfRange)
-    }
-    Ok([
-        component(pos.x, anchor.x)?,
-        component(pos.y, anchor.y)?,
-        component(pos.z, anchor.z)?,
-        0,
-    ])
-}
-
-fn pack_light_words(light: Option<&[u8]>, output: &mut Vec<u32>) -> Result<(), RendererError> {
-    let bytes = light.unwrap_or(&[]);
-    if !bytes.is_empty() && bytes.len() != voxy_core::CHUNK_VOLUME {
-        return Err(RendererError::InvalidLightVolume(bytes.len()));
-    }
-    if bytes.is_empty() {
-        output.extend(std::iter::repeat_n(
-            u32::from_le_bytes([0xf0; 4]),
-            voxy_core::CHUNK_VOLUME / 4,
-        ));
-    } else {
-        output.extend(
-            bytes
-                .chunks_exact(4)
-                .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])),
-        );
-    }
-    Ok(())
-}
-
-#[derive(Debug)]
-pub enum RendererError {
-    InvalidPrefilterSamples(u32),
-    /// Shader, pipeline, surface configuration or allocation failed before use.
-    Initialization(wgpu::Error),
-    InvalidSurfaceSize {
-        width: u32,
-        height: u32,
-        max_dimension: u32,
-    },
-    CreateSurface(wgpu::CreateSurfaceError),
-    RequestAdapter(wgpu::RequestAdapterError),
-    RequestDevice(wgpu::RequestDeviceError),
-    UnsupportedSurface,
-    FrameIdExhausted,
-    /// A native/temporal consumer failed after scene submission, before present.
-    TemporalConsumer(String),
-    SurfaceLost,
-    DeviceLost(String),
-    MeshTooLarge,
-    TooManyChunks(usize),
-    OriginOutOfRange,
-    InvalidLightVolume(usize),
-    LightDataTooLarge,
-    Skinned(SkinnedUploadError),
-    SkinnedLod(crate::SkinnedLodGpuError),
-    Ray(crate::RaySceneError),
-    NoSkinnedMesh,
-    NoSkinnedLod,
-    InvalidCamera,
-    Scene(crate::SceneError),
-}
-
-impl fmt::Display for RendererError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "renderer error: {self:?}")
-    }
-}
-
-impl std::error::Error for RendererError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::CreateSurface(error) => Some(error),
-            Self::RequestAdapter(error) => Some(error),
-            Self::RequestDevice(error) => Some(error),
-            Self::Skinned(error) => Some(error),
-            Self::SkinnedLod(error) => Some(error),
-            Self::Ray(error) => Some(error),
-            Self::Scene(error) => Some(error),
-            _ => None,
-        }
-    }
-}
+#[path = "renderer/pipelines.rs"]
+mod pipelines;
+pub use pipelines::RendererError;
+use pipelines::{
+    create_camera_bind_group, create_camera_layout, create_depth, create_indirect_pipeline,
+    create_material_bind_group, create_material_layout, create_photoreal_camera_layout,
+    create_photoreal_pipelines, create_pipeline, default_material_pack, encode_motion_layers,
+};
 
 #[cfg(test)]
 mod tests {
@@ -2430,6 +1355,112 @@ mod tests {
         assert_eq!(bytemuck::bytes_of(&gpu).len(), 20);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires a physical Metal GPU"]
+    fn resident_slot_metal_readback_preserves_neighbors_and_unused_tail() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::METAL,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let info = adapter.get_info();
+        eprintln!("Resident chunk readback on {info:?}");
+        assert_eq!(info.backend, wgpu::Backend::Metal);
+        assert_ne!(info.device_type, wgpu::DeviceType::Cpu);
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let slot = ResidentChunkSlot {
+            index: 1,
+            start: 2,
+            end: 4,
+            light_word_offset: 4,
+        };
+        let replacement = GpuQuad::from(Quad {
+            origin: [7, 8, 9],
+            extent_u: NonZeroU8::MIN,
+            extent_v: NonZeroU8::MIN,
+            face: FaceDir::PosZ,
+            material: MaterialId(9),
+            layer: RenderLayer::Opaque,
+            ao: [0, 1, 2, 3],
+            diagonal: QuadDiagonal::Uv,
+        })
+        .with_chunk_slot(1);
+        let light_words = [0x1234_abcd_u32; 4];
+        let mut expected_quads = [0x5a; 6 * size_of::<GpuQuad>()];
+        let mut expected_light = [0xa5; 12 * size_of::<u32>()];
+        let create = |size: usize, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: size as u64,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        let copy = wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST;
+        let quads = create(expected_quads.len(), copy | wgpu::BufferUsages::VERTEX);
+        let light = create(expected_light.len(), copy | wgpu::BufferUsages::STORAGE);
+        queue.write_buffer(&quads, 0, &expected_quads);
+        queue.write_buffer(&light, 0, &expected_light);
+        slot.write_update(&queue, &quads, &light, &[replacement], &light_words);
+
+        expected_quads[40..60].copy_from_slice(bytemuck::bytes_of(&replacement));
+        expected_light[16..32].copy_from_slice(bytemuck::cast_slice(&light_words));
+        let readback = create(
+            expected_quads.len() + expected_light.len(),
+            wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        );
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(&quads, 0, &readback, 0, quads.size());
+        encoder.copy_buffer_to_buffer(&light, 0, &readback, quads.size(), light.size());
+        queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        rx.recv().unwrap().unwrap();
+        let bytes = slice.get_mapped_range().unwrap();
+        let (actual_quads, actual_light) = bytes.split_at(expected_quads.len());
+        assert_eq!(actual_quads, expected_quads);
+        assert_eq!(actual_light, expected_light);
+    }
+
+    #[test]
+    fn resident_slot_accepts_shrink_and_layer_changes_within_its_range() {
+        let slot = ResidentChunkSlot {
+            index: 3,
+            start: 10,
+            end: 15,
+            light_word_offset: 48,
+        };
+        let quad = Quad {
+            origin: [0; 3],
+            extent_u: NonZeroU8::MIN,
+            extent_v: NonZeroU8::MIN,
+            face: FaceDir::PosZ,
+            material: MaterialId(1),
+            layer: RenderLayer::Opaque,
+            ao: [0; 4],
+            diagonal: QuadDiagonal::Uv,
+        };
+        let mut mesh = ChunkMesh {
+            opaque: vec![quad; 2].into_boxed_slice(),
+            cutout: Box::new([]),
+            translucent: vec![quad].into_boxed_slice(),
+            bounds: voxy_mesher::LocalAabb::EMPTY,
+        };
+        let draw = slot.draw_ranges(&mesh, [-32, 0, 0, 0]).unwrap();
+        assert_eq!(draw.origin, [-32, 0, 0, 0]);
+        assert_eq!(draw.opaque, 10..12);
+        assert_eq!(draw.cutout, 12..12);
+        assert_eq!(draw.translucent, 12..13);
+        mesh.cutout = vec![quad; 2].into_boxed_slice();
+        assert_eq!(slot.draw_ranges(&mesh, [0; 4]).unwrap().translucent, 14..15);
+        mesh.cutout = vec![quad; 3].into_boxed_slice();
+        assert!(slot.draw_ranges(&mesh, [0; 4]).is_none());
+    }
+
     #[test]
     fn clip_space_aabb_culling_rejects_fully_outside_chunks() {
         assert!(chunk_intersects_frustum(Mat4::IDENTITY, [0, 0, 0, 0]));
@@ -2438,7 +1469,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn noop_backend_validates_voxel_pipeline_and_draw() {
         let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
             label: Some("Voxy validation device"),
@@ -2578,10 +1612,14 @@ mod tests {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&pipeline);
+            pass.set_pipeline(&pipeline.opaque);
             pass.set_bind_group(0, &camera_bind, &[]);
             pass.set_bind_group(1, &material_bind, &[]);
             pass.set_vertex_buffer(0, quads.slice(..));
+            pass.draw(0..6, 0..1);
+            pass.set_pipeline(&pipeline.cutout);
+            pass.draw(0..6, 0..1);
+            pass.set_pipeline(&pipeline.translucent);
             pass.draw(0..6, 0..1);
             pass.set_pipeline(&skinned_pipeline);
             pass.set_bind_group(0, &camera_bind, &[]);
@@ -2597,6 +1635,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn noop_backend_validates_indirect_voxel_pipeline_and_draw() {
         let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
             label: Some("Voxy validation device indirect"),
@@ -2711,6 +1753,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn noop_backend_validates_photoreal_bodycam_pipelines_and_draw() {
         let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
             label: Some("Voxy validation device photoreal"),
@@ -2720,7 +1766,7 @@ mod tests {
         let photoreal_camera_layout = create_photoreal_camera_layout(&device);
         let material_layout = create_material_layout(&device);
         let skin_layout = create_skin_layout(&device);
-        let (photoreal_pipeline, photoreal_indirect, photoreal_skinned) =
+        let (photoreal_pipeline, photoreal_indirect, photoreal_skinned, photoreal_fibres) =
             create_photoreal_pipelines(
                 &device,
                 wgpu::TextureFormat::Rgba16Float,
@@ -2865,10 +1911,14 @@ mod tests {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&photoreal_pipeline);
+            pass.set_pipeline(&photoreal_pipeline.opaque);
             pass.set_bind_group(0, &camera_bind, &[]);
             pass.set_bind_group(1, &material_bind, &[]);
             pass.set_vertex_buffer(0, quads.slice(..));
+            pass.draw(0..6, 0..1);
+            pass.set_pipeline(&photoreal_pipeline.cutout);
+            pass.draw(0..6, 0..1);
+            pass.set_pipeline(&photoreal_pipeline.translucent);
             pass.draw(0..6, 0..1);
 
             pass.set_pipeline(&photoreal_indirect);
@@ -2884,6 +1934,8 @@ mod tests {
             pass.set_vertex_buffer(0, skinned.vertex.slice(..));
             pass.set_index_buffer(skinned.index.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..skinned.index_count, 0, 0..1);
+            pass.set_pipeline(&photoreal_fibres);
+            pass.draw_indexed(0..skinned.index_count, 0, 0..1);
         }
         post.encode(&mut encoder, &out_view);
         queue.submit([encoder.finish()]);
@@ -2892,20 +1944,10 @@ mod tests {
     }
 }
 
-fn encode_motion_layers(
-    encoder: &mut wgpu::CommandEncoder,
-    motion: Option<&crate::RasterMotionPass>,
-    base: Option<&crate::DepthMotionPass>,
-) -> Result<(), RendererError> {
-    if let (Some(motion), Some(base)) = (motion, base) {
-        base.encode(encoder);
-        motion
-            .encode_over(encoder, base.output())
-            .map_err(RendererError::Ray)?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 #[path = "renderer/legacy_skin_tests.rs"]
 mod legacy_skin_tests;
+
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+#[path = "renderer_shared_camera_tests.rs"]
+mod shared_camera_tests;

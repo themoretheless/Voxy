@@ -13,7 +13,6 @@ pub(super) struct UiTextPreparation {
     pub(super) observations: BTreeMap<AssetId, Result<InputSnapshot, InputError>>,
 }
 impl UiTextPreparation {
-    #[cfg(test)]
     pub(super) fn prepare(
         scene: &SceneGraph,
         project: &AuthoringProject,
@@ -75,6 +74,35 @@ impl UiTextPreparation {
             observations: inputs.observations().clone(),
         })
     }
+    /// Re-prepares labels for a runtime overlay using the already decoded
+    /// authored font set. The snapshot must be bounded like a normal UI snapshot.
+    pub(super) fn prepare_snapshot(
+        &self,
+        snapshot: &voxy_gameplay::SceneUiSnapshot,
+        cursor: Option<(voxy_scene::NodeId, usize)>,
+    ) -> Result<Vec<voxy_gameplay::PreparedUiText>, EditorError> {
+        Ok(voxy_gameplay::prepare_ui_text_at_cursor(
+            snapshot,
+            |id| self.fonts.get(&AssetId(id.into())),
+            cursor,
+        )?)
+    }
+
+    pub(super) fn tooltip_meshes(
+        &self,
+        tip: &voxy_gameplay::UiTooltipView,
+        viewport: [f32; 2],
+    ) -> Result<Vec<crate::ui_draw::UiDrawMesh>, EditorError> {
+        let font = self
+            .fonts
+            .get(&AssetId(tip.font.clone()))
+            .ok_or("missing tooltip font")?;
+        let Some((snapshot, label)) = tip.prepare(viewport, font)? else {
+            return Ok(Vec::new());
+        };
+        crate::ui_draw::build(&snapshot, &[label])
+    }
+
     pub(super) fn font_count(&self) -> usize {
         self.fonts.len()
     }
@@ -95,13 +123,7 @@ impl UiTextPlan {
         scene: &SceneGraph,
         snapshot: voxy_gameplay::SceneUiSnapshot,
     ) -> Result<Self, EditorError> {
-        let fonts: BTreeSet<_> = scene
-            .components::<UiElement>()
-            .filter_map(|(_, ui)| ui.text.as_ref().map(|text| AssetId(text.font.clone())))
-            .collect();
-        if fonts.len() > 8 {
-            return Err("game UI font count budget".into());
-        }
+        let fonts = voxy_gameplay::scene_font_ids(scene)?;
         Ok(Self { snapshot, fonts })
     }
     pub(super) fn worker(
@@ -109,8 +131,8 @@ impl UiTextPlan {
         project: &AuthoringProject,
     ) -> Result<voxy_assets::AssetImportWorker<UiTextPreparation>, EditorError> {
         let decoder_project = project.worker_project()?;
-        voxy_assets::AssetImportWorker::new(
-            project.input_provider()?,
+        voxy_assets::AssetImportWorker::new_with_source_provider(
+            project.source_provider(),
             9,
             16 * 1024 * 1024,
             move |_, _, inputs| {
@@ -209,6 +231,44 @@ mod tests {
         assert_eq!(inactive.runs.len(), 1);
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn tooltip_only_font_is_an_observed_import_and_package_dependency() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.; 2],
+                    size: [0.5; 2],
+                    enabled: true,
+                    layer: 0,
+                    color: [1.; 4],
+                    text: None,
+                    action: Some("inspect".into()),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiTooltip {
+                    text: "Inspect".into(),
+                    font: "tooltip-only".into(),
+                    delay: 0.1,
+                },
+            )
+            .unwrap();
+        let plan = UiTextPlan::new(&scene, [800., 600.]).unwrap();
+        assert_eq!(plan.fonts, BTreeSet::from([AssetId("tooltip-only".into())]));
+        scene
+            .component_mut::<voxy_gameplay::UiTooltip>(owner)
+            .unwrap()
+            .unwrap()
+            .delay = f32::NAN;
+        assert!(UiTextPlan::new(&scene, [800., 600.]).is_err());
+    }
+
     #[test]
     fn font_count_budget_rejects_before_any_file_reads() {
         let root = std::env::temp_dir();
@@ -413,3 +473,6 @@ mod worker_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[path = "ui_text_checkpoint.rs"]
+pub(crate) mod checkpoint;

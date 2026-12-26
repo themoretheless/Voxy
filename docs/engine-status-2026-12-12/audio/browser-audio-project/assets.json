@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "assets": [
+    {
+      "asset": "tone",
+      "source": "audio/tone.wav"
+    },
+    {
+      "asset": "interface",
+      "source": "fonts/axis.ttf"
+    }
+  ]
+}

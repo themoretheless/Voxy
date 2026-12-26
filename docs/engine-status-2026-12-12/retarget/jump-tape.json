@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "ticks": 120,
+  "viewport": [
+    960,
+    540
+  ],
+  "watch": [
+    "player"
+  ],
+  "events": [
+    {
+      "tick": 12,
+      "action": {
+        "press": "Space"
+      }
+    },
+    {
+      "tick": 13,
+      "action": {
+        "release": "Space"
+      }
+    }
+  ],
+  "samples": [
+    0,
+    1,
+    2,
+    12,
+    13,
+    14,
+    18,
+    20,
+    24,
+    30,
+    40,
+    41,
+    42,
+    45,
+    46,
+    47,
+    60,
+    96,
+    120
+  ]
+}

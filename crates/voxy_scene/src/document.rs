@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
     any::TypeId,
+    borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
+    sync::{Arc, OnceLock},
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -20,18 +22,33 @@ pub struct SceneObject {
     pub name: String,
     pub active: bool,
     pub translation: [f32; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precise_translation_bits: Option<[u64; 3]>,
     pub rotation: [f32; 4],
     pub scale: [f32; 3],
     /// Keys are durable registered schema names, never Rust `TypeId` values.
     pub components: BTreeMap<String, Value>,
 }
 impl SceneObject {
-    fn transform(&self) -> Transform {
+    pub(crate) fn transform(&self) -> Transform {
         Transform {
             translation: Vec3::from_array(self.translation),
             rotation: Quat::from_array(self.rotation),
             scale: Vec3::from_array(self.scale),
         }
+    }
+
+    pub(crate) fn checked_precise_translation(&self) -> Result<Option<glam::DVec3>, DocumentError> {
+        let Some(bits) = self.precise_translation_bits else {
+            return Ok(None);
+        };
+        let precise = glam::DVec3::from_array(bits.map(f64::from_bits));
+        if !precise.is_finite() || precise.as_vec3().to_array() != self.translation {
+            return Err(DocumentError::Invalid(
+                "inconsistent precise translation".into(),
+            ));
+        }
+        Ok(Some(precise))
     }
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -58,22 +75,36 @@ impl From<SceneGraphError> for DocumentError {
     }
 }
 
-type ReferenceVisitor = Box<dyn Fn(&Component) -> Vec<ObjectId> + Send + Sync>;
-type ReferenceRemapper = Box<
+#[path = "allocation_checkpoint.rs"]
+mod allocation;
+pub use allocation::SceneAllocationCheckpoint;
+#[path = "document/canonical_crc.rs"]
+mod canonical_crc;
+
+type ReferenceVisitor = Arc<dyn Fn(&Component) -> Vec<ObjectId> + Send + Sync>;
+type ReferenceRemapper = Arc<
     dyn Fn(&mut Component, &BTreeMap<ObjectId, ObjectId>) -> Result<(), DocumentError>
         + Send
         + Sync,
 >;
 type Decoder = fn(Value) -> Result<Component, serde_json::Error>;
 type Encoder = fn(&Component) -> Result<Value, DocumentError>;
+#[derive(Clone)]
 struct Codec {
     type_id: TypeId,
     decode: Decoder,
     encode: Encoder,
+    encode_any: fn(&(dyn std::any::Any + Send + Sync)) -> Result<Value, DocumentError>,
+    queue_insert: fn(
+        crate::NodeId,
+        Value,
+    ) -> Result<Box<dyn crate::commands::ComponentChange>, serde_json::Error>,
+    queue_remove: fn(crate::NodeId) -> Box<dyn crate::commands::ComponentChange>,
     references: ReferenceVisitor,
     remap: Option<ReferenceRemapper>,
     collections: BTreeMap<String, String>,
     collection_defaults: BTreeMap<String, Value>,
+    default_value: Option<Value>,
 }
 impl std::fmt::Debug for Codec {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -82,11 +113,61 @@ impl std::fmt::Debug for Codec {
             .finish_non_exhaustive()
     }
 }
-#[derive(Debug, Default)]
+#[derive(Clone)]
+struct ComponentMigration {
+    target_schema: String,
+    transform: Arc<dyn Fn(Value) -> Result<Value, DocumentError> + Send + Sync>,
+}
+
+impl std::fmt::Debug for ComponentMigration {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ComponentMigration")
+            .field("target_schema", &self.target_schema)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Cloning retains the registered codec callbacks while copying schema metadata.
+/// Registrations and collection declarations on a clone do not alter its source.
+#[derive(Clone, Debug, Default)]
 pub struct ComponentRegistry {
     codecs: BTreeMap<String, Codec>,
+    migrations: BTreeMap<String, ComponentMigration>,
 }
 impl ComponentRegistry {
+    pub(crate) fn queued_schema(&self, type_id: TypeId) -> Result<&str, DocumentError> {
+        self.codecs
+            .iter()
+            .find(|(_, codec)| codec.type_id == type_id)
+            .map(|(name, _)| name.as_str())
+            .ok_or_else(|| DocumentError::Invalid("unregistered queued component".into()))
+    }
+    pub(crate) fn encode_queued(
+        &self,
+        type_id: TypeId,
+        value: &(dyn std::any::Any + Send + Sync),
+    ) -> Result<Value, DocumentError> {
+        let name = self.queued_schema(type_id)?;
+        (self.codecs[name].encode_any)(value)
+    }
+    pub(crate) fn restore_queued(
+        &self,
+        owner: crate::NodeId,
+        name: &str,
+        value: Option<&Value>,
+    ) -> Result<Box<dyn crate::commands::ComponentChange>, DocumentError> {
+        let codec = self
+            .codecs
+            .get(name)
+            .ok_or_else(|| DocumentError::Invalid("unknown queued component schema".into()))?;
+        if let Some(value) = value {
+            self.validate_collections(name, value)?;
+            Ok((codec.queue_insert)(owner, value.clone())?)
+        } else {
+            Ok((codec.queue_remove)(owner))
+        }
+    }
+
     /// Captures registered data components; unregistered runtime-only components
     /// remain owned by the live graph. The final document validates references.
     /// # Errors
@@ -126,7 +207,17 @@ impl ComponentRegistry {
                 (codec.decode)(value).map(|component| (codec.type_id, component))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        scene.node_mut(destination)?.components.extend(decoded);
+        scene.bump_structure();
+        let dest_node = scene.node_mut(destination)?;
+        let mut added_types = Vec::with_capacity(decoded.len());
+        for (type_id, component) in decoded {
+            if dest_node.components.insert(type_id, component).is_none() {
+                added_types.push(type_id);
+            }
+        }
+        for type_id in added_types {
+            scene.index_component_slot(type_id, destination.slot);
+        }
         Ok(())
     }
 
@@ -157,10 +248,22 @@ impl ComponentRegistry {
                         crate::next_component_revision(),
                     ))
                 },
-                references: Box::new(|_| Vec::new()),
+                encode_any: |value| {
+                    let value = value
+                        .downcast_ref::<T>()
+                        .ok_or_else(|| DocumentError::Invalid("component type mismatch".into()))?;
+                    Ok(serde_json::to_value(value)?)
+                },
+                queue_insert: |owner, value| {
+                    serde_json::from_value::<T>(value)
+                        .map(|value| crate::commands::decoded_insert(owner, value))
+                },
+                queue_remove: crate::commands::decoded_remove::<T>,
+                references: Arc::new(|_| Vec::new()),
                 remap: None,
                 collections: BTreeMap::new(),
                 collection_defaults: BTreeMap::new(),
+                default_value: None,
                 encode: |component| {
                     let value = component
                         .0
@@ -171,6 +274,66 @@ impl ComponentRegistry {
             },
         );
         Ok(())
+    }
+
+    /// Returns all registered durable component schema names in deterministic sorted order.
+    pub fn schemas(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.codecs.keys().map(String::as_str)
+    }
+
+    /// Registers a component type along with `T::default()` as its authoring template.
+    /// # Errors
+    /// Rejects duplicate names/types or default serialization errors.
+    pub fn register_with_default<
+        T: Serialize + DeserializeOwned + Default + Send + Sync + 'static,
+    >(
+        &mut self,
+        name: &str,
+    ) -> Result<(), DocumentError> {
+        self.register::<T>(name)?;
+        let default_json = serde_json::to_value(T::default())?;
+        self.set_schema_default(name, default_json)
+    }
+
+    /// Sets a validated authoring template JSON payload for an already-registered schema.
+    /// # Errors
+    /// Rejects unknown schemas or payloads rejected by the schema's codec/collection rules.
+    pub fn set_schema_default(&mut self, schema: &str, value: Value) -> Result<(), DocumentError> {
+        self.validate_collections(schema, &value)?;
+        let codec = self
+            .codecs
+            .get_mut(schema)
+            .ok_or_else(|| DocumentError::Invalid(format!("unknown component schema: {schema}")))?;
+        (codec.decode)(value.clone())?;
+        codec.default_value = Some(value);
+        Ok(())
+    }
+
+    /// Produces a codec-validated JSON payload for `schema`, using an explicit default when
+    /// configured or deterministic serde shape synthesis for arbitrary registered structs/scalars.
+    #[must_use]
+    pub fn default_component_json(&self, schema: &str) -> Option<Value> {
+        let codec = self.codecs.get(schema)?;
+        if let Some(val) = &codec.default_value {
+            return Some(val.clone());
+        }
+        for scalar in [
+            Value::Object(serde_json::Map::new()),
+            Value::Null,
+            Value::from(0),
+            Value::from(1),
+            Value::Bool(false),
+            Value::String(String::new()),
+            Value::String("default".into()),
+            Value::Array(Vec::new()),
+        ] {
+            if (codec.decode)(scalar.clone()).is_ok()
+                && self.validate_collections(schema, &scalar).is_ok()
+            {
+                return Some(scalar);
+            }
+        }
+        synthesize_object_for_codec(self, schema, codec)
     }
     /// Declares an array of objects whose string member is a durable item ID.
     /// Declaration is explicit: ordinary vectors and arrays remain atomic.
@@ -323,7 +486,7 @@ impl ComponentRegistry {
         self.codecs
             .get_mut(name)
             .ok_or_else(|| DocumentError::Invalid("registered codec missing".into()))?
-            .references = Box::new(move |component| {
+            .references = Arc::new(move |component| {
             component
                 .0
                 .downcast_ref::<T>()
@@ -348,7 +511,7 @@ impl ComponentRegistry {
         self.codecs
             .get_mut(name)
             .ok_or_else(|| DocumentError::Invalid("registered codec missing".into()))?
-            .remap = Some(Box::new(move |component, ids| {
+            .remap = Some(Arc::new(move |component, ids| {
             let value = component
                 .0
                 .downcast_mut::<T>()
@@ -357,6 +520,10 @@ impl ComponentRegistry {
             Ok(())
         }));
         Ok(())
+    }
+
+    pub(crate) fn contains_schema(&self, name: &str) -> bool {
+        self.codecs.contains_key(name)
     }
 
     pub(crate) fn remap_value(
@@ -393,6 +560,189 @@ impl ComponentRegistry {
         self.validate_collections(name, &encoded)?;
         Ok(encoded)
     }
+
+    /// Registers a migration hook upgrading `legacy_schema` payloads into `target_schema`.
+    /// Chained migrations (`v1 -> v2 -> v3`) are supported up to 16 hops; cycles and active schema collisions are rejected.
+    /// # Errors
+    /// Rejects empty/identical names, registered active codecs, duplicates, or cycles.
+    pub fn register_migration(
+        &mut self,
+        legacy_schema: &str,
+        target_schema: &str,
+        transform: impl Fn(Value) -> Result<Value, DocumentError> + Send + Sync + 'static,
+    ) -> Result<(), DocumentError> {
+        if legacy_schema.is_empty()
+            || target_schema.is_empty()
+            || legacy_schema == target_schema
+            || self.codecs.contains_key(legacy_schema)
+            || self.migrations.contains_key(legacy_schema)
+        {
+            return Err(DocumentError::Invalid(format!(
+                "invalid or conflicting component migration {legacy_schema} -> {target_schema}"
+            )));
+        }
+        let mut cursor = target_schema;
+        for _ in 0..16 {
+            if cursor == legacy_schema {
+                return Err(DocumentError::Invalid(format!(
+                    "cyclic component migration involving {legacy_schema}"
+                )));
+            }
+            if let Some(next) = self.migrations.get(cursor) {
+                cursor = next.target_schema.as_str();
+            } else {
+                self.migrations.insert(
+                    legacy_schema.to_owned(),
+                    ComponentMigration {
+                        target_schema: target_schema.to_owned(),
+                        transform: Arc::new(transform),
+                    },
+                );
+                return Ok(());
+            }
+        }
+        Err(DocumentError::Invalid(format!(
+            "component migration chain exceeds 16 hops for {legacy_schema}"
+        )))
+    }
+
+    fn resolve_target_schema(&self, legacy_schema: &str) -> Result<Option<String>, DocumentError> {
+        let Some(mut entry) = self.migrations.get(legacy_schema) else {
+            return Ok(None);
+        };
+        let mut target = entry.target_schema.clone();
+        for _ in 0..16 {
+            if let Some(next) = self.migrations.get(&target) {
+                entry = next;
+                target.clone_from(&entry.target_schema);
+            } else {
+                if !self.codecs.contains_key(&target) {
+                    return Err(DocumentError::Invalid(format!(
+                        "migrated target schema {target} is not registered"
+                    )));
+                }
+                return Ok(Some(target));
+            }
+        }
+        Err(DocumentError::Invalid(format!(
+            "component migration chain exceeds 16 hops for {legacy_schema}"
+        )))
+    }
+
+    fn resolve_migration(
+        &self,
+        legacy_schema: &str,
+        mut payload: Value,
+    ) -> Result<Option<(String, Value)>, DocumentError> {
+        let Some(mut entry) = self.migrations.get(legacy_schema) else {
+            return Ok(None);
+        };
+        for _ in 0..16 {
+            payload = (entry.transform)(payload)?;
+            let target = entry.target_schema.clone();
+            if let Some(next) = self.migrations.get(&target) {
+                entry = next;
+            } else {
+                if !self.codecs.contains_key(&target) {
+                    return Err(DocumentError::Invalid(format!(
+                        "migrated target schema {target} is not registered"
+                    )));
+                }
+                return Ok(Some((target, payload)));
+            }
+        }
+        Err(DocumentError::Invalid(format!(
+            "component migration chain exceeds 16 hops for {legacy_schema}"
+        )))
+    }
+
+    /// Migrates any legacy component entries in `components`, returning how many entries were upgraded.
+    /// # Errors
+    /// Rejects conflicting migrated targets, cyclic/incomplete chains, or failing payload transformers.
+    pub fn migrate_component_map(
+        &self,
+        components: &mut BTreeMap<String, Value>,
+    ) -> Result<usize, DocumentError> {
+        if self.migrations.is_empty() || components.is_empty() {
+            return Ok(0);
+        }
+        let mut upgraded = 0usize;
+        let mut out = BTreeMap::new();
+        for (schema, value) in std::mem::take(components) {
+            if let Some((target, next)) = self.resolve_migration(&schema, value.clone())? {
+                if out.insert(target.clone(), next).is_some() {
+                    return Err(DocumentError::Invalid(format!(
+                        "conflicting migrated component {target}"
+                    )));
+                }
+                upgraded += 1;
+            } else if out.insert(schema.clone(), value).is_some() {
+                return Err(DocumentError::Invalid(format!(
+                    "conflicting migrated component {schema}"
+                )));
+            }
+        }
+        *components = out;
+        Ok(upgraded)
+    }
+
+    /// Migrates whole-component overrides in an `ObjectOverride`, returning how many overrides were upgraded.
+    /// # Errors
+    /// Rejects legacy schemas inside partial member/collection overrides or conflicting migrated targets.
+    pub fn migrate_override_components(
+        &self,
+        overrides: &mut crate::ObjectOverride,
+    ) -> Result<usize, DocumentError> {
+        if self.migrations.is_empty() {
+            return Ok(0);
+        }
+        for schema in overrides
+            .component_members
+            .keys()
+            .chain(overrides.component_collections.keys())
+        {
+            if self.migrations.contains_key(schema) {
+                return Err(DocumentError::Invalid(format!(
+                    "legacy component {schema} cannot use partial member or collection overrides"
+                )));
+            }
+        }
+        let mut upgraded = 0usize;
+        let mut out = BTreeMap::new();
+        for (schema, maybe_value) in std::mem::take(&mut overrides.components) {
+            match maybe_value {
+                Some(value) => {
+                    if let Some((target, next)) = self.resolve_migration(&schema, value.clone())? {
+                        if out.insert(target.clone(), Some(next)).is_some() {
+                            return Err(DocumentError::Invalid(format!(
+                                "conflicting migrated override component {target}"
+                            )));
+                        }
+                        upgraded += 1;
+                    } else if out.insert(schema.clone(), Some(value)).is_some() {
+                        return Err(DocumentError::Invalid(format!(
+                            "conflicting migrated override component {schema}"
+                        )));
+                    }
+                }
+                None => {
+                    let key = if let Some(target) = self.resolve_target_schema(&schema)? {
+                        upgraded += 1;
+                        target
+                    } else {
+                        schema
+                    };
+                    if out.insert(key.clone(), None).is_some() {
+                        return Err(DocumentError::Invalid(format!(
+                            "conflicting migrated override removal {key}"
+                        )));
+                    }
+                }
+            }
+        }
+        overrides.components = out;
+        Ok(upgraded)
+    }
 }
 
 /// A fully loaded world owns the mapping between durable IDs and runtime handles.
@@ -413,6 +763,19 @@ impl LoadedScene {
     #[must_use]
     pub fn identity(&self, node: NodeId) -> Option<&ObjectId> {
         self.graph.node(node).ok()?;
+        self.ids
+            .iter()
+            .find_map(|(id, candidate)| (*candidate == node).then_some(id))
+    }
+
+    /// Resolve an identity reserved by this scene, including retired objects.
+    /// A retired result is a non-live history token; it never authorizes scene access.
+    #[must_use]
+    pub fn reserved_node(&self, id: &ObjectId) -> Option<NodeId> {
+        self.ids.get(id).copied()
+    }
+    #[must_use]
+    pub fn reserved_identity(&self, node: NodeId) -> Option<&ObjectId> {
         self.ids
             .iter()
             .find_map(|(id, candidate)| (*candidate == node).then_some(id))
@@ -439,20 +802,161 @@ impl LoadedScene {
     /// # Errors
     /// Rejects unmapped objects and unregistered components rather than losing data.
     pub fn capture(&self, registry: &ComponentRegistry) -> Result<SceneDocument, DocumentError> {
-        let reverse: HashMap<_, _> = self
-            .ids
-            .iter()
-            .map(|(id, node)| (*node, id.clone()))
-            .collect();
-        let mut objects = Vec::new();
-        for (node_id, local, parent) in self.graph.nodes() {
-            let id = reverse
-                .get(&node_id)
-                .ok_or_else(|| DocumentError::Invalid("unmapped live object".into()))?
-                .clone();
-            let node = self.graph.node(node_id)?;
+        self.checkpoint_view().capture(registry)
+    }
+    pub fn checkpoint_view(&self) -> SceneCheckpointView<'_> {
+        SceneCheckpointView {
+            graph: &self.graph,
+            ids: std::borrow::Cow::Borrowed(&self.ids),
+            reverse: OnceLock::new(),
+            mirror: None,
+        }
+    }
+}
+/// Read-only capture adapter for hosts that own their graph and identity index separately.
+/// It never moves/clones the graph or changes handles while capturing state.
+#[derive(Debug)]
+pub struct SceneCheckpointView<'a> {
+    pub graph: &'a SceneGraph,
+    pub(crate) ids: std::borrow::Cow<'a, BTreeMap<ObjectId, NodeId>>,
+    // Durable IDs include retired objects. Never key on a bare slot, which
+    // can be reused by a later generation of the same scene.
+    reverse: OnceLock<HashMap<NodeId, Cow<'a, ObjectId>>>,
+    mirror: Option<ComponentMirror<'a>>,
+}
+#[derive(Debug)]
+struct ComponentMirror<'a> {
+    graph: &'a SceneGraph,
+    ty: TypeId,
+    insertions: u64,
+}
+impl<'a> SceneCheckpointView<'a> {
+    pub fn new(
+        graph: &'a SceneGraph,
+        bindings: impl IntoIterator<Item = (ObjectId, NodeId)>,
+    ) -> Result<Self, DocumentError> {
+        let mut ids = BTreeMap::new();
+        let mut nodes = HashMap::with_capacity(graph.len());
+        for (id, node) in bindings {
+            if id.0.is_empty()
+                || !graph.owns_handle(node)
+                || (!graph.is_history_handle(node) && node.slot >= graph.slots.len())
+                || nodes.insert(node, Cow::Owned(id.clone())).is_some()
+                || ids.insert(id, node).is_some()
+            {
+                return Err(DocumentError::Invalid(
+                    "invalid checkpoint identity index".into(),
+                ));
+            }
+        }
+        let view = Self {
+            graph,
+            ids: std::borrow::Cow::Owned(ids),
+            reverse: OnceLock::from(nodes),
+            mirror: None,
+        };
+        for (node, _, _) in graph.nodes() {
+            if !view.reverse_index().contains_key(&node) {
+                return Err(DocumentError::Invalid(
+                    "unmapped live checkpoint object".into(),
+                ));
+            }
+        }
+        Ok(view)
+    }
+    /// Omit a host cache that can be rebuilt exactly from a durable component.
+    /// Each owner must receive one cache insertion at load. Omit this local
+    /// increment from the saved structure revision so restore is idempotent.
+    /// The graph is borrowed immutably from validation through capture. Other
+    /// components and pending commands still require their usual codecs.
+    /// # Errors
+    /// Rejects incomplete or inconsistent pairs and repeated projections.
+    pub fn with_component_mirror<Cache: Send + Sync + 'static, Data: Send + Sync + 'static>(
+        mut self,
+        matches: impl Fn(&Cache, &Data) -> bool,
+    ) -> Result<Self, DocumentError> {
+        if self.mirror.is_some() || TypeId::of::<Cache>() == TypeId::of::<Data>() {
+            return Err(DocumentError::Invalid("ambiguous checkpoint mirror".into()));
+        }
+        let mut insertions = 0;
+        for (node, _, _) in self.graph.nodes() {
+            match (
+                self.graph.component::<Cache>(node)?,
+                self.graph.component::<Data>(node)?,
+            ) {
+                (None, None) => {}
+                (Some(cache), Some(value)) if matches(cache, value) => insertions += 1,
+                _ => return Err(DocumentError::Invalid("checkpoint mirror mismatch".into())),
+            }
+        }
+        self.mirror = Some(ComponentMirror {
+            ty: TypeId::of::<Cache>(),
+            graph: self.graph,
+            insertions,
+        });
+        Ok(self)
+    }
+    fn reverse_index(&self) -> &HashMap<NodeId, Cow<'a, ObjectId>> {
+        self.reverse.get_or_init(|| match &self.ids {
+            Cow::Borrowed(ids) => ids
+                .iter()
+                .map(|(id, node)| (*node, Cow::Borrowed(id)))
+                .collect(),
+            Cow::Owned(ids) => ids
+                .iter()
+                .map(|(id, node)| (*node, Cow::Owned(id.clone())))
+                .collect(),
+        })
+    }
+
+    pub fn resolve(&self, id: &ObjectId) -> Option<NodeId> {
+        self.ids
+            .get(id)
+            .copied()
+            .filter(|node| self.graph.node(*node).is_ok())
+    }
+    pub fn identity(&self, node: NodeId) -> Option<&ObjectId> {
+        self.graph.node(node).ok()?;
+        self.reverse_index().get(&node).map(AsRef::as_ref)
+    }
+    /// Reserved identities include non-live history tokens. Gameplay must use resolve.
+    pub fn reserved_node(&self, id: &ObjectId) -> Option<NodeId> {
+        self.ids.get(id).copied()
+    }
+    pub fn reserved_identity(&self, node: NodeId) -> Option<&ObjectId> {
+        self.reverse_index().get(&node).map(AsRef::as_ref)
+    }
+    /// Durable identity bindings in this view, including retired history tokens.
+    pub fn bindings(&self) -> impl Iterator<Item = (&ObjectId, &NodeId)> + '_ {
+        self.ids.iter()
+    }
+    fn verified_mirror(&self) -> Result<Option<&ComponentMirror<'a>>, DocumentError> {
+        // The public graph field may have been rebound since validation.
+        if let Some(mirror) = &self.mirror
+            && !std::ptr::eq(mirror.graph, self.graph)
+        {
+            return Err(DocumentError::Invalid(
+                "checkpoint mirror graph changed".into(),
+            ));
+        }
+        Ok(self.mirror.as_ref())
+    }
+    pub fn capture(&self, registry: &ComponentRegistry) -> Result<SceneDocument, DocumentError> {
+        let mirror = self.verified_mirror()?.map(|m| m.ty);
+        // The identity map already traverses objects in canonical order.
+        // History can reserve non-live IDs. Only emit live nodes and require
+        // exact coverage so an unmapped spawn cannot silently disappear.
+        let mut objects = Vec::with_capacity(self.graph.len());
+        for (id, &node_id) in self.ids.iter() {
+            let Ok(node) = self.graph.node(node_id) else {
+                continue;
+            };
+            let local = node.local;
             let mut components = BTreeMap::new();
             for (type_id, component) in &node.components {
+                if Some(*type_id) == mirror {
+                    continue;
+                }
                 let (name, codec) = registry
                     .codecs
                     .iter()
@@ -471,11 +975,11 @@ impl LoadedScene {
                 components.insert(name.clone(), (codec.encode)(component)?);
             }
             objects.push(SceneObject {
-                id,
-                parent: parent
+                id: id.clone(),
+                parent: node
+                    .parent
                     .map(|p| {
-                        reverse
-                            .get(&p)
+                        self.identity(p)
                             .cloned()
                             .ok_or_else(|| DocumentError::Invalid("unmapped parent".into()))
                     })
@@ -483,31 +987,88 @@ impl LoadedScene {
                 name: node.name.clone(),
                 active: node.active,
                 translation: local.translation.to_array(),
+                precise_translation_bits: node
+                    .precise_translation
+                    .map(|value| value.to_array().map(f64::to_bits)),
                 rotation: local.rotation.to_array(),
                 scale: local.scale.to_array(),
                 components,
             });
         }
-        objects.sort_by(|a, b| a.id.cmp(&b.id));
+        if objects.len() != self.graph.len() {
+            return Err(DocumentError::Invalid("unmapped live object".into()));
+        }
         Ok(SceneDocument {
-            version: 1,
+            version: SceneDocument::CURRENT_VERSION,
             objects,
         })
     }
 }
+
 impl SceneDocument {
+    pub const MIN_SUPPORTED_VERSION: u32 = 1;
+    pub const CURRENT_VERSION: u32 = 1;
+
     /// # Errors
     /// Rejects malformed JSON and unknown top-level/object fields.
     pub fn from_json(text: &str) -> Result<Self, DocumentError> {
         Ok(serde_json::from_str(text)?)
     }
+
+    /// Parses, upgrades document envelope version, and migrates registered component payloads.
+    /// # Errors
+    /// Rejects unsupported versions, missing migration steps, invalid schemas, or conflicts.
+    pub fn from_json_migrated(
+        text: &str,
+        registry: &ComponentRegistry,
+    ) -> Result<(Self, crate::SceneMigrationReport), DocumentError> {
+        Self::from_json_migrated_with_chain(
+            text,
+            registry,
+            &crate::DocumentMigrationChain::scene_builtin(),
+        )
+    }
+
+    /// Parses, upgrades with a caller-supplied document migration chain, and migrates component payloads.
+    /// # Errors
+    /// Rejects unsupported versions, missing migration steps, invalid schemas, or conflicts.
+    pub fn from_json_migrated_with_chain(
+        text: &str,
+        registry: &ComponentRegistry,
+        chain: &crate::DocumentMigrationChain,
+    ) -> Result<(Self, crate::SceneMigrationReport), DocumentError> {
+        let (raw, original_version, target_version) = chain.upgrade_json(text)?;
+        let mut doc: Self = serde_json::from_value(raw)?;
+        let mut migrated_components = 0usize;
+        for object in &mut doc.objects {
+            migrated_components += registry.migrate_component_map(&mut object.components)?;
+        }
+        Ok((
+            doc,
+            crate::SceneMigrationReport {
+                original_version,
+                target_version,
+                migrated_components,
+            },
+        ))
+    }
+
     /// # Errors
     /// Returns JSON serialization errors.
     pub fn to_json(&self) -> Result<String, DocumentError> {
         for object in &self.objects {
             object.transform().matrix()?;
+            object.checked_precise_translation()?;
         }
         Ok(serde_json::to_string_pretty(self)?)
+    }
+
+    /// Computes `crc32c(self.to_json()?.as_bytes())` via zero-allocation streaming and
+    /// multi-threaded chunk combining without materializing a JSON `String`.
+    /// # Errors
+    /// Propagates transform validation or serialization failures.
+    pub fn canonical_json_crc32c(&self) -> Result<u32, DocumentError> {
+        canonical_crc::compute(self)
     }
 
     /// Loads into a privately staged graph. Failure never changes an existing world.
@@ -520,7 +1081,7 @@ impl SceneDocument {
         registry: &ComponentRegistry,
         capacity: usize,
     ) -> Result<LoadedScene, DocumentError> {
-        if self.version != 1 {
+        if self.version != Self::CURRENT_VERSION {
             return Err(DocumentError::Invalid(format!(
                 "unsupported scene version {}",
                 self.version
@@ -541,6 +1102,9 @@ impl SceneDocument {
         let mut ids = BTreeMap::new();
         for object in &self.objects {
             let id = graph.spawn(None, object.transform())?;
+            if let Some(precise) = object.checked_precise_translation()? {
+                graph.set_precise_translation(id, precise)?;
+            }
             graph.set_name(id, object.name.clone())?;
             graph.set_active(id, object.active)?;
             for (name, value) in &object.components {
@@ -553,10 +1117,14 @@ impl SceneDocument {
                 if !codec.collections.is_empty() {
                     registry.validate_collections(name, &(codec.encode)(&component)?)?;
                 }
-                graph
+                if graph
                     .node_mut(id)?
                     .components
-                    .insert(codec.type_id, component);
+                    .insert(codec.type_id, component)
+                    .is_none()
+                {
+                    graph.index_component_slot(codec.type_id, id.slot);
+                }
             }
             ids.insert(object.id.clone(), id);
         }
@@ -586,6 +1154,58 @@ impl SceneDocument {
     }
 }
 
+fn synthesize_object_for_codec(
+    registry: &ComponentRegistry,
+    schema: &str,
+    codec: &Codec,
+) -> Option<Value> {
+    let mut map = serde_json::Map::new();
+    for _ in 0..32 {
+        let candidate = Value::Object(map.clone());
+        match (codec.decode)(candidate.clone()) {
+            Ok(_) if registry.validate_collections(schema, &candidate).is_ok() => {
+                return Some(candidate);
+            }
+            Ok(_) => return None,
+            Err(err) => {
+                let msg = err.to_string();
+                if let Some(rest) = msg.split("missing field `").nth(1)
+                    && let Some((field, _)) = rest.split_once('`')
+                {
+                    map.insert(field.to_owned(), Value::Null);
+                    continue;
+                }
+                if msg.contains("invalid type: null")
+                    && let Some(null_key) = map
+                        .iter()
+                        .find(|(_, v)| v.is_null())
+                        .map(|(k, _)| k.clone())
+                {
+                    let replacement = guess_value_from_serde_error(&msg);
+                    map.insert(null_key, replacement);
+                    continue;
+                }
+                return None;
+            }
+        }
+    }
+    None
+}
+
+fn guess_value_from_serde_error(msg: &str) -> Value {
+    if msg.contains("expected a boolean") {
+        Value::Bool(false)
+    } else if msg.contains("expected a string") || msg.contains("expected &str") {
+        Value::String("default".into())
+    } else if msg.contains("expected a sequence") {
+        Value::Array(Vec::new())
+    } else if msg.contains("expected struct") || msg.contains("expected a map") {
+        Value::Object(serde_json::Map::new())
+    } else {
+        Value::from(0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -602,10 +1222,174 @@ mod tests {
             name: id.into(),
             active: true,
             translation: [1.0, 0.0, 0.0],
+            precise_translation_bits: None,
             rotation: [0.0, 0.0, 0.0, 1.0],
             scale: [1.0; 3],
             components: BTreeMap::new(),
         }
+    }
+    #[test]
+    fn checkpoint_mirror_only_omits_validated_pairs_on_the_borrowed_graph() {
+        #[derive(Debug)]
+        struct Cache(String);
+        let mut registry = ComponentRegistry::default();
+        registry.register::<String>("model.v1").unwrap();
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object("root", None)],
+        };
+        let mut scene = doc.load(&registry, 1).unwrap();
+        let node = scene.resolve(&ObjectId("root".into())).unwrap();
+        let project = |cache: &Cache, data: &String| cache.0 == *data;
+        let mut source = doc.load(&registry, 1).unwrap();
+        let source_node = source.resolve(&ObjectId("root".into())).unwrap();
+        for id in ["planet", "ship"] {
+            source
+                .graph
+                .insert_component(source_node, id.to_owned())
+                .unwrap();
+        }
+        scene
+            .graph
+            .insert_component(node, Cache("ship".into()))
+            .unwrap();
+        assert!(
+            scene
+                .checkpoint_view()
+                .with_component_mirror(project)
+                .is_err()
+        );
+        scene
+            .graph
+            .insert_component(node, "planet".to_owned())
+            .unwrap();
+        assert!(
+            scene
+                .checkpoint_view()
+                .with_component_mirror(project)
+                .is_err()
+        );
+        scene
+            .graph
+            .insert_component(node, "ship".to_owned())
+            .unwrap();
+        assert!(scene.capture(&registry).is_err());
+        let mut view = scene
+            .checkpoint_view()
+            .with_component_mirror(project)
+            .unwrap();
+        let projected = view.capture(&registry).unwrap();
+        assert_eq!(
+            view.allocation_checkpoint(4096).unwrap(),
+            source.allocation_checkpoint(4096).unwrap()
+        );
+        assert_eq!(
+            scene.graph.structure_revision(),
+            source.graph.structure_revision() + 1
+        );
+        assert_eq!(projected.objects[0].components["model.v1"], "ship");
+        assert_eq!(projected.objects[0].components.len(), 1);
+        assert!(view.capture(&ComponentRegistry::default()).is_err());
+        let other = doc.load(&registry, 1).unwrap();
+        view.graph = &other.graph;
+        assert!(view.capture(&registry).is_err());
+        assert!(view.allocation_checkpoint(4096).is_err());
+        scene.graph.insert_component(node, 7_u32).unwrap();
+        let view = scene
+            .checkpoint_view()
+            .with_component_mirror(project)
+            .unwrap();
+        assert!(view.capture(&registry).is_err());
+        assert_eq!(
+            scene.graph.component::<Cache>(node).unwrap().unwrap().0,
+            "ship"
+        );
+    }
+    #[test]
+    fn precise_translation_survives_document_capture_and_reload() {
+        let registry = ComponentRegistry::default();
+        let id = ObjectId("root".into());
+        let original = SceneDocument {
+            version: 1,
+            objects: vec![object("root", None)],
+        };
+        let mut loaded = original.load(&registry, 1).unwrap();
+        let node = loaded.resolve(&id).unwrap();
+        let position = glam::DVec3::new(1., -260.1952625000003, 0.);
+        loaded
+            .graph
+            .set_precise_translation(node, position)
+            .unwrap();
+        let saved = loaded.capture(&registry).unwrap().to_json().unwrap();
+        let decoded = SceneDocument::from_json(&saved).unwrap();
+        let restored = decoded.load(&registry, 1).unwrap();
+        let node = restored.resolve(&id).unwrap();
+        assert_eq!(
+            restored
+                .graph
+                .local_translation_f64(node)
+                .unwrap()
+                .to_array()
+                .map(f64::to_bits),
+            position.to_array().map(f64::to_bits)
+        );
+
+        let mut inconsistent = decoded;
+        inconsistent.objects[0].translation[1] = 0.;
+        assert!(inconsistent.load(&registry, 1).is_err());
+    }
+
+    #[test]
+    fn cloned_registry_preserves_custom_reference_codecs_and_isolates_schema_edits() {
+        let mut original = ComponentRegistry::default();
+        original
+            .register_with_reference_remap::<Target>(
+                "game.target",
+                |value| vec![value.target.clone()],
+                |value, ids| {
+                    if let Some(target) = ids.get(&value.target) {
+                        value.target = target.clone();
+                    }
+                },
+            )
+            .unwrap();
+        original.register::<Value>("game.collection").unwrap();
+        original
+            .declare_identified_collection("game.collection", "/items", "id")
+            .unwrap();
+        original
+            .set_collection_default("game.collection", "/items", serde_json::json!({"health":1}))
+            .unwrap();
+        let mut checkpoint = original.clone();
+        checkpoint.register::<u64>("runtime.only").unwrap();
+        let value = serde_json::json!({"health":75,"target":"root"});
+        let mapping = [(ObjectId("root".into()), ObjectId("instance/root".into()))].into();
+        for registry in [&original, &checkpoint] {
+            assert_eq!(
+                registry
+                    .remap_value("game.target", &value, &mapping)
+                    .unwrap(),
+                serde_json::json!({"health":75,"target":"instance/root"})
+            );
+        }
+        assert!(!original.codecs.contains_key("runtime.only"));
+        checkpoint
+            .set_collection_default("game.collection", "/items", serde_json::json!({"health":2}))
+            .unwrap();
+        assert_eq!(
+            original
+                .new_collection_item("game.collection", "/items", "first")
+                .unwrap(),
+            serde_json::json!({"id":"first","health":1})
+        );
+        assert_eq!(
+            checkpoint
+                .new_collection_item("game.collection", "/items", "first")
+                .unwrap(),
+            serde_json::json!({"id":"first","health":2})
+        );
+        original.register::<String>("authoring.only").unwrap();
+        assert!(!checkpoint.codecs.contains_key("authoring.only"));
     }
     #[test]
     fn component_copy_retains_durable_reference_and_excludes_runtime_state() {
@@ -628,9 +1412,13 @@ mod tests {
             )
             .unwrap();
         scene.insert_component(source, 123_u64).unwrap();
+        let previous = scene.change_token();
+        let structure = scene.structure_revision();
         registry
             .copy_registered_components(&mut scene, source, destination)
             .unwrap();
+        assert_ne!(previous, scene.change_token());
+        assert_ne!(structure, scene.structure_revision());
         let copied = scene.component::<Target>(destination).unwrap().unwrap();
         assert_eq!(copied.health, 75);
         assert_eq!(copied.target, ObjectId("root".into()));
@@ -775,5 +1563,298 @@ mod tests {
         assert!(loaded.identify(new, ObjectId("a".into())).is_err());
         loaded.identify(new, ObjectId("b".into())).unwrap();
         assert_eq!(loaded.capture(&registry).unwrap().objects.len(), 2);
+    }
+
+    #[test]
+    fn canonical_json_crc32c_matches_pretty_json_bytes_across_sizes() {
+        for count in [0_usize, 1, 2, 17, 600] {
+            let mut objects = Vec::with_capacity(count);
+            for i in 0..count {
+                let mut obj = object(&format!("obj-{i:04}"), (i > 0).then_some("obj-0000"));
+                obj.name = format!("Name \"line1\"\nline2\\end-{i}");
+                obj.translation = [i as f32 * 0.25, -1.5, 0.0];
+                if i % 5 == 0 {
+                    let precise = glam::DVec3::new(f64::from(obj.translation[0]), -1.5, 0.0);
+                    obj.precise_translation_bits = Some(precise.to_array().map(f64::to_bits));
+                }
+                obj.components.insert(
+                    "game.stats.v1".into(),
+                    serde_json::json!({"hp": i, "tags": ["a\nb", "c"], "nested": {"ok": true}}),
+                );
+                objects.push(obj);
+            }
+            let doc = SceneDocument {
+                version: 1,
+                objects,
+            };
+            let expected = voxy_core::crc32c(doc.to_json().unwrap().as_bytes());
+            assert_eq!(
+                doc.canonical_json_crc32c().unwrap(),
+                expected,
+                "count={count}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod checkpoint_view_tests {
+    use super::*;
+    #[test]
+    fn borrowed_capture_matches_owned_scene_and_keeps_retired_id_reservations() {
+        let registry = ComponentRegistry::default();
+        let mut scene = SceneDocument {
+            version: 1,
+            objects: Vec::new(),
+        }
+        .load(&registry, 4)
+        .unwrap();
+        let alive = scene.graph.spawn(None, Transform::default()).unwrap();
+        scene.identify(alive, ObjectId("alive".into())).unwrap();
+        let retired = scene.graph.spawn(None, Transform::default()).unwrap();
+        scene.identify(retired, ObjectId("retired".into())).unwrap();
+        scene.graph.remove_subtree(retired).unwrap();
+        let bindings = vec![
+            (ObjectId("alive".into()), alive),
+            (ObjectId("retired".into()), retired),
+        ];
+        let view = SceneCheckpointView::new(&scene.graph, bindings.clone()).unwrap();
+        assert_eq!(
+            view.capture(&registry).unwrap(),
+            scene.capture(&registry).unwrap()
+        );
+        assert_eq!(
+            view.allocation_checkpoint(65536).unwrap(),
+            scene.allocation_checkpoint(65536).unwrap()
+        );
+        assert!(view.resolve(&ObjectId("retired".into())).is_none());
+        let simulation = crate::SceneSimulation::new(
+            &scene.graph,
+            crate::SimulationLimits {
+                fixed_step: 0.01,
+                max_steps: 4,
+                max_behaviors: 4,
+                max_commands: 4,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            simulation
+                .checkpoint(&scene, &registry, 65536)
+                .unwrap()
+                .to_json(65536)
+                .unwrap(),
+            simulation
+                .checkpoint_view(&view, &registry, 65536)
+                .unwrap()
+                .to_json(65536)
+                .unwrap()
+        );
+        assert!(SceneCheckpointView::new(&scene.graph, Vec::new()).is_err());
+        assert!(
+            SceneCheckpointView::new(
+                &scene.graph,
+                [
+                    (ObjectId("one".into()), alive),
+                    (ObjectId("two".into()), alive)
+                ]
+            )
+            .is_err()
+        );
+        assert!(
+            SceneCheckpointView::new(
+                &scene.graph,
+                [
+                    (ObjectId("same".into()), alive),
+                    (ObjectId("same".into()), retired)
+                ]
+            )
+            .is_err()
+        );
+        let mut foreign = SceneGraph::new(4);
+        let other = foreign.spawn(None, Transform::default()).unwrap();
+        assert!(
+            SceneCheckpointView::new(&scene.graph, [(ObjectId("other".into()), other)]).is_err()
+        );
+        assert!(
+            SceneCheckpointView::new(&scene.graph, [(ObjectId(String::new()), alive)]).is_err()
+        );
+        assert_eq!(scene.graph.local(alive).unwrap(), Transform::default());
+    }
+}
+
+#[cfg(test)]
+mod historical_identity_tests {
+    use super::*;
+    #[test]
+    fn restored_retired_identities_are_unique_nonlive_and_never_reallocated() {
+        for capacity in [4, usize::MAX] {
+            let registry = ComponentRegistry::default();
+            let mut source = SceneDocument {
+                version: 1,
+                objects: Vec::new(),
+            }
+            .load(&registry, capacity)
+            .unwrap();
+            let a = source.graph.spawn(None, Transform::default()).unwrap();
+            source.identify(a, ObjectId("a".into())).unwrap();
+            let b = source.graph.spawn(None, Transform::default()).unwrap();
+            source.identify(b, ObjectId("b".into())).unwrap();
+            source.graph.remove_subtree(a).unwrap();
+            source.graph.remove_subtree(b).unwrap();
+            let c = source.graph.spawn(None, Transform::default()).unwrap();
+            source.identify(c, ObjectId("c".into())).unwrap();
+            assert_eq!(source.reserved_identity(a), Some(&ObjectId("a".into())));
+            assert!(source.identity(a).is_none());
+            let limits = crate::SimulationLimits {
+                fixed_step: 0.01,
+                max_steps: 4,
+                max_behaviors: 4,
+                max_commands: 4,
+            };
+            let simulation = crate::SceneSimulation::new(&source.graph, limits).unwrap();
+            let saved = simulation.checkpoint(&source, &registry, 100000).unwrap();
+            let (mut restored, simulation) = saved
+                .prepare(
+                    &registry,
+                    &crate::BehaviorCheckpointRegistry::default(),
+                    limits,
+                    capacity,
+                    100000,
+                )
+                .unwrap();
+            assert_eq!(
+                saved.to_json(100000).unwrap(),
+                simulation
+                    .checkpoint(&restored, &registry, 100000)
+                    .unwrap()
+                    .to_json(100000)
+                    .unwrap()
+            );
+            let first = restored.reserved_node(&ObjectId("a".into())).unwrap();
+            let second = restored.reserved_node(&ObjectId("b".into())).unwrap();
+            assert_ne!(first, second);
+            assert!(restored.resolve(&ObjectId("a".into())).is_none());
+            assert!(restored.resolve(&ObjectId("b".into())).is_none());
+            assert!(restored.graph.owns_handle(first));
+            assert!(!restored.graph.owns_handle(a));
+            assert_eq!(
+                restored.reserved_identity(first),
+                Some(&ObjectId("a".into()))
+            );
+            assert!(restored.graph.local(first).is_err());
+            assert!(restored.graph.insert_component(first, 7_u32).is_err());
+            assert!(restored.graph.remove_subtree(first).is_err());
+            let view = SceneCheckpointView::new(
+                &restored.graph,
+                [
+                    (ObjectId("a".into()), first),
+                    (ObjectId("b".into()), second),
+                    (
+                        ObjectId("c".into()),
+                        restored.resolve(&ObjectId("c".into())).unwrap(),
+                    ),
+                ],
+            )
+            .unwrap();
+            assert_eq!(view.reserved_node(&ObjectId("a".into())), Some(first));
+            assert!(view.resolve(&ObjectId("a".into())).is_none());
+            for _ in 0..3 {
+                let node = restored.graph.spawn(None, Transform::default()).unwrap();
+                assert_ne!(node, first);
+                assert_ne!(node, second);
+                assert!(restored.identify(node, ObjectId("a".into())).is_err());
+            }
+            assert_eq!(restored.graph.len(), 4);
+            assert!(restored.graph.local(first).is_err());
+        }
+    }
+
+    #[test]
+    fn document_and_component_migration_chain_handles_upgrades_and_conflicts() {
+        #[derive(Serialize, serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct StatsV2 {
+            max_hp: u32,
+        }
+        let mut registry = ComponentRegistry::default();
+        registry.register::<StatsV2>("game.stats.v2").unwrap();
+        registry
+            .register_migration("game.stats.v1", "game.stats.v1_5", |v| {
+                let hp = v
+                    .get("hp")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| DocumentError::Invalid("missing hp".into()))?;
+                Ok(serde_json::json!({ "health": hp * 2 }))
+            })
+            .unwrap();
+        registry
+            .register_migration("game.stats.v1_5", "game.stats.v2", |v| {
+                let h = v
+                    .get("health")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| DocumentError::Invalid("missing health".into()))?;
+                Ok(serde_json::json!({ "max_hp": h }))
+            })
+            .unwrap();
+        assert!(
+            registry
+                .register_migration("game.stats.v2", "game.stats.v1", Ok)
+                .is_err()
+        );
+
+        let mut chain = crate::DocumentMigrationChain::with_range(1, 2).unwrap();
+        chain
+            .register_step(1, |obj| {
+                let entities = obj
+                    .remove("entities")
+                    .ok_or_else(|| DocumentError::Invalid("missing entities".into()))?;
+                obj.insert("objects".into(), entities);
+                Ok(())
+            })
+            .unwrap();
+
+        let legacy_json = serde_json::json!({
+            "version": 1,
+            "entities": [{
+                "id": "hero",
+                "parent": null,
+                "name": "Hero",
+                "active": true,
+                "translation": [0.0, 0.0, 0.0],
+                "rotation": [0.0, 0.0, 0.0, 1.0],
+                "scale": [1.0, 1.0, 1.0],
+                "components": { "game.stats.v1": { "hp": 25 } }
+            }]
+        })
+        .to_string();
+        let (mut doc, report) =
+            SceneDocument::from_json_migrated_with_chain(&legacy_json, &registry, &chain).unwrap();
+        assert!(report.was_migrated());
+        assert_eq!(report.original_version, 1);
+        assert_eq!(report.target_version, 2);
+        assert_eq!(report.migrated_components, 1);
+        doc.version = SceneDocument::CURRENT_VERSION;
+        let loaded = doc.load(&registry, 8).unwrap();
+        assert!(loaded.resolve(&ObjectId("hero".into())).is_some());
+
+        let conflict_json = serde_json::json!({
+            "version": 1,
+            "objects": [{
+                "id": "hero",
+                "parent": null,
+                "name": "Hero",
+                "active": true,
+                "translation": [0.0, 0.0, 0.0],
+                "rotation": [0.0, 0.0, 0.0, 1.0],
+                "scale": [1.0, 1.0, 1.0],
+                "components": {
+                    "game.stats.v1": { "hp": 10 },
+                    "game.stats.v2": { "max_hp": 100 }
+                }
+            }]
+        })
+        .to_string();
+        assert!(SceneDocument::from_json_migrated(&conflict_json, &registry).is_err());
     }
 }

@@ -1,0 +1,13 @@
+[package]
+name = "voxy_cad"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Exact solid modelling for parts that are drawn, simulated and printed"
+
+[dependencies]
+
+[lints]
+workspace = true

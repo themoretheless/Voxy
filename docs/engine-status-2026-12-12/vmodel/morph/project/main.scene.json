@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "owner-0",
+      "parent": null,
+      "name": "owner-0",
+      "active": true,
+      "translation": [
+        -1.5,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "components": {
+        "editor.model.v1": "mesh",
+        "editor.model-animation.v1": {
+          "clip": null,
+          "clip_name": "move",
+          "speed": 1.0,
+          "morph_weights": {}
+        }
+      }
+    },
+    {
+      "id": "camera",
+      "parent": null,
+      "name": "camera",
+      "active": true,
+      "translation": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "components": {
+        "editor.camera.v1": {
+          "legacy": false,
+          "perspective": true,
+          "target": [
+            0.0,
+            0.5,
+            0.0
+          ],
+          "distance": 4.5,
+          "yaw": 0.0,
+          "pitch": 0.15
+        }
+      }
+    }
+  ]
+}

@@ -2,12 +2,12 @@
 //! Labia Majora + Labia Minora gait dynamics, inter-labial contact, and dielectric
 //! SurfaceFilm wetting, meniscus pooling, and shear smearing.
 use glam::Vec3;
-use physics::biomechanics::{LabiaMajoraGeometry, Material, PelvisGaitKinematics};
 use physics::friction;
-use physics::skin::{
+use physics::surface_film::{BridgeConfig, Material as FilmMaterial, SmearContact, SurfaceFilm};
+use physics_bio::biomechanics::{LabiaMajoraGeometry, Material, PelvisGaitKinematics};
+use physics_bio::skin::{
     ContactScene, LabiaMinoraGeometry, Layer, Relaxation, SkinMaterial, SolverConfig,
 };
-use physics::surface_film::{BridgeConfig, Material as FilmMaterial, SmearContact, SurfaceFilm};
 use std::sync::Arc;
 use std::time::Instant;
 use voxy_render::{
@@ -15,7 +15,7 @@ use voxy_render::{
     SceneRenderer, SceneVertex,
 };
 
-const ANATOMICAL_MUCOSAL_SHADER: &str = r#"
+const ANATOMICAL_MUCOSAL_SHADER: &str = r"
 struct Transform { mvp: mat4x4<f32>, previous_mvp: mat4x4<f32>, camera: vec4<f32> }
 @group(0) @binding(0) var<uniform> transform: Transform;
 
@@ -197,7 +197,7 @@ fn fs_main(in: Output) -> @location(0) vec4<f32> {
     let mapped = filmic_tonemap(raw_lit * 1.06);
     return vec4<f32>(mapped, 1.0);
 }
-"#;
+";
 
 #[derive(Clone, Copy, Debug)]
 struct PreparedVertexBinding {
@@ -229,7 +229,10 @@ struct PreparedAnatomicalSurface {
 }
 
 impl PreparedAnatomicalSurface {
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn new(display_scale: f64) -> Self {
         let nu = 128usize;
         let nv = 144usize;
@@ -460,8 +463,8 @@ impl PreparedAnatomicalSurface {
 
     fn deform_vertices(
         &mut self,
-        majora_sim: &physics::biomechanics::LabiaGaitSimulation,
-        minora_sim: &physics::skin::LabiaMinoraGaitSimulation,
+        majora_sim: &physics_bio::biomechanics::LabiaGaitSimulation,
+        minora_sim: &physics_bio::skin::LabiaMinoraGaitSimulation,
         films: &[SurfaceFilm; 2],
     ) {
         let majora_pos = majora_sim.assembly.body.body().positions();
@@ -544,8 +547,8 @@ impl PreparedAnatomicalSurface {
 
     fn build_full_mesh(
         &mut self,
-        majora_sim: &physics::biomechanics::LabiaGaitSimulation,
-        minora_sim: &physics::skin::LabiaMinoraGaitSimulation,
+        majora_sim: &physics_bio::biomechanics::LabiaGaitSimulation,
+        minora_sim: &physics_bio::skin::LabiaMinoraGaitSimulation,
         films: &[SurfaceFilm; 2],
     ) -> Result<SceneMesh, Box<dyn std::error::Error>> {
         self.deform_vertices(majora_sim, minora_sim, films);
@@ -560,8 +563,8 @@ impl PreparedAnatomicalSurface {
         &mut self,
         queue: &wgpu::Queue,
         geometry: &SceneGeometry,
-        majora_sim: &physics::biomechanics::LabiaGaitSimulation,
-        minora_sim: &physics::skin::LabiaMinoraGaitSimulation,
+        majora_sim: &physics_bio::biomechanics::LabiaGaitSimulation,
+        minora_sim: &physics_bio::skin::LabiaMinoraGaitSimulation,
         films: &[SurfaceFilm; 2],
     ) {
         self.deform_vertices(majora_sim, minora_sim, films);
@@ -569,7 +572,10 @@ impl PreparedAnatomicalSurface {
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let window_mode = std::env::args().any(|a| a == "--window");
     let max_window_frames: Option<u64> =
@@ -901,14 +907,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn run_interactive_window(
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    majora_sim: physics::biomechanics::LabiaGaitSimulation,
-    minora_sim: physics::skin::LabiaMinoraGaitSimulation,
+    majora_sim: physics_bio::biomechanics::LabiaGaitSimulation,
+    minora_sim: physics_bio::skin::LabiaMinoraGaitSimulation,
     films: [SurfaceFilm; 2],
     gait: PelvisGaitKinematics,
     pressures: Vec<f64>,
@@ -935,8 +945,8 @@ fn run_interactive_window(
         texture: Option<voxy_render::SceneTexture>,
         transform: Option<voxy_render::SceneTransform>,
         depth: Option<wgpu::Texture>,
-        majora_sim: physics::biomechanics::LabiaGaitSimulation,
-        minora_sim: physics::skin::LabiaMinoraGaitSimulation,
+        majora_sim: physics_bio::biomechanics::LabiaGaitSimulation,
+        minora_sim: physics_bio::skin::LabiaMinoraGaitSimulation,
         films: [SurfaceFilm; 2],
         gait: PelvisGaitKinematics,
         pressures: Vec<f64>,
@@ -1044,6 +1054,10 @@ fn run_interactive_window(
             self.depth = Some(depth);
         }
 
+        #[expect(
+            clippy::too_many_lines,
+            reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+        )]
         fn window_event(
             &mut self,
             event_loop: &ActiveEventLoop,
@@ -1162,7 +1176,7 @@ fn run_interactive_window(
                             self.step_render_ms_samples.last().copied().unwrap_or(1.0);
                         let compute_fps = 1000.0 / last_work_ms.max(1e-4);
                         self.last_frame_at = Some(now);
-                        if self.frame_count == 1 || self.frame_count % 30 == 0 {
+                        if self.frame_count == 1 || self.frame_count.is_multiple_of(30) {
                             window.set_title(&format!(
                                 "Voxy FEM | Photorealistic Labia Gait & Smearing | FPS: {:.1} (step+render {:.2} ms -> {:.0} FPS) | frame={} gap={:.3}mm",
                                 compute_fps.max(wall_fps),

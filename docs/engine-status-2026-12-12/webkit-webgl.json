@@ -1,0 +1,239 @@
+{
+  "engine": "webkit",
+  "requested": "webgl",
+  "headed": false,
+  "selected": [
+    "dynamics-assembly",
+    "character-walk",
+    "character-follow",
+    "character-follow-gamepad",
+    "reference-atelier",
+    "reference-sky-relay",
+    "reference-river-run",
+    "effects-shadow",
+    "effects-fog",
+    "fallback"
+  ],
+  "results": {
+    "dynamics-assembly": {
+      "fixture": "assembly.vpak",
+      "sha256": "b6525a8f0a8fec9be5c86813aa52c97c09051a0b7e649f50a0166addf3eca930",
+      "state_sha256": "1f12d686dde63ad2fab36e40b0d45cf97fd1b06a5a27d8c411c748c7037dc4f4",
+      "captures": {
+        "frame.png": "31e354454ec527049eeedfd30721affce9e7935f6dbfaaa44dc247af32ee089a",
+        "scaled.png": "e0dfaca0a90d500b1dd3ac592115e622b132da75379b3f0c6bb58e0dd412c7e7",
+        "start.png": "6f203ef93cb08d6215b3fac54392f61e2fd63112612a2feb8f391dfd3805b774"
+      },
+      "passed": true,
+      "browser": "webkit",
+      "headless": true,
+      "version": "26.5",
+      "webgpu": false,
+      "backend": "Gl",
+      "reference": "webgl-dynamics-assembly",
+      "same_fixture": true,
+      "same_png": false,
+      "material_pixels": [
+        {
+          "changed": 0,
+          "pink": 1516,
+          "green": 14012,
+          "orange": 2879,
+          "violet": 3600
+        },
+        {
+          "changed": 0,
+          "pink": 1516,
+          "green": 14012,
+          "orange": 2879,
+          "violet": 3600
+        }
+      ],
+      "same_material_pixels": true,
+      "same_state": true
+    },
+    "character-walk": {
+      "fixture": "walk.vpak",
+      "sha256": "0dd0965229e3454ee78c4fa8464760e94c929adee5571c1115453ab4d4bfd7c4",
+      "state_sha256": "09304bebdbcee2c16f941f87d639b8739c62e24c6da3c4dddb2bb27333c0d63d",
+      "captures": {
+        "frame.png": "9907144cab93eff635420b80b7b6c83b9f1bcae23f5cedbb1a3c31982587c354"
+      },
+      "passed": true,
+      "browser": "webkit",
+      "headless": true,
+      "version": "26.5",
+      "webgpu": false,
+      "backend": "Gl",
+      "reference": "webgl-character-walk",
+      "same_fixture": true,
+      "same_png": false,
+      "same_state": true
+    },
+    "character-follow": {
+      "fixture": "follow.vpak",
+      "sha256": "2f8b7c7a86b1e478e04243f2a5e2d289fe3129e10c8cdc3db48b5d4271582a72",
+      "state_sha256": "818251d78313ba7e5985511906352d5c7f4799f100c4352780f2ae032aba789f",
+      "captures": {
+        "frame.png": "07fe7d97fc99c11509dc179791e9b79d0b3e38bf537d6aed3b32f050adbd374f"
+      },
+      "passed": true,
+      "browser": "webkit",
+      "headless": true,
+      "version": "26.5",
+      "webgpu": false,
+      "backend": "Gl",
+      "reference": "webgl-character-follow",
+      "same_fixture": true,
+      "same_png": false,
+      "same_state": true
+    },
+    "character-follow-gamepad": {
+      "fixture": "follow.vpak",
+      "sha256": "2f8b7c7a86b1e478e04243f2a5e2d289fe3129e10c8cdc3db48b5d4271582a72",
+      "state_sha256": "a7f26bfec3c16fe0a568dfb8c50d471d5c43d074e6cd55f4c334ddedaadcf063",
+      "captures": {
+        "frame.png": "61ea711e431536288af154d3d3f002c1423956d33338d1d3f9b9a1f68663c8dc"
+      },
+      "passed": true,
+      "browser": "webkit",
+      "headless": true,
+      "version": "26.5",
+      "webgpu": false,
+      "backend": "Gl",
+      "reference": "webgl-character-follow-gamepad",
+      "same_fixture": true,
+      "same_png": false,
+      "same_state": true
+    },
+    "reference-atelier": {
+      "fixture": "game.vpak",
+      "sha256": "c5fc6c6c6543b44bd80f61604be9046fdac4a3494d34cf0a714f7dd0c2f506e8",
+      "state_sha256": "02306847160333f13f697f1242ea16ca29ba2e4dd7e7251dcc88ed2cfd59bd81",
+      "captures": {
+        "frame.png": "62e9a5ad536b61e1dbd69737153f0878c2292ef106145466b563eb7ab2fc3874",
+        "scene-0.png": "dea83c2a4cbb3ae240fea73b49cce154e59e3dcd9e908ea4a357a75ec9498413",
+        "scene-1.png": "f8b723dc813bc3ba0c9a4aba878d5dff0f8129e9027861c2a4f6ee17c3e4a48e",
+        "scene-2.png": "dea83c2a4cbb3ae240fea73b49cce154e59e3dcd9e908ea4a357a75ec9498413",
+        "scene-3.png": "f8b723dc813bc3ba0c9a4aba878d5dff0f8129e9027861c2a4f6ee17c3e4a48e",
+        "scene-4.png": "dea83c2a4cbb3ae240fea73b49cce154e59e3dcd9e908ea4a357a75ec9498413"
+      },
+      "passed": true,
+      "browser": "webkit",
+      "headless": true,
+      "version": "26.5",
+      "webgpu": false,
+      "backend": "Gl",
+      "reference": "webgl-reference-atelier",
+      "same_fixture": true,
+      "same_png": false,
+      "same_state": true
+    },
+    "reference-sky-relay": {
+      "fixture": "game.vpak",
+      "sha256": "95f7f5bf80163525d87e1cdd9717194a1adf714551ee4951f3726b4315b79e89",
+      "state_sha256": "e78f52c49b1ed22fe43d9230657b28dd02fe427e3e78c4bc01814506c8bb5d88",
+      "captures": {
+        "frame.png": "66b52d0f10ae988afb46a466abdcdcf84fe4ab422fc9113de9912fa6345ad399",
+        "scene-0.png": "076571756392a624f4e77c072fa89f136587d02e3239ea070db7b8f9afc7e486",
+        "scene-1.png": "1fe524117f12954856ad52accc941e7fbad4d9423d199af075abeb96d25ce84f",
+        "scene-2.png": "076571756392a624f4e77c072fa89f136587d02e3239ea070db7b8f9afc7e486",
+        "scene-3.png": "076571756392a624f4e77c072fa89f136587d02e3239ea070db7b8f9afc7e486"
+      },
+      "passed": true,
+      "browser": "webkit",
+      "headless": true,
+      "version": "26.5",
+      "webgpu": false,
+      "backend": "Gl",
+      "reference": "webgl-reference-sky-relay",
+      "same_fixture": true,
+      "same_png": false,
+      "same_state": true
+    },
+    "reference-river-run": {
+      "fixture": "game.vpak",
+      "sha256": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+      "state_sha256": "d59ec4739e7ad7ce741dd1b18c0dc3ffada716723b8975c7eb29327e63110a81",
+      "captures": {
+        "frame.png": "0f2fec7f0c2e94fa7a31d727c5f152b819d12bca589f7ca3fe69a49531a7b5e1",
+        "scene-0.png": "13bd21e5cc0457af13f152658d1431b3aa50440d296f9438188f061e2cf012eb",
+        "scene-1.png": "3bb0514b0f9f03c72725417a30524febb8bfe01fe10c97131a31a20bba922ae6",
+        "scene-2.png": "13bd21e5cc0457af13f152658d1431b3aa50440d296f9438188f061e2cf012eb",
+        "scene-3.png": "13bd21e5cc0457af13f152658d1431b3aa50440d296f9438188f061e2cf012eb"
+      },
+      "passed": true,
+      "browser": "webkit",
+      "headless": true,
+      "version": "26.5",
+      "webgpu": false,
+      "backend": "Gl",
+      "reference": "webgl-reference-river-run",
+      "same_fixture": true,
+      "same_png": false,
+      "same_state": true
+    },
+    "effects-shadow": {
+      "fixture": "shadow.vpak",
+      "sha256": "b27104fd0e632a397fbcb94a3e5a49d748e44a3aac8bbf1ced6417c0ccdb8d9c",
+      "state_sha256": "5bce5f66a95112a2dee686e707925efbedfc420edaa156aa750dc7109bc7fa1d",
+      "captures": {
+        "direct.png": "5c521a56b8fba1ab0977fc426202a91ef3dbfeefcb24b797ffaca67b4a5c8ba7",
+        "frame.png": "a8ff9f0538a4ef7d09ab547b975b5f3f2aec2db21bc730a8dcd4e9201b8d1b70",
+        "uncast.png": "5c521a56b8fba1ab0977fc426202a91ef3dbfeefcb24b797ffaca67b4a5c8ba7"
+      },
+      "passed": true,
+      "browser": "webkit",
+      "headless": true,
+      "version": "26.5",
+      "webgpu": false,
+      "backend": "Gl",
+      "reference": "webgl-effects-shadow",
+      "same_fixture": true,
+      "same_png": false,
+      "same_state": true
+    },
+    "effects-fog": {
+      "fixture": "fog.vpak",
+      "sha256": "461a803724f93c09a5891b423ec35b0ad36a4249b4c379c25a289fcf66718ec0",
+      "state_sha256": "e18b0c0baf73244ea0548c6af34865836cdccb7ea790c1a1e3acf77ac11d8043",
+      "captures": {
+        "absorb.png": "c1eae62c8b2fe2c51f77ddf2a0a3f36c65e7b2fe6ac485e22c2ba4334372b5fb",
+        "frame.png": "13bd21e5cc0457af13f152658d1431b3aa50440d296f9438188f061e2cf012eb",
+        "outside.png": "7f01fb7c7b4336fb4ede443a5cf092a94b132e9f20c93eec9e4b9c9725973a0d",
+        "vacuum.png": "7f01fb7c7b4336fb4ede443a5cf092a94b132e9f20c93eec9e4b9c9725973a0d"
+      },
+      "passed": true,
+      "browser": "webkit",
+      "headless": true,
+      "version": "26.5",
+      "webgpu": false,
+      "backend": "Gl",
+      "reference": "webgl-effects-fog",
+      "same_fixture": true,
+      "same_png": false,
+      "same_state": true
+    },
+    "fallback": {
+      "fixture": "walk.vpak",
+      "sha256": "0dd0965229e3454ee78c4fa8464760e94c929adee5571c1115453ab4d4bfd7c4",
+      "state_sha256": "723253039945d468a12c4a97b43bb20a3d40542adcbd5d4e2125f3f75d99ad39",
+      "captures": {
+        "frame.png": "99fbd8c584661e8b401f6f0d03bd169131db4c4f0e41fd961ba172a0387dda5a"
+      },
+      "passed": true,
+      "browser": "webkit",
+      "version": "26.5",
+      "webgpuUnavailable": true,
+      "explicitlySelected": "Gl",
+      "game": "walk.vpak"
+    }
+  },
+  "passed": true,
+  "wasm_sha256": "b46baa8a87c9cb52f51df8093fef0d06cb1d9259d1e31f6b82732c134f33cf9a",
+  "bindings_sha256": "73e868220503f86be363b81247c8d56f73ed0859a7e9d50fb4cc6c884f764474",
+  "loader_sha256": "96d1ee9642ecf4d88237412a69d635603ede757d152130266dd5f07fc2988df4",
+  "audio_sha256": "384c721bcad2e219efe1aea8ec8346d114fe6e39a6563acb55339b869084658d",
+  "page_sha256": "af275d4ff9d63ec157392196bb215818d8754fbc5535443c322ae00efb9b0f83",
+  "clock_sha256": "b9d29b722233604663b928bdc204c87b7b54185fc3bd14a524e2cec8ec1d10a8"
+}

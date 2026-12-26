@@ -1,0 +1,191 @@
+//! Self-written immediate-mode UI with a persistent glyph atlas and
+//! automatic Reflect-driven entity Inspector backed by CommandBus.
+
+mod ctx;
+mod draw;
+mod font8x8;
+mod inspector;
+
+pub use ctx::{Rect, UiContext, UiInput, UiTextState};
+pub use draw::{UiDrawBatch, UiDrawList, UiTexture, UiVertex};
+pub use font8x8::{ATLAS_HEIGHT, ATLAS_WIDTH, GLYPH_SIZE, build_font_atlas_rgba, glyph_uv};
+pub use inspector::draw_entity_inspector;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use v2_ecs::{CommandBus, Name, TransformComponent, TypeRegistry, World, register_core_types};
+    use v2_math::{Color, DVec3, Vec2};
+
+    #[test]
+    fn persistent_atlas_has_expected_size_and_ink() {
+        let (w, h, rgba) = build_font_atlas_rgba();
+        assert_eq!(w, ATLAS_WIDTH);
+        assert_eq!(h, ATLAS_HEIGHT);
+        assert_eq!(rgba.len(), (w * h * 4) as usize);
+        let non_zero = rgba.iter().skip(3).step_by(4).filter(|&&a| a > 0).count();
+        assert!(non_zero > 500, "atlas glyphs appear empty: {non_zero}");
+    }
+
+    #[test]
+    fn button_click_and_reflect_inspector_emit_commands() {
+        let mut types = TypeRegistry::new();
+        register_core_types(&mut types);
+        let mut world = World::new();
+        let e = world.spawn();
+        world.insert(e, Name::new("Cube"));
+        world.insert(
+            e,
+            TransformComponent::from_position(DVec3::new(1.0, 2.0, 3.0)),
+        );
+        let mut bus = CommandBus::new();
+        let mut text_state = UiTextState::default();
+
+        let mut ui = UiContext::new(UiInput {
+            mouse_pos: Vec2::new(50.0, 20.0),
+            mouse_pressed: true,
+            screen_size: Vec2::new(1280.0, 720.0),
+            ..UiInput::default()
+        });
+        assert!(ui.button_at(
+            Rect::new(10.0, 10.0, 100.0, 28.0),
+            "Play",
+            Color::hex(0x2E7D32)
+        ));
+
+        ui.begin_panel(Rect::new(900.0, 40.0, 360.0, 640.0), "Inspector");
+        draw_entity_inspector(&mut ui, &mut text_state, &mut world, &types, &mut bus, e);
+        ui.end_panel();
+
+        let list = ui.finish();
+        assert!(!list.vertices.is_empty());
+        assert!(!list.indices.is_empty());
+        assert!(!list.batches.is_empty());
+    }
+
+    #[test]
+    fn text_and_number_keyboard_edits_route_through_command_bus() {
+        let mut types = TypeRegistry::new();
+        register_core_types(&mut types);
+        let mut world = World::new();
+        let e = world.spawn();
+        world.insert(e, Name::new("Cube"));
+        let mut bus = CommandBus::new();
+        let mut text_state = UiTextState::default();
+
+        // Frame 1: click the Name.value field box to focus it.
+        let mut ui = UiContext::new(UiInput {
+            mouse_pos: Vec2::new(1080.0, 134.0),
+            mouse_pressed: true,
+            screen_size: Vec2::new(1280.0, 720.0),
+            ..UiInput::default()
+        });
+        ui.begin_panel(Rect::new(900.0, 40.0, 360.0, 640.0), "Inspector");
+        draw_entity_inspector(&mut ui, &mut text_state, &mut world, &types, &mut bus, e);
+        ui.end_panel();
+        assert!(text_state.focused_id.is_some());
+
+        // Frame 2: backspace 4 chars ("Cube"), type "NewName", press Enter -> commits!
+        let mut ui = UiContext::new(UiInput {
+            typed_chars: "NewName".chars().collect(),
+            key_enter: true,
+            screen_size: Vec2::new(1280.0, 720.0),
+            ..UiInput::default()
+        });
+        text_state.buffer.clear();
+        ui.begin_panel(Rect::new(900.0, 40.0, 360.0, 640.0), "Inspector");
+        draw_entity_inspector(&mut ui, &mut text_state, &mut world, &types, &mut bus, e);
+        ui.end_panel();
+        assert_eq!(world.get::<Name>(e).unwrap().value, "NewName");
+        assert!(text_state.focused_id.is_none());
+
+        // Undo restores original name.
+        bus.undo(&mut world, &types).unwrap();
+        assert_eq!(world.get::<Name>(e).unwrap().value, "Cube");
+
+        // Invalid numeric entry and Escape leave value unchanged.
+        let mut ui = UiContext::new(UiInput {
+            mouse_pos: Vec2::new(200.0, 44.0),
+            mouse_pressed: true,
+            screen_size: Vec2::new(400.0, 200.0),
+            ..UiInput::default()
+        });
+        ui.begin_panel(Rect::new(0.0, 0.0, 300.0, 120.0), "Num");
+        let _ = ui.number_edit_row(
+            99,
+            "speed",
+            5.0,
+            0.5,
+            Some(0.0),
+            Some(10.0),
+            false,
+            &mut text_state,
+        );
+        ui.end_panel();
+        assert_eq!(text_state.focused_id, Some(99));
+
+        // Escape cancels editing cleanly.
+        let mut ui = UiContext::new(UiInput {
+            key_escape: true,
+            screen_size: Vec2::new(400.0, 200.0),
+            ..UiInput::default()
+        });
+        ui.begin_panel(Rect::new(0.0, 0.0, 300.0, 120.0), "Num");
+        let esc = ui.number_edit_row(
+            99,
+            "speed",
+            5.0,
+            0.5,
+            Some(0.0),
+            Some(10.0),
+            false,
+            &mut text_state,
+        );
+        ui.end_panel();
+        assert_eq!(esc, None);
+        assert!(text_state.focused_id.is_none());
+
+        text_state.focused_id = Some(99);
+        text_state.buffer = "abc".into();
+        let mut ui = UiContext::new(UiInput {
+            key_enter: true,
+            screen_size: Vec2::new(400.0, 200.0),
+            ..UiInput::default()
+        });
+        ui.begin_panel(Rect::new(0.0, 0.0, 300.0, 120.0), "Num");
+        let bad = ui.number_edit_row(
+            99,
+            "speed",
+            5.0,
+            0.5,
+            Some(0.0),
+            Some(10.0),
+            false,
+            &mut text_state,
+        );
+        ui.end_panel();
+        assert_eq!(bad, None);
+
+        // Valid numeric entry parses and clamps.
+        text_state.focused_id = Some(99);
+        text_state.buffer = "42.5".into();
+        let mut ui = UiContext::new(UiInput {
+            key_enter: true,
+            screen_size: Vec2::new(400.0, 200.0),
+            ..UiInput::default()
+        });
+        ui.begin_panel(Rect::new(0.0, 0.0, 300.0, 120.0), "Num");
+        let ok = ui.number_edit_row(
+            99,
+            "speed",
+            5.0,
+            0.5,
+            Some(0.0),
+            Some(10.0),
+            false,
+            &mut text_state,
+        );
+        ui.end_panel();
+        assert_eq!(ok, Some(10.0));
+    }
+}

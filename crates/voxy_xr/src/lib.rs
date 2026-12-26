@@ -8,7 +8,10 @@ mod ui;
 pub use actions::{ControllerProfile, Hand, HandInput, HapticPulse, XrActions};
 pub use history::XrHistoryReset;
 pub use panel::{QuadHit, hit_test_quad};
-pub use session::{QuadSubmission, StereoSubmission, XrSession, XrSessionEvent};
+pub use session::{
+    QuadSubmission, StereoSubmission, XrSession, XrSessionEvent, predict_xr_head_pose,
+    xr_asymmetric_fov_projection,
+};
 pub use swapchain::{ImageOwnership, XrSwapchain};
 pub use ui::XrPanelPointer;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -316,6 +319,51 @@ fn select_extensions(
     }
     Ok(required)
 }
+
+/// Computes a smooth XR comfort vignette strength in `[0.0, max_vignette]` from linear
+/// speed (`m/s`) and yaw angular speed (`rad/s`) to mitigate motion sickness during locomotion.
+#[must_use]
+pub fn comfort_vignette_strength(
+    linear_speed_m_s: f32,
+    angular_speed_rad_s: f32,
+    max_vignette: f32,
+) -> f32 {
+    if !linear_speed_m_s.is_finite()
+        || !angular_speed_rad_s.is_finite()
+        || !max_vignette.is_finite()
+    {
+        return 0.0;
+    }
+    let cap = max_vignette.clamp(0.0, 1.0);
+    let lin_t = ((linear_speed_m_s.abs() - 0.5) / 3.5).clamp(0.0, 1.0);
+    let ang_t = ((angular_speed_rad_s.abs() - 0.25) / 2.0).clamp(0.0, 1.0);
+    let t = lin_t.max(ang_t);
+    let smooth = t * t * (3.0 - 2.0 * t);
+    smooth * cap
+}
+
+/// Returns the fixed-foveated Variable Rate Shading (VRS) coarse pixel rate (`1`, `2`, or `4`)
+/// for normalized device coordinates `ndc_uv` (`[-1, 1]^2`) given `inner_radius` and `middle_radius`.
+#[must_use]
+pub fn foveated_shading_rate(ndc_uv: [f32; 2], inner_radius: f32, middle_radius: f32) -> u8 {
+    if !ndc_uv[0].is_finite()
+        || !ndc_uv[1].is_finite()
+        || !inner_radius.is_finite()
+        || !middle_radius.is_finite()
+    {
+        return 1;
+    }
+    let r = ndc_uv[0].hypot(ndc_uv[1]);
+    let r_in = inner_radius.max(0.0);
+    let r_mid = middle_radius.max(r_in);
+    if r <= r_in {
+        1
+    } else if r <= r_mid {
+        2
+    } else {
+        4
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,5 +410,8 @@ mod tests {
             select_extensions(&available, XrGraphics::DirectX12),
             Err(XrRuntimeError::MissingGraphicsExtension)
         ));
+        assert_eq!(foveated_shading_rate([0.0, 0.0], 0.35, 0.70), 1);
+        assert_eq!(foveated_shading_rate([0.5, 0.0], 0.35, 0.70), 2);
+        assert_eq!(foveated_shading_rate([0.9, 0.0], 0.35, 0.70), 4);
     }
 }

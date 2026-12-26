@@ -1,0 +1,302 @@
+{
+  "schema": 1,
+  "pass": 100,
+  "asset": "We Are Beautiful 865997-VSNN-1 (standing vulva surface, CC0 1.0)",
+  "source_stl": "assets/anatomy/we-are-beautiful/865997-VSNN-1_surface.stl",
+  "source_stl_sha256": "10a0466ac7e22e07a642c1e537050ea0a9b41a999dd2a67e73779a6364e5998f",
+  "mesh_json": "/private/tmp/voxy-photoreal/mesh/scan_vulva_pass99.json",
+  "mesh_json_sha256": "ad3787ddb001af658eeed8880e2efd6675ca6f5fb3559e1434bef4dcc412f11e",
+  "mesh_generation": "tools/photoreal-anatomy/prep_scan_probe.py --scan vulva-stand --out <mesh_json>",
+  "blender": "5.3.0 Alpha",
+  "uv": {
+    "uv_layer": "UVMap",
+    "n_verts": 18312,
+    "n_tris": 35525,
+    "n_loops": 106575,
+    "uv_min": [
+      0.004136,
+      0.004136
+    ],
+    "uv_max": [
+      0.988571,
+      0.995864
+    ],
+    "uv_in_unit_square": true,
+    "uv_area_sum": 0.532638,
+    "uv_area_min": 1.833e-09,
+    "uv_area_median": 1.5670468e-05,
+    "uv_zero_area_count": 0,
+    "uv_degenerate_below_1e_10": 0,
+    "world_area_m2": 0.02202401,
+    "world_zero_area_count": 0,
+    "texel_density_px_per_mm": {
+      "mean": 10.0716,
+      "p05": 8.947681,
+      "p50": 10.119568,
+      "p95": 10.820257,
+      "min": 8.043,
+      "max": 10.8884
+    },
+    "uv_total_vs_world_area_ratio": 24.1844,
+    "islands": 260,
+    "seam_edges": 1830,
+    "boundary_edges": 1097,
+    "largest_island_tris": 20838,
+    "median_island_tris": 1,
+    "islands_le_5_tris": 226,
+    "angle_limit_deg": 66.0,
+    "island_margin": 0.01,
+    "method": "Smart UV Project (operator defaults, angle_limit/margin fixed)",
+    "uv_file": "vsn_865997_uv.npz",
+    "raster_coverage_texels": 2234049,
+    "raster_coverage_fraction": 0.532639,
+    "uv_file_sha256": "5829205b556d56b8962e4907fe351fb95243518e52607fd191f85ac588c337d2",
+    "uv_file_bytes": 611820
+  },
+  "settings": {
+    "res": 2048,
+    "ao_rays": 48,
+    "seed": 9917,
+    "uv_angle_deg": 66.0,
+    "uv_margin": 0.01,
+    "bake_margin_px": 8,
+    "samples_emission": 8,
+    "samples_normal": 4,
+    "device": "CPU",
+    "normal_space": "TANGENT",
+    "normal_up_axis": "+Y"
+  },
+  "maps": [
+    {
+      "name": "albedo",
+      "file": "vsn_865997_albedo_2048.png",
+      "role": "Baked Principled Base Color of the pass-99 procedural material: skin tone + multi-scale mottling + erythema + veins + mucosa + Fordyce dots. Emission bake of the Base Color socket.",
+      "colorspace": "sRGB",
+      "bit_depth": 8,
+      "channels": 3,
+      "width": 2048,
+      "height": 2048,
+      "bytes": 1627112,
+      "sha256": "e944a78740ad0730a7b0344952b4bd4b26583c9afafb2e608236365e2c486012",
+      "png_filter": "up",
+      "stats": {
+        "covered_texels": 2234049,
+        "covered_fraction": 0.532639,
+        "channels": [
+          {
+            "min": 0.584314,
+            "max": 0.870588,
+            "mean": 0.761216,
+            "p01": 0.639216,
+            "p50": 0.764706,
+            "p99": 0.827451
+          },
+          {
+            "min": 0.309804,
+            "max": 0.647059,
+            "mean": 0.554082,
+            "p01": 0.341176,
+            "p50": 0.560784,
+            "p99": 0.611765
+          },
+          {
+            "min": 0.286275,
+            "max": 0.533333,
+            "mean": 0.459502,
+            "p01": 0.305882,
+            "p50": 0.466667,
+            "p99": 0.505882
+          }
+        ],
+        "mean_rgb": [
+          0.761216,
+          0.554082,
+          0.459502
+        ]
+      },
+      "emission_channel_spread": null,
+      "luma_stats": {
+        "mean": 0.59129,
+        "p10": 0.559491,
+        "p50": 0.596509,
+        "p90": 0.625061
+      }
+    },
+    {
+      "name": "roughness",
+      "file": "vsn_865997_roughness_2048.png",
+      "role": "Baked Principled Roughness (0.465 skin -> 0.295 mucosa -> 0.135 wet, plus mid/fine noise). Emission bake of the Roughness socket.",
+      "colorspace": "Non-Color",
+      "bit_depth": 8,
+      "channels": 1,
+      "width": 2048,
+      "height": 2048,
+      "bytes": 642098,
+      "sha256": "a371361979f4528333397c422af8b10dc36edd40e21997da2b106c43511344e9",
+      "png_filter": "up",
+      "stats": {
+        "covered_texels": 2234049,
+        "covered_fraction": 0.532639,
+        "min": 0.168627,
+        "max": 0.529412,
+        "mean": 0.451436,
+        "p01": 0.184314,
+        "p50": 0.462745,
+        "p99": 0.501961
+      },
+      "emission_channel_spread": 0.0
+    },
+    {
+      "name": "normal",
+      "file": "vsn_865997_normal_2048.png",
+      "role": "Tangent-space normal (+Y up) including the pass-99 4-layer bump chain: macro wrinkles, micro wrinkles, pores, grain. Cycles NORMAL bake.",
+      "colorspace": "Non-Color",
+      "bit_depth": 8,
+      "channels": 3,
+      "width": 2048,
+      "height": 2048,
+      "bytes": 5814143,
+      "sha256": "a3242a928132984e59744f82eb6ece1975b817f6e3a336d87b9f86841942e957",
+      "png_filter": "none",
+      "stats": {
+        "covered_texels": 2234049,
+        "covered_fraction": 0.532639,
+        "channels": [
+          {
+            "min": 0.145098,
+            "max": 0.858824,
+            "mean": 0.50006,
+            "p01": 0.341176,
+            "p50": 0.501961,
+            "p99": 0.658824
+          },
+          {
+            "min": 0.145098,
+            "max": 0.866667,
+            "mean": 0.500046,
+            "p01": 0.341176,
+            "p50": 0.501961,
+            "p99": 0.658824
+          },
+          {
+            "min": 0.839216,
+            "max": 1.0,
+            "mean": 0.99035,
+            "p01": 0.94902,
+            "p50": 0.992157,
+            "p99": 1.0
+          }
+        ],
+        "mean_rgb": [
+          0.50006,
+          0.500046,
+          0.99035
+        ]
+      },
+      "emission_channel_spread": null,
+      "normal_stats": {
+        "mean_vector": [
+          0.00012,
+          9e-05,
+          0.9807
+        ],
+        "mean_length": 1.00016,
+        "length_min": 0.97327,
+        "length_max": 1.0059,
+        "frac_length_outside_0p98_1p02": 0.0,
+        "frac_z_negative": 0.0,
+        "mean_tilt_deg": 9.964,
+        "p50_tilt_deg": 9.302,
+        "p99_tilt_deg": 25.795,
+        "max_tilt_deg": 47.296
+      }
+    },
+    {
+      "name": "ao",
+      "file": "vsn_865997_ao_2048.png",
+      "role": "Scan-derived ambient occlusion: 48 cosine-weighted BVH rays, 22 mm, outward normals (point attribute `ao`), emission bake. 1 = open.",
+      "colorspace": "Non-Color",
+      "bit_depth": 16,
+      "channels": 1,
+      "width": 2048,
+      "height": 2048,
+      "bytes": 2053770,
+      "sha256": "8561de6491b0fdcf76600e5f5b91787eb4914dd4bbf8fdb6e6437bb811557d52",
+      "png_filter": "up",
+      "stats": {
+        "covered_texels": 2234049,
+        "covered_fraction": 0.532639,
+        "min": 0.210269,
+        "max": 1.0,
+        "mean": 0.96278,
+        "p01": 0.431487,
+        "p50": 0.997513,
+        "p99": 1.0
+      },
+      "emission_channel_spread": 0.0
+    },
+    {
+      "name": "sss_mask",
+      "file": "vsn_865997_sss_mask_2048.png",
+      "role": "Scan-derived mucosa mask (`mucosa` point attribute, 0..1), emission bake. Drives SSS weight 0.15+0.20*mask and SSS radius scale 0.85+0.45*mask.",
+      "colorspace": "Non-Color",
+      "bit_depth": 8,
+      "channels": 1,
+      "width": 2048,
+      "height": 2048,
+      "bytes": 163098,
+      "sha256": "c348a1c75b07528e2435a341b7d1237995df4e1f9edc5fab7e6fcde59c92e8e7",
+      "png_filter": "up",
+      "stats": {
+        "covered_texels": 2234049,
+        "covered_fraction": 0.532639,
+        "min": 0.0,
+        "max": 1.0,
+        "mean": 0.056481,
+        "p01": 0.0,
+        "p50": 0.0,
+        "p99": 0.964706
+      },
+      "emission_channel_spread": 0.0
+    },
+    {
+      "name": "wet",
+      "file": "vsn_865997_wet_2048.png",
+      "role": "Scan-derived wet/cavity mask (`wet` point attribute, 0..1), emission bake. Drives wet coat weight 0.035+0.22*mucosa+0.38*wet and coat roughness.",
+      "colorspace": "Non-Color",
+      "bit_depth": 8,
+      "channels": 1,
+      "width": 2048,
+      "height": 2048,
+      "bytes": 111364,
+      "sha256": "aa4efb9079282065ce5d57581ac389a0b9b0b320043a85ed06682fe75d40f329",
+      "png_filter": "up",
+      "stats": {
+        "covered_texels": 2234049,
+        "covered_fraction": 0.532639,
+        "min": 0.0,
+        "max": 1.0,
+        "mean": 0.033852,
+        "p01": 0.0,
+        "p50": 0.0,
+        "p99": 1.0
+      },
+      "emission_channel_spread": 0.0
+    }
+  ],
+  "material_usage": {
+    "albedo": "Principled Base Color, multiplied by AO factor (see baked scene --ao-strength).",
+    "roughness": "Principled Roughness (linear 0..1, Non-Color).",
+    "normal": "Normal Map node, tangent space, strength 1.0, UVMap.",
+    "ao": "used as a subtle cavity multiply on Base Color: lerp(1, ao, --ao-strength), default 0.15.",
+    "sss_mask": "SSS Weight = 0.15 + 0.20*mask; Subsurface Scale = 0.85 + 0.45*mask; Coat Weight = 0.035 + 0.22*mask + 0.38*wet.",
+    "wet": "Coat Weight += 0.38*wet; Coat Roughness = 0.29 - 0.10*sss_mask - 0.11*wet."
+  },
+  "notes": [
+    "All colour/mask content is derived from the CC0 scan geometry (AO, curvature, coordinates) and the pass-99 procedural material - no photographs or external textures.",
+    "Emission bakes read linear floats; albedo was baked into an sRGB-colourspace float image (pixels are display-encoded) and written as 8-bit sRGB PNG; data maps were baked into Non-Color float images and written raw (Non-Color PNG).",
+    "The normal map includes the pass-99 shader bump chain; the baked material does not evaluate any procedural noise / attribute node.",
+    "AO is the scan-derived 48-ray / 22 mm vertex-AO field used by pass 99, not a new ray-traced AO pass; per-texel detail is UV interpolation + 8x AA.",
+    "Re-run reproducibility: UV, albedo, roughness, AO, sss_mask and wet are byte-identical between runs; Cycles' NORMAL bake has sub-LSB floating jitter on 3-4 of 4,194,304 texels (1/255 in one channel), so the normal hash may differ between re-bakes. The manifest records the hashes of the committed maps; pass --no-hash-check to the baked scene after a re-bake."
+  ]
+}

@@ -1,0 +1,4397 @@
+{
+  "game": "river-run",
+  "app": "dev.voxy.game.g2bc8be3c3e911424b389.qa",
+  "apk_sha256": "043bcf16544c0b05639a83cf0182caba39b3b6b59e0428cb1ad5a0f33ecdf59b",
+  "game_sha256": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+  "api": "35",
+  "abi": "arm64-v8a",
+  "model": "sdk_gphone64_arm64",
+  "live": true,
+  "emulator": true,
+  "smoke": false,
+  "start": {
+    "audio_samples": 3812800,
+    "event": "presented",
+    "failure": null,
+    "focused": true,
+    "frames": 3,
+    "hud": [
+      44,
+      44,
+      2252,
+      926
+    ],
+    "observation": {
+      "active_objects": 43,
+      "scene": "main.scene.json",
+      "scene_blake3": "8846d5589ddb47eb96912b52252213214f377d5d47135c18a92a6e8dea4394c8",
+      "step": 0,
+      "tick": 2383,
+      "watch": {
+        "bridge-0-0": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            -0.5,
+            -0.5,
+            -2.5
+          ]
+        },
+        "bridge-0-1": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            -0.5,
+            -0.5,
+            -1.5
+          ]
+        },
+        "bridge-1-0": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.5,
+            -0.5,
+            -2.5
+          ]
+        },
+        "bridge-1-1": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.5,
+            -0.5,
+            -1.5
+          ]
+        },
+        "complete": {
+          "active": false,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "sapper": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            0.5,
+            3.450000047683716
+          ]
+        },
+        "wall-2-0": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            -0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "wall-2-1": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            -0.5,
+            1.5,
+            0.5
+          ]
+        },
+        "wall-3-0": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "wall-3-1": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.5,
+            1.5,
+            0.5
+          ]
+        },
+        "wall-4-1": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            1.5,
+            1.5,
+            0.5
+          ]
+        }
+      }
+    },
+    "on_resume": {
+      "active_objects": 43,
+      "scene": "main.scene.json",
+      "scene_blake3": "750cc4c11f726e49f8cc9da2ead934a4c8c538d9f7da4e788e3adf283ed52d38",
+      "step": 0,
+      "tick": 2370,
+      "watch": {
+        "bridge-0-0": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            -0.5,
+            -0.5,
+            -2.5
+          ]
+        },
+        "bridge-0-1": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            -0.5,
+            -0.5,
+            -1.5
+          ]
+        },
+        "bridge-1-0": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.5,
+            -0.5,
+            -2.5
+          ]
+        },
+        "bridge-1-1": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.5,
+            -0.5,
+            -1.5
+          ]
+        },
+        "complete": {
+          "active": false,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "sapper": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            0.5,
+            3.450000047683716
+          ]
+        },
+        "wall-2-0": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            -0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "wall-2-1": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            -0.5,
+            1.5,
+            0.5
+          ]
+        },
+        "wall-3-0": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "wall-3-1": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.5,
+            1.5,
+            0.5
+          ]
+        },
+        "wall-4-1": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            1.5,
+            1.5,
+            0.5
+          ]
+        }
+      }
+    },
+    "pid": 23630,
+    "restored": 2370,
+    "save_failed": false,
+    "scene": "main.scene.json",
+    "size": [
+      2340,
+      1080
+    ],
+    "starts": 1,
+    "tick": 2383,
+    "touch_history": [],
+    "touches": 0,
+    "transitions": 4
+  },
+  "capture": {
+    "size": [
+      2340,
+      1080
+    ],
+    "center_colors": 1454,
+    "blank_reads": 0,
+    "raw_sha256": "b231cb97ec915b436ad95f99a45618345569196158485e4a6c7de356d624c330",
+    "png_sha256": "718b7ea013dca1a2677151a27097dbd0f67460f40ea60b18f55cf5529de09886"
+  },
+  "interaction": {
+    "bridge": {
+      "size": [
+        2340,
+        1080
+      ],
+      "center_colors": 1482,
+      "blank_reads": 0,
+      "raw_sha256": "03049e5c571328ca226e9916ee92b4c3e447e855e8fb75848ee09f4652100e43",
+      "png_sha256": "28ad4a8b5b46efcd580f26f7bf5751c34b4847c1964ad7abc6553e587b7b226c"
+    },
+    "checkpoints": [
+      {
+        "audio_samples": 3870400,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 10,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 39,
+          "scene": "main.scene.json",
+          "scene_blake3": "1ccdb06b34ec92d00a42add3734d0dc80cf3d253221827bc133f714c255af452",
+          "step": 0,
+          "tick": 2419,
+          "watch": {
+            "bridge-0-0": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5249999761581421,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 43,
+          "scene": "main.scene.json",
+          "scene_blake3": "750cc4c11f726e49f8cc9da2ead934a4c8c538d9f7da4e788e3adf283ed52d38",
+          "step": 0,
+          "tick": 2370,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "pid": 23630,
+        "restored": 2370,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 2419,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 8,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.9187389016151428,
+              0.07019438594579697
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 9,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.9187389016151428,
+              0.07019438594579697
+            ]
+          }
+        ],
+        "touches": 1,
+        "transitions": 5
+      },
+      {
+        "audio_samples": 3899200,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 13,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 35,
+          "scene": "main.scene.json",
+          "scene_blake3": "1b3945a011698a6bf84dfdaa2d4e26e2f2906a27cfb1c140940327941547b321",
+          "step": 0,
+          "tick": 2437,
+          "watch": {
+            "bridge-0-0": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 43,
+          "scene": "main.scene.json",
+          "scene_blake3": "750cc4c11f726e49f8cc9da2ead934a4c8c538d9f7da4e788e3adf283ed52d38",
+          "step": 0,
+          "tick": 2370,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "pid": 23630,
+        "restored": 2370,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 2437,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 8,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.9187389016151428,
+              0.07019438594579697
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 9,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.9187389016151428,
+              0.07019438594579697
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 11,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.3121669590473175,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 12,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.3121669590473175,
+              0.9254859089851379
+            ]
+          }
+        ],
+        "touches": 2,
+        "transitions": 5
+      },
+      {
+        "audio_samples": 3928000,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 16,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 39,
+          "scene": "main.scene.json",
+          "scene_blake3": "7d2ce56eea9995ae4a7a3e83ed3fa5c8b3b6f4ed9440ef6a32be48a6270df458",
+          "step": 0,
+          "tick": 2455,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 43,
+          "scene": "main.scene.json",
+          "scene_blake3": "750cc4c11f726e49f8cc9da2ead934a4c8c538d9f7da4e788e3adf283ed52d38",
+          "step": 0,
+          "tick": 2370,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "pid": 23630,
+        "restored": 2370,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 2455,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 8,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.9187389016151428,
+              0.07019438594579697
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 9,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.9187389016151428,
+              0.07019438594579697
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 11,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.3121669590473175,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 12,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.3121669590473175,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": 0,
+            "frame": 14,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.4893428087234497,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": null,
+            "frame": 15,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.4893428087234497,
+              0.9254859089851379
+            ]
+          }
+        ],
+        "touches": 3,
+        "transitions": 5
+      },
+      {
+        "audio_samples": 4004800,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 24,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 43,
+          "scene": "main.scene.json",
+          "scene_blake3": "20d5cc14337506f66202ce95b5054ef29772c738e35f1b5b6fa12694c7a9cd2f",
+          "step": 0,
+          "tick": 2503,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 43,
+          "scene": "main.scene.json",
+          "scene_blake3": "750cc4c11f726e49f8cc9da2ead934a4c8c538d9f7da4e788e3adf283ed52d38",
+          "step": 0,
+          "tick": 2370,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "pid": 23630,
+        "restored": 2370,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 2503,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 8,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.9187389016151428,
+              0.07019438594579697
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 9,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.9187389016151428,
+              0.07019438594579697
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 11,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.3121669590473175,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 12,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.3121669590473175,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": 0,
+            "frame": 14,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.4893428087234497,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": null,
+            "frame": 15,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.4893428087234497,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": 0,
+            "frame": 22,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.6904973387718201,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 4,
+            "capture": null,
+            "frame": 23,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.6904973387718201,
+              0.9254859089851379
+            ]
+          }
+        ],
+        "touches": 4,
+        "transitions": 5
+      },
+      {
+        "audio_samples": 4014400,
+        "event": "suspended",
+        "failure": null,
+        "focused": false,
+        "frames": 25,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 43,
+          "scene": "main.scene.json",
+          "scene_blake3": "a08e4b42eb54e0d87d005055f4ee7f487d9aea31936f131e1327a12a5f593de2",
+          "step": 0,
+          "tick": 2509,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 43,
+          "scene": "main.scene.json",
+          "scene_blake3": "750cc4c11f726e49f8cc9da2ead934a4c8c538d9f7da4e788e3adf283ed52d38",
+          "step": 0,
+          "tick": 2370,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "pid": 23630,
+        "restored": 2370,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 2509,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 8,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.9187389016151428,
+              0.07019438594579697
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 9,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.9187389016151428,
+              0.07019438594579697
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 11,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.3121669590473175,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 12,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.3121669590473175,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": 0,
+            "frame": 14,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.4893428087234497,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": null,
+            "frame": 15,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.4893428087234497,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": 0,
+            "frame": 22,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.6904973387718201,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 4,
+            "capture": null,
+            "frame": 23,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.6904973387718201,
+              0.9254859089851379
+            ]
+          }
+        ],
+        "touches": 4,
+        "transitions": 5
+      },
+      {
+        "audio_samples": 4043200,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 30,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 43,
+          "scene": "main.scene.json",
+          "scene_blake3": "1aa9e7a83e6c1cefae7c6a3383f188580b7ecc3a605784a0f65c95ab1fbc1fc9",
+          "step": 0,
+          "tick": 2527,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 43,
+          "scene": "main.scene.json",
+          "scene_blake3": "a08e4b42eb54e0d87d005055f4ee7f487d9aea31936f131e1327a12a5f593de2",
+          "step": 0,
+          "tick": 2509,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "pid": 23630,
+        "restored": 2370,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 2,
+        "tick": 2527,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 8,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.9187389016151428,
+              0.07019438594579697
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 9,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.9187389016151428,
+              0.07019438594579697
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 11,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.3121669590473175,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 12,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.3121669590473175,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": 0,
+            "frame": 14,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.4893428087234497,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": null,
+            "frame": 15,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.4893428087234497,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": 0,
+            "frame": 22,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.6904973387718201,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 4,
+            "capture": null,
+            "frame": 23,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.6904973387718201,
+              0.9254859089851379
+            ]
+          }
+        ],
+        "touches": 4,
+        "transitions": 5
+      },
+      {
+        "audio_samples": 4052800,
+        "event": "suspended",
+        "failure": null,
+        "focused": false,
+        "frames": 31,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 43,
+          "scene": "main.scene.json",
+          "scene_blake3": "8bdcced4bfef49d447d4a7f3219e57448d355407c32a403f90aa67b0fbc9bb78",
+          "step": 0,
+          "tick": 2533,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 43,
+          "scene": "main.scene.json",
+          "scene_blake3": "a08e4b42eb54e0d87d005055f4ee7f487d9aea31936f131e1327a12a5f593de2",
+          "step": 0,
+          "tick": 2509,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "pid": 23630,
+        "restored": 2370,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 2,
+        "tick": 2533,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 8,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.9187389016151428,
+              0.07019438594579697
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 9,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.9187389016151428,
+              0.07019438594579697
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 11,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.3121669590473175,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 12,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.3121669590473175,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": 0,
+            "frame": 14,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.4893428087234497,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": null,
+            "frame": 15,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.4893428087234497,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": 0,
+            "frame": 22,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.6904973387718201,
+              0.9254859089851379
+            ]
+          },
+          {
+            "actions": 4,
+            "capture": null,
+            "frame": 23,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.6904973387718201,
+              0.9254859089851379
+            ]
+          }
+        ],
+        "touches": 4,
+        "transitions": 5
+      },
+      {
+        "audio_samples": 4073600,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 3,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 43,
+          "scene": "main.scene.json",
+          "scene_blake3": "2a3919c39e69d379d62a28446c3e3482ae19f7fa17dc58a862ed673d0c7054a9",
+          "step": 0,
+          "tick": 2546,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 43,
+          "scene": "main.scene.json",
+          "scene_blake3": "8bdcced4bfef49d447d4a7f3219e57448d355407c32a403f90aa67b0fbc9bb78",
+          "step": 0,
+          "tick": 2533,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "pid": 24097,
+        "restored": 2533,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 2546,
+        "touch_history": [],
+        "touches": 0,
+        "transitions": 5
+      },
+      {
+        "audio_samples": 4179200,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 15,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 43,
+          "scene": "main.scene.json",
+          "scene_blake3": "79cefe0a09ab35d1d21e19a1926da8327d51321a9585251f65a185a9279dfe3f",
+          "step": 0,
+          "tick": 2612,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 43,
+          "scene": "main.scene.json",
+          "scene_blake3": "8bdcced4bfef49d447d4a7f3219e57448d355407c32a403f90aa67b0fbc9bb78",
+          "step": 0,
+          "tick": 2533,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        "pid": 24097,
+        "restored": 2533,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 2612,
+        "touch_history": [],
+        "touches": 0,
+        "transitions": 5
+      }
+    ],
+    "slot_sha256": "435810866d4f07aa39c0dee15ab574529c539c23c69b4728f9567555b0f64dfa",
+    "resumed": {
+      "size": [
+        2340,
+        1080
+      ],
+      "center_colors": 1454,
+      "blank_reads": 0,
+      "raw_sha256": "a95ccb187f99ab69fb057c947b5c301c5ffa58865602e01b12d025bb567f7645",
+      "png_sha256": "0af1d4df130ea96c17a554a87c143e0cc84583d81f606eb80927553d9474f989"
+    },
+    "native": {
+      "audioRms": 0.005670693351376288,
+      "captureBlake3": null,
+      "completedNpcRoutes": 0,
+      "name": "Reference Voxel Outpost Destruction",
+      "objects": 44,
+      "replay": [
+        {
+          "active_objects": 43,
+          "scene": "main.scene.json",
+          "scene_blake3": "8bdcced4bfef49d447d4a7f3219e57448d355407c32a403f90aa67b0fbc9bb78",
+          "step": 0,
+          "tick": 2533,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        },
+        {
+          "active_objects": 43,
+          "scene": "main.scene.json",
+          "scene_blake3": "d381bc50ce0a4dcf76fc368cce5c0d899cef45a7bf254aeeff2646c8bfd7b8cb",
+          "step": 1,
+          "tick": 2534,
+          "watch": {
+            "bridge-0-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-0-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "bridge-1-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -2.5
+              ]
+            },
+            "bridge-1-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                -0.5,
+                -1.5
+              ]
+            },
+            "complete": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "sapper": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.450000047683716
+              ]
+            },
+            "wall-2-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-2-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                -0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-3-0": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "wall-3-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.5,
+                1.5,
+                0.5
+              ]
+            },
+            "wall-4-1": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                1.5,
+                1.5,
+                0.5
+              ]
+            }
+          }
+        }
+      ],
+      "scene": "main.scene.json",
+      "sceneTransitions": 5,
+      "ticks": 2534,
+      "triggerEvents": 1
+    }
+  }
+}

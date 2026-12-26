@@ -267,11 +267,15 @@ pub fn update_race(
     if progress.finished {
         return Ok(false);
     }
-    progress.elapsed += dt;
+    let next_elapsed = progress.elapsed + dt;
+    if !next_elapsed.is_finite() {
+        return Err(RaceError::InvalidProgress);
+    }
     let checkpoint = track.checkpoints[progress.next_checkpoint];
-    if segment_distance_squared(previous, current, checkpoint.center)
-        > checkpoint.radius * checkpoint.radius
-    {
+    let hit = segment_distance_squared(previous, current, checkpoint.center)
+        <= checkpoint.radius * checkpoint.radius;
+    progress.elapsed = next_elapsed;
+    if !hit {
         return Ok(false);
     }
     progress.next_checkpoint += 1;
@@ -285,7 +289,6 @@ pub fn update_race(
 
 // Race circuits are local gameplay zones. World streaming rebases their checkpoint frame before
 // this conversion; keeping the integrator local avoids carrying global floats in canonical state.
-#[allow(clippy::cast_precision_loss)]
 fn center(body: AnchoredAabb) -> [f64; 3] {
     [
         body.anchor.x as f64 + (body.min[0] + body.max[0]) * 0.5,
@@ -567,5 +570,140 @@ mod tests {
             .unwrap()
         );
         assert_eq!(progress.next_checkpoint, 0);
+    }
+
+    #[test]
+    fn pacejka_lateral_force_is_odd_and_bounded_by_peak_friction() {
+        let f0 = pacejka_lateral_force(0.0, 4000.0, 10.0, 1.3, 0.9).unwrap();
+        assert_eq!(f0, 0.0);
+        let pos = pacejka_lateral_force(0.12, 4000.0, 10.0, 1.3, 0.9).unwrap();
+        let neg = pacejka_lateral_force(-0.12, 4000.0, 10.0, 1.3, 0.9).unwrap();
+        assert!(pos > 0.0 && pos <= 4000.0 * 0.9 + 1e-6);
+        assert!((pos + neg).abs() < 1e-9);
+    }
+}
+
+/// Evaluates the simplified Pacejka Magic Formula lateral tire force
+/// $F_y = \mu F_z \sin\!\left(C \arctan(B \alpha)\right)$ in Newtons for slip angle
+/// `slip_angle_rad`, vertical tire load `normal_load_n`, stiffness factor `b`, shape factor `c`,
+/// and road friction coefficient `mu`.
+///
+/// # Errors
+///
+/// Rejects non-finite inputs, negative normal load, or non-positive `b`, `c`, `mu`.
+pub fn pacejka_lateral_force(
+    slip_angle_rad: f64,
+    normal_load_n: f64,
+    b: f64,
+    c: f64,
+    mu: f64,
+) -> Result<f64, VehicleError> {
+    if !slip_angle_rad.is_finite()
+        || !normal_load_n.is_finite()
+        || !b.is_finite()
+        || !c.is_finite()
+        || !mu.is_finite()
+        || normal_load_n < 0.0
+        || b <= 0.0
+        || c <= 0.0
+        || mu <= 0.0
+    {
+        return Err(VehicleError::InvalidState);
+    }
+    let force = mu * normal_load_n * (c * (b * slip_angle_rad).atan()).sin();
+    if !force.is_finite() {
+        return Err(VehicleError::NumericalOverflow);
+    }
+    Ok(force)
+}
+
+/// Evaluates the full 4-parameter Pacejka Magic Formula lateral tire force
+/// $F_y = F_z D \sin\!\left(C \arctan\!\left(B\alpha - E(B\alpha - \arctan(B\alpha))\right)\right)$.
+#[must_use]
+pub fn pacejka_magic_formula_lateral_force(
+    slip_angle_rad: f64,
+    normal_load_n: f64,
+    stiffness_b: f64,
+    shape_c: f64,
+    peak_d: f64,
+    curvature_e: f64,
+) -> f64 {
+    if !slip_angle_rad.is_finite()
+        || !normal_load_n.is_finite()
+        || !stiffness_b.is_finite()
+        || !shape_c.is_finite()
+        || !peak_d.is_finite()
+        || !curvature_e.is_finite()
+        || normal_load_n <= 0.0
+    {
+        return 0.0;
+    }
+    let bx = stiffness_b * slip_angle_rad;
+    let inner = bx - curvature_e * (bx - bx.atan());
+    normal_load_n * peak_d * (shape_c * inner.atan()).sin()
+}
+
+/// Computes the exact Ackermann inner and outer front wheel steering angles
+/// `(\delta_inner, \delta_outer)` in radians for centerline steer angle `center_steer_rad`,
+/// `wheelbase_m`, and `track_width_m`.
+#[must_use]
+pub fn ackermann_inner_outer_steer_angles_rad(
+    center_steer_rad: f64,
+    wheelbase_m: f64,
+    track_width_m: f64,
+) -> (f64, f64) {
+    if !center_steer_rad.is_finite()
+        || !wheelbase_m.is_finite()
+        || !track_width_m.is_finite()
+        || wheelbase_m <= 0.0
+        || track_width_m <= 0.0
+        || center_steer_rad.abs() <= 1e-9
+    {
+        return (0.0, 0.0);
+    }
+    let sign = center_steer_rad.signum();
+    let tan_abs = center_steer_rad.abs().tan();
+    let r_turn = wheelbase_m / tan_abs;
+    let half_track = 0.5 * track_width_m;
+    let inner = wheelbase_m.atan2((r_turn - half_track).max(1e-4)) * sign;
+    let outer = wheelbase_m.atan2(r_turn + half_track) * sign;
+    (inner, outer)
+}
+
+/// Computes the anti-roll (sway) bar vertical wheel load transfer `(left_force_n, right_force_n)`
+/// and roll moment for differential suspension travel `left_compression_m - right_compression_m`.
+#[must_use]
+pub fn anti_roll_bar_axle_torque_nm(
+    left_compression_m: f64,
+    right_compression_m: f64,
+    arb_stiffness_n_m: f64,
+    track_width_m: f64,
+) -> (f64, f64) {
+    if !left_compression_m.is_finite()
+        || !right_compression_m.is_finite()
+        || !arb_stiffness_n_m.is_finite()
+        || !track_width_m.is_finite()
+        || arb_stiffness_n_m < 0.0
+        || track_width_m <= 0.0
+    {
+        return (0.0, 0.0);
+    }
+    let delta_f = arb_stiffness_n_m * (left_compression_m - right_compression_m);
+    let roll_torque_nm = delta_f * track_width_m;
+    (delta_f, roll_torque_nm)
+}
+
+#[cfg(test)]
+mod ackermann_and_arb_tests {
+    use super::*;
+
+    #[test]
+    fn ackermann_inner_angle_exceeds_outer_and_arb_resists_body_roll() {
+        let fy = pacejka_magic_formula_lateral_force(0.1, 4000.0, 10.0, 1.9, 1.0, 0.97);
+        assert!(fy > 0.0);
+        let (inner, outer) = ackermann_inner_outer_steer_angles_rad(0.25, 2.7, 1.6);
+        assert!(inner > 0.25 && outer < 0.25 && outer > 0.0);
+        let (df, torque) = anti_roll_bar_axle_torque_nm(0.08, 0.02, 25_000.0, 1.6);
+        assert!(df > 0.0 && torque > 0.0);
     }
 }

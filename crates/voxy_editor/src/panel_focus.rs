@@ -157,6 +157,18 @@ impl PanelFocus {
     ) -> bool {
         self.context.as_ref() == Some(&Self::context(document, selected, mode))
     }
+    /// Read-only Play controls address stable object IDs. A moving pose must
+    /// never block Stop. A different object order must never retarget a click.
+    pub fn matches_play_tree(&self, owners: &[voxy_scene::ObjectId], selected: usize) -> bool {
+        self.context
+            .as_ref()
+            .is_some_and(|(document, owner, mode)| {
+                *mode == InspectorMode::Profiler
+                    && owner.as_ref() == owners.get(selected)
+                    && document.objects.iter().map(|o| &o.id).eq(owners)
+            })
+    }
+
     // Enter and Space form one activation. Releasing one while the other is held
     // cannot click, and repeats cannot add another press.
     pub fn activate(&mut self, bit: u8, pressed: bool, repeat: bool) -> Option<Action> {
@@ -237,6 +249,7 @@ mod tests {
                     name: (*id).into(),
                     active: true,
                     translation: [0.0; 3],
+                    precise_translation_bits: None,
                     rotation: [0.0, 0.0, 0.0, 1.0],
                     scale: [1.0; 3],
                     components: BTreeMap::new(),
@@ -409,6 +422,10 @@ mod integration_tests {
             .frame_outcome(voxy_render::RenderOutcome::Presented);
     }
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn unpresented_panels_block_hits_and_cancel_held_activation_until_represented() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../voxy_render/examples/assets/quad.obj");
@@ -526,7 +543,10 @@ mod integration_tests {
     }
 
     #[test]
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn real_panels_and_native_key_adapter_share_focus_and_authoring_actions() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../voxy_render/examples/assets/quad.obj");
@@ -618,8 +638,18 @@ mod integration_tests {
         app.panel_key(KeyCode::Space, ElementState::Pressed, false)
             .unwrap();
         let authored = app.authoring_document().unwrap();
+        let inspector_before_play = app.inspector;
         app.toggle_play().unwrap();
         assert!(app.play.playing.is_some());
+        assert!(!app.editor_panels_visible());
+        assert!(!app.panels.as_ref().unwrap().input_ready());
+        app.edit_key(KeyCode::F3).unwrap();
+        assert!(app.editor_panels_visible());
+        assert_eq!(app.inspector, crate::InspectorMode::Profiler);
+        app.edit_key(KeyCode::F3).unwrap();
+        assert!(!app.editor_panels_visible());
+        assert_eq!(app.inspector, inspector_before_play);
+        app.edit_key(KeyCode::F3).unwrap();
         let panels = app.panels.as_mut().unwrap();
         panels
             .build(
@@ -652,9 +682,29 @@ mod integration_tests {
         let mut runtime = app.scene.local(app.instances[0]).unwrap();
         runtime.translation.x += 10.0;
         app.scene.set_local(app.instances[0], runtime).unwrap();
-        // Authoring panels show the saved authoring snapshot during Play, not runtime poses.
+        // Motion cannot invalidate Stop. Changing a row's identity must do so.
+        let original_ids = app.object_ids.clone();
+        assert!(
+            app.panels
+                .as_ref()
+                .unwrap()
+                .focus
+                .matches_play_tree(&original_ids, app.inspected_index())
+        );
+        let mut replaced_ids = original_ids;
+        replaced_ids[0] = voxy_scene::ObjectId("different".into());
+        assert!(
+            !app.panels
+                .as_ref()
+                .unwrap()
+                .focus
+                .matches_play_tree(&replaced_ids, app.inspected_index())
+        );
         assert_eq!(app.panel_target(stop_point).unwrap(), Some(Action::Play));
         app.panel_action(Action::Play).unwrap();
+        assert!(app.play.playing.is_none());
+        assert_eq!(app.inspector, inspector_before_play);
+        assert!(app.editor_panels_visible());
         build(&mut app);
         app.panel_key(KeyCode::Space, ElementState::Released, false)
             .unwrap();

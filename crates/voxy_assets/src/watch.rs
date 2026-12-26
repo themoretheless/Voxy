@@ -16,6 +16,9 @@ pub struct SourcePoller {
     max_file_bytes: usize,
 }
 impl SourcePoller {
+    pub(crate) const fn source_byte_capacity(&self) -> usize {
+        self.max_file_bytes
+    }
     #[must_use]
     pub fn new(max_sources: usize, max_file_bytes: usize) -> Self {
         Self {
@@ -104,14 +107,28 @@ impl SourcePoller {
         max_checks: usize,
         mut reader: impl FnMut(&AssetId, usize) -> Result<Vec<u8>, String>,
     ) -> Vec<AssetId> {
+        self.poll_fingerprints(max_checks, |id, limit| {
+            let bytes = reader(id, limit)?;
+            if bytes.len() > limit {
+                return Err("input byte limit exceeded".into());
+            }
+            Ok(*blake3::hash(&bytes).as_bytes())
+        })
+    }
+    /// Uses full-content digests supplied by a bounded provider without requiring
+    /// whole-file allocations. Scheduling and unavailable/recovery semantics are
+    /// identical to `poll`; the provider must hash all bytes within the limit.
+    pub(crate) fn poll_fingerprints(
+        &mut self,
+        max_checks: usize,
+        mut reader: impl FnMut(&AssetId, usize) -> Result<[u8; 32], String>,
+    ) -> Vec<AssetId> {
         let mut changed = Vec::new();
         for _ in 0..max_checks.min(self.sources.len()) {
             let (id, previous) = &mut self.sources[self.cursor];
             let current = match reader(id, self.max_file_bytes) {
-                Ok(bytes) if bytes.len() <= self.max_file_bytes => {
-                    Fingerprint::Content(*blake3::hash(&bytes).as_bytes())
-                }
-                _ => Fingerprint::Unavailable,
+                Ok(digest) => Fingerprint::Content(digest),
+                Err(_) => Fingerprint::Unavailable,
             };
             if previous.as_ref() != Some(&current) {
                 changed.push(id.clone());
@@ -122,6 +139,16 @@ impl SourcePoller {
         changed.sort();
         changed
     }
+}
+
+/// Computes an adaptive file-watcher polling interval in milliseconds that stays at `min_ms`
+/// right after a detected modification (`idle_polls == 0`) and backs off exponentially up to `max_ms`.
+#[must_use]
+pub fn adaptive_poll_interval_ms(idle_polls: u32, min_ms: u64, max_ms: u64) -> u64 {
+    let lo = min_ms.max(1);
+    let hi = max_ms.max(lo);
+    let shift = idle_polls.min(16);
+    lo.saturating_mul(1_u64 << shift).clamp(lo, hi)
 }
 #[cfg(test)]
 mod tests {
@@ -220,5 +247,12 @@ mod tests {
         assert_eq!(poller.poll(9, |_, _| Ok(vec![1])), vec![id("c")]);
         poller.reconcile(&SourceDependencies::new(0, 0)).unwrap();
         assert!(poller.poll(1, |_, _| panic!()).is_empty());
+        assert_eq!(adaptive_poll_interval_ms(0, 50, 2000), 50);
+        assert_eq!(adaptive_poll_interval_ms(2, 50, 2000), 200);
+        assert_eq!(adaptive_poll_interval_ms(20, 50, 2000), 2000);
     }
 }
+
+#[path = "poller_checkpoint.rs"]
+mod checkpoint;
+pub use checkpoint::{SourceFingerprint, SourcePollerCheckpoint};

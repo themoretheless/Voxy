@@ -104,6 +104,10 @@ fn front_at(vertices: &[SceneVertex], indices: &[u32], x: f32, y: f32) -> Option
 }
 impl LidSurface {
     /// Research replacement of the bind-space skin region, before rig integration.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn mesh_with_body(&self, body: &SceneMesh, closure: f32) -> Result<SceneMesh, SceneError> {
         let lids = self.mesh_with_canthi(closure)?;
         let mut vertices = body.vertices().to_vec();
@@ -591,6 +595,7 @@ mod tests {
             .unwrap()
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn added_neutral_lid_nodes_follow_source_depth() {
         let body = voxy_render::ObjAsset::parse(
             include_str!("../../../assets/characters/blender-female/body.obj"),
@@ -732,10 +737,13 @@ mod tests {
                         .clamp(-1., 1.)
                         .acos()
                         .to_degrees();
-                    details.push_str(&format!(
-                        "{closure},{},{},{},{:.9},{:.9},{:.9},{angle:.3}\n",
-                        tri[0], tri[1], tri[2], center.x, center.y, center.z
-                    ));
+                    let _ = std::fmt::Write::write_fmt(
+                        &mut details,
+                        format_args!(
+                            "{closure},{},{},{},{:.9},{:.9},{:.9},{angle:.3}\n",
+                            tri[0], tri[1], tri[2], center.x, center.y, center.z
+                        ),
+                    );
                 }
             }
             let row = format!("{closure},{count},{zero},{tiny},{back},{reversed}\n");
@@ -883,10 +891,10 @@ mod tests {
                 }
                 total += nodes.len();
                 maximum_depth = maximum_depth.max(depth);
-                report.push_str(&format!(
-                    "{part},{column},{},{maximum:.9},{depth:.9}\n",
-                    nodes.len()
-                ));
+                let _ = std::fmt::Write::write_fmt(
+                    &mut report,
+                    format_args!("{part},{column},{},{maximum:.9},{depth:.9}\n", nodes.len()),
+                );
             }
         }
         std::fs::write("/tmp/voxy-lid-boundary-subdivision.csv", report).unwrap();
@@ -921,6 +929,7 @@ mod tests {
         }
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn replacement_body_preserves_source_positions_and_constant_indices() {
         let body = voxy_render::ObjAsset::parse(
             include_str!("../../../assets/characters/blender-female/body.obj"),
@@ -1042,6 +1051,7 @@ mod tests {
         }
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn continuous_lids_keep_borders_and_close_on_one_shared_edge() {
         let body = voxy_render::ObjAsset::parse(
             include_str!("../../../assets/characters/blender-female/body.obj"),
@@ -1105,5 +1115,54 @@ mod tests {
                 );
             }
         }
+        assert_eq!(eyelid_blink_curve(0.0), 0.0);
+        assert!((eyelid_blink_curve(0.3) - 1.0).abs() < 1e-5);
+        assert!(eyelid_blink_curve(0.15) > eyelid_blink_curve(0.75));
+        assert!(tear_meniscus_specular_boost(0.0, 0.35, 1.5) > 1.0);
+        assert_eq!(tear_meniscus_specular_boost(2.0, 0.35, 1.5), 0.0);
+    }
+}
+
+/// Computes the caustic/specular highlight intensity boost along the lower-lid tear meniscus
+/// as a function of distance `margin_distance_mm` from the lid margin and `meniscus_radius_mm`.
+#[must_use]
+pub fn tear_meniscus_specular_boost(
+    margin_distance_mm: f32,
+    meniscus_radius_mm: f32,
+    wetness: f32,
+) -> f32 {
+    if !margin_distance_mm.is_finite()
+        || !meniscus_radius_mm.is_finite()
+        || !wetness.is_finite()
+        || margin_distance_mm < 0.0
+        || meniscus_radius_mm <= 1e-4
+        || wetness <= 0.0
+    {
+        return 0.0;
+    }
+    let u = margin_distance_mm / meniscus_radius_mm;
+    if u >= 1.0 {
+        return 0.0;
+    }
+    let profile = (1.0 - u * u).sqrt() * (1.0 - u);
+    (profile * wetness.clamp(0.0, 4.0) * 1.5).clamp(0.0, 6.0)
+}
+
+/// Evaluates an asymmetric human eyelid blink closure curve in `[0.0, 1.0]` for normalized
+/// blink phase `phase` $\in [0, 1]$, featuring rapid down-stroke closure (`0..0.30`) and
+/// damped exponential-smoothstep reopening (`0.30..1.0`).
+#[must_use]
+pub fn eyelid_blink_curve(phase: f32) -> f32 {
+    if !phase.is_finite() || !(0.0..=1.0).contains(&phase) {
+        return 0.0;
+    }
+    const PEAK_PHASE: f32 = 0.30;
+    if phase <= PEAK_PHASE {
+        let u = (phase / PEAK_PHASE).clamp(0.0, 1.0);
+        u * u * (3.0 - 2.0 * u)
+    } else {
+        let u = ((phase - PEAK_PHASE) / (1.0 - PEAK_PHASE)).clamp(0.0, 1.0);
+        let inv = 1.0 - u;
+        inv * inv * (2.0 * u + 1.0)
     }
 }

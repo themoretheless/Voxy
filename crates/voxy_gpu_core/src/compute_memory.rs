@@ -69,6 +69,55 @@ fn retire_resource(owner: &Arc<Inner>, resource: ManagedResource) {
     }
 }
 
+/// Capacity charged before its resources exist. Creating them needs no lock, so
+/// one thread's large copy never stalls another, and a failed creation returns
+/// the capacity instead of poisoning the shared accounting.
+struct Reservation<'a> {
+    owner: &'a Inner,
+    bytes: u64,
+    buffers: usize,
+    textures: usize,
+}
+impl<'a> Reservation<'a> {
+    fn new(
+        owner: &'a Inner,
+        bytes: u64,
+        buffers: usize,
+        textures: usize,
+    ) -> Result<Self, ComputeError> {
+        let mut state = owner.state.lock().expect("compute memory state poisoned");
+        if bytes > state.max_bytes || state.stats.allocated_bytes > state.max_bytes - bytes {
+            return Err(ComputeError::MemoryBudget);
+        }
+        state.ever_allocated |= buffers + textures > 0;
+        state.stats.allocated_bytes += bytes;
+        state.stats.allocated_buffers += buffers;
+        state.stats.allocated_textures += textures;
+        Ok(Self {
+            owner,
+            bytes,
+            buffers,
+            textures,
+        })
+    }
+    /// The created resources carry the charge from here on.
+    fn commit(self) {
+        std::mem::forget(self);
+    }
+}
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        let mut state = self
+            .owner
+            .state
+            .lock()
+            .expect("compute memory state poisoned");
+        state.stats.allocated_bytes -= self.bytes;
+        state.stats.allocated_buffers -= self.buffers;
+        state.stats.allocated_textures -= self.textures;
+    }
+}
+
 #[derive(Debug)]
 struct Inner {
     device: wgpu::Device,
@@ -261,10 +310,7 @@ impl ComputeMemoryBudget {
             }
             bytes = bytes.checked_add(size).ok_or(ComputeError::InvalidBuffer)?;
         }
-        let mut state = self.0.state.lock().expect("compute memory state poisoned");
-        if bytes > state.max_bytes || state.stats.allocated_bytes > state.max_bytes - bytes {
-            return Err(ComputeError::MemoryBudget);
-        }
+        let reserved = Reservation::new(&self.0, bytes, descriptors.len(), 0)?;
         let buffers: Vec<_> = descriptors
             .iter()
             .map(|descriptor| {
@@ -286,9 +332,7 @@ impl ComputeMemoryBudget {
                 }
             })
             .collect();
-        state.ever_allocated |= !descriptors.is_empty();
-        state.stats.allocated_bytes += bytes;
-        state.stats.allocated_buffers += descriptors.len();
+        reserved.commit();
         Ok(buffers
             .into_iter()
             .map(|buffer| ComputeStorage {
@@ -303,17 +347,20 @@ impl ComputeMemoryBudget {
         descriptor: &wgpu::TextureDescriptor<'_>,
     ) -> Result<Arc<ManagedTexture>, ComputeError> {
         let bytes = colour_texture_bytes(descriptor, &self.0.device.limits())?;
-        if descriptor.format.is_compressed() && !self.0.device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC) {
-            return Err(ComputeError::Validation("BC texture compression feature unavailable".into()));
+        if descriptor.format.is_compressed()
+            && !self
+                .0
+                .device
+                .features()
+                .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+        {
+            return Err(ComputeError::Validation(
+                "BC texture compression feature unavailable".into(),
+            ));
         }
-        let mut state = self.0.state.lock().expect("compute memory state poisoned");
-        if bytes > state.max_bytes || state.stats.allocated_bytes > state.max_bytes - bytes {
-            return Err(ComputeError::MemoryBudget);
-        }
+        let reserved = Reservation::new(&self.0, bytes, 0, 1)?;
         let texture = self.0.device.create_texture(descriptor);
-        state.ever_allocated = true;
-        state.stats.allocated_bytes += bytes;
-        state.stats.allocated_textures += 1;
+        reserved.commit();
         Ok(Arc::new(ManagedTexture {
             owner: self.0.clone(),
             texture: Some(texture),
@@ -575,17 +622,17 @@ fn colour_texture_bytes(
     descriptor: &wgpu::TextureDescriptor<'_>,
     limits: &wgpu::Limits,
 ) -> Result<u64, ComputeError> {
-    let (block_width,block_height,block_bytes) = match descriptor.format {
+    let (block_width, block_height, block_bytes) = match descriptor.format {
         wgpu::TextureFormat::Rgba8Unorm
         | wgpu::TextureFormat::Rgba8UnormSrgb
         | wgpu::TextureFormat::Bgra8Unorm
         | wgpu::TextureFormat::Bgra8UnormSrgb
         | wgpu::TextureFormat::Depth32Float
         | wgpu::TextureFormat::R32Float
-        | wgpu::TextureFormat::Rg16Float => (1,1,4_u64),
-        wgpu::TextureFormat::Rgba16Float => (1,1,8),
-        wgpu::TextureFormat::Rgba32Float => (1,1,16),
-        wgpu::TextureFormat::Bc7RgbaUnorm | wgpu::TextureFormat::Bc7RgbaUnormSrgb => (4,4,16),
+        | wgpu::TextureFormat::Rg16Float => (1, 1, 4_u64),
+        wgpu::TextureFormat::Rgba16Float | wgpu::TextureFormat::Rg32Float => (1, 1, 8),
+        wgpu::TextureFormat::Rgba32Float => (1, 1, 16),
+        wgpu::TextureFormat::Bc7RgbaUnorm | wgpu::TextureFormat::Bc7RgbaUnormSrgb => (4, 4, 16),
         _ => return Err(ComputeError::InvalidBuffer),
     };
     let size = descriptor.size;
@@ -607,7 +654,9 @@ fn colour_texture_bytes(
     let mut bytes = 0_u64;
     for level in 0..descriptor.mip_level_count {
         let level_bytes = u64::from((size.width >> level).max(1).div_ceil(block_width))
-            .checked_mul(u64::from((size.height >> level).max(1).div_ceil(block_height)))
+            .checked_mul(u64::from(
+                (size.height >> level).max(1).div_ceil(block_height),
+            ))
             .and_then(|n| n.checked_mul(u64::from(size.depth_or_array_layers)))
             .and_then(|n| n.checked_mul(block_bytes))
             .ok_or(ComputeError::InvalidBuffer)?;
@@ -646,11 +695,15 @@ mod tests {
     fn depth_shadow_maps_use_shared_texture_capacity() {
         let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
         let budget = ComputeMemoryBudget::configure(&device, 64).unwrap();
-        let mut descriptor = texture_descriptor(4,4,1,wgpu::TextureFormat::Depth32Float);
-        descriptor.usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        let mut descriptor = texture_descriptor(4, 4, 1, wgpu::TextureFormat::Depth32Float);
+        descriptor.usage =
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
         let texture = budget.allocate_texture(&descriptor).unwrap();
-        assert_eq!(texture.allocation_bytes(),64);
-        assert!(matches!(budget.allocate_texture(&descriptor), Err(ComputeError::MemoryBudget)));
+        assert_eq!(texture.allocation_bytes(), 64);
+        assert!(matches!(
+            budget.allocate_texture(&descriptor),
+            Err(ComputeError::MemoryBudget)
+        ));
         drop(texture);
         assert_eq!(budget.stats().retired_textures, 1);
         budget.discard_retired().unwrap();
@@ -665,10 +718,15 @@ mod tests {
         assert_eq!(colour_texture_bytes(&rgba, &limits).unwrap(), 44);
         let hdr = texture_descriptor(3, 2, 2, wgpu::TextureFormat::Rgba16Float);
         assert_eq!(colour_texture_bytes(&hdr, &limits).unwrap(), 56);
-        for format in [wgpu::TextureFormat::R32Float, wgpu::TextureFormat::Rg16Float] {
+        for format in [
+            wgpu::TextureFormat::R32Float,
+            wgpu::TextureFormat::Rg16Float,
+        ] {
             let guide = texture_descriptor(4, 2, 3, format);
             assert_eq!(colour_texture_bytes(&guide, &limits).unwrap(), 44);
         }
+        let depth_range = texture_descriptor(4, 2, 3, wgpu::TextureFormat::Rg32Float);
+        assert_eq!(colour_texture_bytes(&depth_range, &limits).unwrap(), 88);
         let budget = ComputeMemoryBudget::configure(&device, 40).unwrap();
         assert!(matches!(
             budget.allocate_texture(&rgba),
@@ -692,19 +750,25 @@ mod tests {
     fn full_precision_material_mips_and_layers_are_charged_exactly() {
         let limits = wgpu::Limits::default();
         let mut descriptor = texture_descriptor(4, 2, 3, wgpu::TextureFormat::Rgba32Float);
-        assert_eq!(colour_texture_bytes(&descriptor, &limits).unwrap(), (8 + 2 + 1) * 16);
+        assert_eq!(
+            colour_texture_bytes(&descriptor, &limits).unwrap(),
+            (8 + 2 + 1) * 16
+        );
         descriptor.size.depth_or_array_layers = 3;
-        assert_eq!(colour_texture_bytes(&descriptor, &limits).unwrap(), (8 + 2 + 1) * 16 * 3);
+        assert_eq!(
+            colour_texture_bytes(&descriptor, &limits).unwrap(),
+            (8 + 2 + 1) * 16 * 3
+        );
     }
     #[test]
     fn bc7_payload_counts_block_padding_mips_and_layers() {
-        let limits=wgpu::Limits::default();
-        let mut descriptor=texture_descriptor(8,4,4,wgpu::TextureFormat::Bc7RgbaUnormSrgb);
-        assert_eq!(colour_texture_bytes(&descriptor,&limits).unwrap(),80);
-        descriptor.size.depth_or_array_layers=2;
-        assert_eq!(colour_texture_bytes(&descriptor,&limits).unwrap(),160);
-        descriptor.size.width=7;
-        assert!(colour_texture_bytes(&descriptor,&limits).is_err());
+        let limits = wgpu::Limits::default();
+        let mut descriptor = texture_descriptor(8, 4, 4, wgpu::TextureFormat::Bc7RgbaUnormSrgb);
+        assert_eq!(colour_texture_bytes(&descriptor, &limits).unwrap(), 80);
+        descriptor.size.depth_or_array_layers = 2;
+        assert_eq!(colour_texture_bytes(&descriptor, &limits).unwrap(), 160);
+        descriptor.size.width = 7;
+        assert!(colour_texture_bytes(&descriptor, &limits).is_err());
     }
     #[test]
     fn shared_texture_and_buffer_retirement_cancellation_keeps_all_charges() {
@@ -792,6 +856,20 @@ mod tests {
         assert_eq!(budget.stats().retired_buffers, 2);
         budget.discard_retired().unwrap();
         assert_eq!(budget.stats(), ComputeMemoryStats::default());
+    }
+    #[test]
+    fn a_creation_that_panics_returns_its_capacity_and_poisons_nothing() {
+        let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let budget = ComputeMemoryBudget::configure(&device, 8).unwrap();
+        let worker = budget.clone();
+        let created = std::thread::spawn(move || {
+            let _reserved = Reservation::new(&worker.0, 8, 1, 0).unwrap();
+            assert_eq!(worker.stats().allocated_bytes, 8);
+            panic!("the device refused");
+        });
+        assert!(created.join().is_err());
+        assert_eq!(budget.stats(), ComputeMemoryStats::default());
+        drop(budget.allocate_storage("after", &[0; 8]).unwrap());
     }
     #[test]
     fn shared_limit_retains_retired_charge_after_last_owner() {
@@ -912,5 +990,29 @@ mod tests {
         drop(frame_queue);
         budget.discard_retired().unwrap();
         assert_eq!(budget.stats().allocated_bytes, 0);
+
+        assert_eq!(buddy_allocator_split_order(300, 256, 8), Some((1, 512)));
+        assert_eq!(buddy_allocator_split_order(100, 256, 8), Some((0, 256)));
+        assert_eq!(buddy_allocator_split_order(0, 256, 8), None);
     }
+}
+
+/// Computes the smallest binary buddy-allocator block `(order, block_bytes)` where
+/// `block_bytes = min_block_bytes * 2^order >= request_bytes` and `order <= max_order`.
+#[must_use]
+pub fn buddy_allocator_split_order(
+    request_bytes: u64,
+    min_block_bytes: u64,
+    max_order: u32,
+) -> Option<(u32, u64)> {
+    if request_bytes == 0 || !min_block_bytes.is_power_of_two() || max_order >= 63 {
+        return None;
+    }
+    for order in 0..=max_order {
+        let block = min_block_bytes.checked_shl(order)?;
+        if block >= request_bytes {
+            return Some((order, block));
+        }
+    }
+    None
 }

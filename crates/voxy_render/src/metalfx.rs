@@ -46,6 +46,10 @@ impl MetalFxTemporal {
             Ok(Self { scaler })
         })
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn encode(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -68,7 +72,7 @@ impl MetalFxTemporal {
                 let native = texture
                     .as_hal::<wgpu_hal::api::Metal>()
                     .expect("validated Metal texture");
-                Retained::retain(native.raw_handle() as *const _ as *mut _)
+                Retained::retain(std::ptr::from_ref(native.raw_handle()).cast_mut())
                     .expect("live Metal texture")
             };
             let color = retain_texture(color);
@@ -90,6 +94,10 @@ impl MetalFxTemporal {
                         .expect("open command buffer"),
                 );
             });
+            self.scaler.setColorTexture(None);
+            self.scaler.setDepthTexture(None);
+            self.scaler.setMotionTexture(None);
+            self.scaler.setOutputTexture(None);
         });
     }
 }

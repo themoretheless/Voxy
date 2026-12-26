@@ -16,29 +16,28 @@
 //! Capture deterministic PNG snapshot:
 //!   `cargo run -p voxy_app --example bodycam -- --snapshot /tmp/voxy-bodycam-preview.png`
 
-#![allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    dead_code
-)]
+#![allow(dead_code)]
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use glam::{Mat4, Vec2, Vec3};
 use voxy_core::{ChunkPos, VoxelPos};
-use voxy_demos::{female_complexion, female_demo::FemaleDemo, female_eyes, full_model_worker};
+use voxy_demos::{
+    female_complexion, female_demo::FemaleDemo, female_eye_occlusion::Quality,
+    female_eye_surface::FemaleEyeSurface, female_eyes, full_model_worker,
+};
 use voxy_render::{
     CameraView, RenderOutcome, Renderer, SceneCamera, SceneDraw, SceneGeometry, SceneProjection,
     SceneRenderer, SceneTexture, SceneTransform, TextureFilter, TextureSampling,
 };
 use voxy_runtime::{build_procedural_scene, rebuild_bootstrap_chunks};
+use voxy_ui_winit::{FrameResult, FrameStage, WindowFrame, run_window_frame};
 use voxy_world::{BlockStateId, EditSource, EditTxn, ResourceKey, VoxelWrite};
 use winit::{
-    application::ApplicationHandler,
     event::{ElementState, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    event_loop::{ActiveEventLoop, ControlFlow},
     keyboard::{KeyCode, PhysicalKey},
-    window::{Window, WindowId},
+    window::{Window, WindowAttributes},
 };
 
 /// Photorealistic female character (`FemaleDemo`) placed inside the concrete tactical bunker
@@ -51,8 +50,31 @@ pub(crate) struct BunkerFemaleScene {
     pub hair_geometry: SceneGeometry,
     pub texture: SceneTexture,
     pub transform: SceneTransform,
+    pub eye: FemaleEyeSurface,
     pub world_pos: Vec3,
     pub world_yaw: f32,
+}
+
+/// Last line of the generated eye shader, where the tear film's reflection is added.
+const EYE_REFLECTION: &str =
+    "return base * (1.0 - fresnel) + studio(reflected, gloss, reflection_visibility) * fresnel;";
+
+/// The generated eye under the bunker lights: the gain the legacy bunker eye used and
+/// the chest flashlight's catchlight on the tear film, hidden where the lids close.
+fn bunker_eye_shader(shader: String) -> String {
+    assert!(
+        shader.contains(EYE_REFLECTION),
+        "the generated eye shader no longer ends with its tear-film reflection"
+    );
+    shader.replace(
+        EYE_REFLECTION,
+        "let flash_dir = normalize(in.to_camera + vec3<f32>(0.05, -0.03, 0.0)); \
+         let flash_threshold = inverseSqrt(1.0 + 0.075 * 0.075); \
+         let flash_catch = 34.0 * openness \
+             * smoothstep(flash_threshold - 0.004, flash_threshold + 0.004, dot(reflected, flash_dir)); \
+         return base * 1.18 * (1.0 - fresnel) \
+             + (studio(reflected, gloss, reflection_visibility) + vec3<f32>(flash_catch)) * fresnel;",
+    )
 }
 
 impl BunkerFemaleScene {
@@ -67,7 +89,7 @@ impl BunkerFemaleScene {
         model.preview_pose(0.35);
 
         let scene_renderer = renderer.create_hdr_scene_renderer();
-        // Enhance the skin/eye/hair shaders for the HDR tactical bunker lighting:
+        // Enhance the skin and hair shaders for the HDR tactical bunker lighting:
         // combine the overcast skylight shaft with the operator's tactical LED flashlight
         // (aligned with `+Z` in character model space, producing realistic corneal catchlights,
         // epidermal subsurface wrap, and dual-lobe wet/sebaceous specular highlights).
@@ -85,11 +107,6 @@ impl BunkerFemaleScene {
              let hdr_skin = texel.rgb * in.color.rgb * (0.55 * diffuse_ratio + overcast_amb + 0.85 * flash_diff * flash_rgb) \
                  + vec3<f32>(1.0, 0.97, 0.93) * (0.70 * highlight + 1.45 * flash_spec * flash_atten) * visibility; \
              return vec4<f32>(hdr_skin, 1.0);",
-        ).replace(
-            "return vec4<f32>(pigment*irradiance*transmission+vec3<f32>(reflection),1.0);",
-            "let flash_dir = normalize(in.to_camera + vec3<f32>(0.05, -0.03, 0.0)); \
-             let flash_catch = corneal_catchlight(eye_normal, view, flash_dir, 0.075, 34.0) * visibility; \
-             return vec4<f32>(pigment * irradiance * transmission * 1.18 + vec3<f32>(reflection + flash_catch), 1.0);",
         ).replace(
             "let color=texel.rgb*in.color.rgb*pigmentation*areola_tint*(diffuse/max(original,0.2))\n            +vec3<f32>(1.0,0.96,0.92)*specular;\n        return vec4<f32>(color,alpha);",
             "let flash_dir = normalize(in.to_camera + vec3<f32>(0.08, -0.05, 0.0)); \
@@ -111,6 +128,17 @@ impl BunkerFemaleScene {
         let mesh = model.mesh().map_err(|e| format!("model.mesh(): {e}"))?;
         let (body_indices, hair_indices) =
             full_model_worker::partition_hair(&mesh).map_err(|e| format!("partition_hair: {e}"))?;
+        // Generated eyes replace the legacy globes, as in female_render.
+        let body_indices = female_eyes::without_globes(&mesh, &body_indices);
+        let mut eye = FemaleEyeSurface::with_shader(
+            &scene_renderer,
+            device,
+            queue,
+            &model.eye_frame(),
+            false,
+            bunker_eye_shader,
+        )?;
+        eye.update(queue, &model.eye_frame(), &mesh)?;
         let mut partitions = scene_renderer
             .upload_shared_mesh_partitions(device, &mesh)
             .map_err(|e| format!("upload_shared_mesh_partitions: {e}"))?;
@@ -159,6 +187,7 @@ impl BunkerFemaleScene {
             hair_geometry,
             texture,
             transform,
+            eye,
             world_pos: Vec3::new(15.65, 15.82, 9.92),
             world_yaw: std::f32::consts::PI - 0.12,
         })
@@ -179,8 +208,13 @@ impl BunkerFemaleScene {
             let mesh = self.model.mesh()?;
             let (body_indices, hair_indices) = full_model_worker::partition_hair(&mesh)?;
             self.body_geometry.update(queue, &mesh)?;
-            self.body_geometry
-                .update_index_partition(queue, &body_indices)?;
+            self.body_geometry.update_index_partition(
+                queue,
+                &female_eyes::without_globes(&mesh, &body_indices),
+            )?;
+            let eye_frame = self.model.eye_frame();
+            self.eye.shade(&eye_frame, &mesh, Quality::REALTIME);
+            self.eye.pose(queue, &eye_frame)?;
             self.hair_geometry
                 .update_index_partition(queue, &hair_indices)?;
         }
@@ -200,7 +234,7 @@ impl BunkerFemaleScene {
         let model_mat =
             Mat4::from_translation(self.world_pos) * Mat4::from_rotation_y(self.world_yaw);
         let model_inv = model_mat.inverse();
-        let mvp = scene_cam.view_projection()? * model_mat;
+        let mvp = scene_cam.view_projection_reverse_z()? * model_mat;
         let local_eye = model_inv.transform_point3(camera.eye);
 
         self.transform.update(queue, mvp)?;
@@ -208,8 +242,8 @@ impl BunkerFemaleScene {
         Ok(())
     }
 
-    pub fn draws(&self) -> [SceneDraw<'_>; 2] {
-        [
+    pub fn draws(&self) -> Vec<SceneDraw<'_>> {
+        let mut draws = vec![
             SceneDraw {
                 geometry: &self.body_geometry,
                 texture: &self.texture,
@@ -222,12 +256,13 @@ impl BunkerFemaleScene {
                 transform: &self.transform,
                 overlay: false,
             },
-        ]
+        ];
+        self.eye.append_draws(&self.transform, &mut draws);
+        draws
     }
 }
 
 struct BodycamDemo {
-    window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
     female_scene: Option<BunkerFemaleScene>,
     snapshot_path: Option<PathBuf>,
@@ -237,14 +272,12 @@ struct BodycamDemo {
     frames: u64,
     flashlight_on: bool,
     wetness: f32,
-    failure: Option<String>,
 }
 
 impl Default for BodycamDemo {
     fn default() -> Self {
         let now = Instant::now();
         Self {
-            window: None,
             renderer: None,
             female_scene: None,
             snapshot_path: None,
@@ -254,12 +287,14 @@ impl Default for BodycamDemo {
             frames: 0,
             flashlight_on: true,
             wetness: 0.72,
-            failure: None,
         }
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub(crate) fn build_tactical_compound_chunks() -> Result<Vec<voxy_runtime::BootstrapChunk>, String>
 {
     let scene = build_procedural_scene(0x56_4f_58_59, 1).map_err(|e| e.to_string())?;
@@ -454,10 +489,11 @@ pub(crate) fn build_tactical_compound_chunks() -> Result<Vec<voxy_runtime::Boots
 }
 
 impl BodycamDemo {
-    fn update_and_draw(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    fn headless(&self) -> bool {
+        self.snapshot_path.is_some() || self.smoke
+    }
+
+    fn update_and_draw(&mut self, event_loop: &ActiveEventLoop, window: &Window) -> FrameResult {
         let now = Instant::now();
         let dt = now
             .duration_since(self.last_tick)
@@ -493,10 +529,8 @@ impl BodycamDemo {
         renderer.update_camera(camera)?;
         renderer.set_bodycam_flashlight_and_wetness(flash_pos, flash_dir, self.wetness);
 
-        let size = self.window.as_ref().map_or((1280, 720), |w| {
-            let s = w.inner_size();
-            (s.width.max(1280), s.height.max(720))
-        });
+        let size = window.inner_size();
+        let size = (size.width.max(1280), size.height.max(720));
         if let Some(female_scene) = &mut self.female_scene {
             female_scene.update_for_camera(
                 renderer.queue(),
@@ -504,7 +538,7 @@ impl BodycamDemo {
                 size.0,
                 size.1,
                 dt,
-                self.snapshot_path.is_none() && self.frames % 2 == 0,
+                self.snapshot_path.is_none() && self.frames.is_multiple_of(2),
             )?;
         }
 
@@ -552,64 +586,58 @@ impl BodycamDemo {
     }
 }
 
-impl ApplicationHandler for BodycamDemo {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
-            return;
-        }
-        let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-            let headless = self.snapshot_path.is_some() || self.smoke;
-            let window = Arc::new(
-                event_loop.create_window(
-                    Window::default_attributes()
-                        .with_title("Voxy Bodycam Photorealistic Showcase — Female Character in Tactical Bunker")
-                        .with_visible(!headless)
-                        .with_inner_size(winit::dpi::LogicalSize::new(1280, 720)),
-                )?,
-            );
-            let size = window.inner_size();
-            let mut renderer = pollster::block_on(Renderer::new(
-                Arc::clone(&window),
-                size.width.max(1280),
-                size.height.max(720),
-            ))?;
-            renderer.set_bodycam_enabled(true);
-            {
-                let rig = renderer.bodycam_rig_mut();
-                // Frame the female character standing at ~1.9 m in front of the chest-mounted bodycam
-                rig.aim_angles = Vec2::new(0.04, -0.04);
-                rig.chest_goal_angles = Vec2::new(0.04, -0.04);
-                for _ in 0..24 {
-                    rig.step(1.0 / 60.0, 0.35, true, false, 0.34);
-                }
-            }
-            let chunks = build_tactical_compound_chunks()?;
-            let uploads: Vec<_> = chunks.iter().map(|c| (c.pos, &c.mesh, &c.light)).collect();
-            renderer.upload_lit_chunks(&uploads, ChunkPos::default())?;
-            let female_scene = BunkerFemaleScene::new(&renderer)?;
-            println!(
-                "Voxy Bodycam GPU ready: {} ({} chunks + CC0 female character uploaded)",
-                renderer.adapter_info().name,
-                uploads.len()
-            );
-            self.female_scene = Some(female_scene);
-            self.renderer = Some(renderer);
-            self.start = Instant::now();
-            self.last_tick = self.start;
-            self.window = Some(window);
-            if headless {
-                self.update_and_draw(event_loop)?;
-            }
-            Ok(())
-        })();
-        if let Err(error) = result {
-            eprintln!("Bodycam showcase startup failed: {error}");
-            self.failure = Some(error.to_string());
-            event_loop.exit();
-        }
+impl WindowFrame for BodycamDemo {
+    fn window_attributes(&self) -> WindowAttributes {
+        Window::default_attributes()
+            .with_title(
+                "Voxy Bodycam Photorealistic Showcase — Female Character in Tactical Bunker",
+            )
+            .with_visible(!self.headless())
+            .with_inner_size(winit::dpi::LogicalSize::new(1280, 720))
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn start(&mut self, event_loop: &ActiveEventLoop, window: &Arc<Window>) -> FrameResult {
+        let size = window.inner_size();
+        let mut renderer = pollster::block_on(Renderer::new(
+            Arc::clone(window),
+            size.width.max(1280),
+            size.height.max(720),
+        ))?;
+        renderer.set_bodycam_enabled(true);
+        {
+            let rig = renderer.bodycam_rig_mut();
+            // Frame the female character standing at ~1.9 m in front of the chest-mounted bodycam
+            rig.aim_angles = Vec2::new(0.04, -0.04);
+            rig.chest_goal_angles = Vec2::new(0.04, -0.04);
+            for _ in 0..24 {
+                rig.step(1.0 / 60.0, 0.35, true, false, 0.34);
+            }
+        }
+        let chunks = build_tactical_compound_chunks()?;
+        let uploads: Vec<_> = chunks.iter().map(|c| (c.pos, &c.mesh, &c.light)).collect();
+        renderer.upload_lit_chunks(&uploads, ChunkPos::default())?;
+        let female_scene = BunkerFemaleScene::new(&renderer)?;
+        println!(
+            "Voxy Bodycam GPU ready: {} ({} chunks + CC0 female character uploaded)",
+            renderer.adapter_info().name,
+            uploads.len()
+        );
+        self.female_scene = Some(female_scene);
+        self.renderer = Some(renderer);
+        self.start = Instant::now();
+        self.last_tick = self.start;
+        if self.headless() {
+            self.update_and_draw(event_loop, window)?;
+        }
+        Ok(())
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window: &Arc<Window>,
+        event: WindowEvent,
+    ) -> FrameResult {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -669,20 +697,16 @@ impl ApplicationHandler for BodycamDemo {
                     renderer.bodycam_rig_mut().apply_servo_zoom(lines);
                 }
             }
-            WindowEvent::RedrawRequested => {
-                if let Err(error) = self.update_and_draw(event_loop) {
-                    eprintln!("Bodycam showcase draw failed: {error}");
-                    self.failure = Some(error.to_string());
-                    event_loop.exit();
-                }
-            }
+            WindowEvent::RedrawRequested => self.update_and_draw(event_loop, window)?,
             _ => {}
         }
+        Ok(())
     }
 
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
-        if let Some(window) = &self.window {
-            window.request_redraw();
+    fn report(&self, stage: FrameStage, error: &str) {
+        match stage {
+            FrameStage::Start => eprintln!("Bodycam showcase startup failed: {error}"),
+            FrameStage::Event => eprintln!("Bodycam showcase draw failed: {error}"),
         }
     }
 }
@@ -703,16 +727,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             other => return Err(format!("unknown argument: {other}").into()),
         }
     }
-    let event_loop = EventLoop::new()?;
-    event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = BodycamDemo {
         snapshot_path,
         smoke,
         ..BodycamDemo::default()
     };
-    event_loop.run_app(&mut app)?;
-    if let Some(error) = app.failure {
-        return Err(error.into());
-    }
-    Ok(())
+    run_window_frame(&mut app, Some(ControlFlow::Poll))
 }

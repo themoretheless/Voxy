@@ -1,0 +1,460 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "camera",
+      "parent": null,
+      "name": "Camera",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.camera.v1": {
+          "legacy": false,
+          "perspective": true,
+          "target": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "distance": 6.5,
+          "yaw": 0.0,
+          "pitch": 0.0
+        }
+      }
+    },
+    {
+      "id": "missing",
+      "parent": null,
+      "name": "Missing texture blue",
+      "active": true,
+      "translation": [
+        -2.2,
+        -1.35,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            2.0,
+            2.0
+          ],
+          "color": [
+            0.2,
+            0.4,
+            1.0,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-missing"
+        }
+      }
+    },
+    {
+      "id": "oversized",
+      "parent": null,
+      "name": "Oversized texture green",
+      "active": true,
+      "translation": [
+        2.2,
+        -1.35,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.decal-3d.v1": {
+          "size": [
+            2.0,
+            2.0
+          ],
+          "color": [
+            0.2,
+            1.0,
+            0.2,
+            1.0
+          ],
+          "fade": true,
+          "texture": "decal-oversized"
+        }
+      }
+    },
+    {
+      "id": "hold-trigger",
+      "parent": null,
+      "name": "hold-trigger",
+      "active": true,
+      "translation": [
+        -4.5,
+        0.9,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box-trigger.v1": {
+          "half_extents": [
+            0.7,
+            0.7,
+            0.8
+          ]
+        },
+        "game.trigger-decal-3d.v1": {
+          "decal": {
+            "size": [
+              1.8,
+              1.8
+            ],
+            "color": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ],
+            "lifetime": 0.75,
+            "fade": true,
+            "texture": "decal-trigger"
+          },
+          "despawn_on_exit": true
+        }
+      }
+    },
+    {
+      "id": "hold-collider",
+      "parent": null,
+      "name": "hold-collider",
+      "active": true,
+      "translation": [
+        -4.5,
+        0.9,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            0.3,
+            0.3,
+            0.3
+          ]
+        }
+      }
+    },
+    {
+      "id": "exit-textured-trigger",
+      "parent": null,
+      "name": "exit-textured-trigger",
+      "active": true,
+      "translation": [
+        -1.5,
+        0.9,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box-trigger.v1": {
+          "half_extents": [
+            0.7,
+            0.7,
+            0.8
+          ]
+        },
+        "game.trigger-decal-3d.v1": {
+          "decal": {
+            "size": [
+              1.8,
+              1.8
+            ],
+            "color": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ],
+            "lifetime": 10.0,
+            "fade": true,
+            "texture": "decal-trigger"
+          },
+          "despawn_on_exit": true
+        },
+        "game.switch.v1": {
+          "actor": "exit-actor",
+          "enable": [],
+          "disable": [
+            "exit-actor"
+          ]
+        }
+      }
+    },
+    {
+      "id": "exit-textured-collider",
+      "parent": null,
+      "name": "exit-textured-collider",
+      "active": true,
+      "translation": [
+        -1.5,
+        0.9,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            0.3,
+            0.3,
+            0.3
+          ]
+        },
+        "game.group.v1": "exit-actor"
+      }
+    },
+    {
+      "id": "exit-untextured-trigger",
+      "parent": null,
+      "name": "exit-untextured-trigger",
+      "active": true,
+      "translation": [
+        1.5,
+        0.9,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box-trigger.v1": {
+          "half_extents": [
+            0.7,
+            0.7,
+            0.8
+          ]
+        },
+        "game.trigger-decal-3d.v1": {
+          "decal": {
+            "size": [
+              1.8,
+              1.8
+            ],
+            "color": [
+              1.0,
+              1.0,
+              0.0,
+              1.0
+            ],
+            "lifetime": 10.0,
+            "fade": true
+          },
+          "despawn_on_exit": true
+        },
+        "game.switch.v1": {
+          "actor": "fallback-actor",
+          "enable": [],
+          "disable": [
+            "fallback-actor"
+          ]
+        }
+      }
+    },
+    {
+      "id": "exit-untextured-collider",
+      "parent": null,
+      "name": "exit-untextured-collider",
+      "active": true,
+      "translation": [
+        1.5,
+        0.9,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            0.3,
+            0.3,
+            0.3
+          ]
+        },
+        "game.group.v1": "fallback-actor"
+      }
+    },
+    {
+      "id": "exit-keep-trigger",
+      "parent": null,
+      "name": "exit-keep-trigger",
+      "active": true,
+      "translation": [
+        4.5,
+        0.9,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box-trigger.v1": {
+          "half_extents": [
+            0.7,
+            0.7,
+            0.8
+          ]
+        },
+        "game.trigger-decal-3d.v1": {
+          "decal": {
+            "size": [
+              1.8,
+              1.8
+            ],
+            "color": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ],
+            "lifetime": 10.0,
+            "fade": false,
+            "texture": "decal-soot"
+          },
+          "despawn_on_exit": false
+        },
+        "game.switch.v1": {
+          "actor": "keep-actor",
+          "enable": [],
+          "disable": [
+            "keep-actor"
+          ]
+        }
+      }
+    },
+    {
+      "id": "exit-keep-collider",
+      "parent": null,
+      "name": "exit-keep-collider",
+      "active": true,
+      "translation": [
+        4.5,
+        0.9,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            0.3,
+            0.3,
+            0.3
+          ]
+        },
+        "game.group.v1": "keep-actor"
+      }
+    }
+  ]
+}

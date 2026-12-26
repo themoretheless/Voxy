@@ -45,7 +45,10 @@ impl Smoke {
     }
 }
 impl App {
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub(super) fn gameplay_acceptance(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
         let mut smoke = self.gameplay_smoke.take().ok_or("missing game smoke")?;
         let mut done = false;
@@ -227,7 +230,7 @@ impl App {
                 commands.insert_component(
                     owner,
                     ModelInstance {
-                        asset: self.id.clone(),
+                        asset: self.id.as_ref().expect("model-only fixture").clone(),
                     },
                 )?;
                 commands.insert_component(

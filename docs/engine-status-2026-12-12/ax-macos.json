@@ -1,0 +1,122 @@
+{
+  "hosts": {
+    "player": "468e9b139c9c8b4a7181d7bd421af1e9392fd6ed277ca9f80db2be1363322d85",
+    "editor": "4fe4c24deaec79f8032147b97ef93954167f0fe73fd83e61ce4893c506cc1961"
+  },
+  "sessions": [
+    {
+      "host": "player",
+      "game": "fields",
+      "checks": [
+        "PASS window",
+        "PASS button PODIUM  >",
+        "PASS hidden, disabled and named controls",
+        "PASS live value, checkbox and focus",
+        "PASS non-Latin value",
+        "PASS UTF-16 selection",
+        "PASS localized replacement from keyboard",
+        "PASS over-budget value rejected before subsequent action",
+        "PASS value length 4096",
+        "PASS value length 0",
+        "PASS value length 5",
+        "PASS button <  PLAY AGAIN",
+        "PASS button PODIUM  >",
+        "PASS fields player"
+      ]
+    },
+    {
+      "host": "editor",
+      "game": "fields",
+      "checks": [
+        "PASS window",
+        "PASS button PODIUM  >",
+        "PASS hidden, disabled and named controls",
+        "PASS live value, checkbox and focus",
+        "PASS non-Latin value",
+        "PASS UTF-16 selection",
+        "PASS localized replacement from keyboard",
+        "PASS over-budget value rejected before subsequent action",
+        "PASS value length 4096",
+        "PASS value length 0",
+        "PASS value length 5",
+        "PASS button <  PLAY AGAIN",
+        "PASS button PODIUM  >",
+        "PASS Stop removes game UI",
+        "PASS button PODIUM  >",
+        "PASS fields editor"
+      ]
+    },
+    {
+      "host": "player",
+      "game": "sky-relay",
+      "checks": [
+        "PASS window",
+        "PASS button PODIUM  >",
+        "PASS button <  PLAY AGAIN",
+        "PASS button PODIUM  >",
+        "PASS sky-relay player"
+      ]
+    },
+    {
+      "host": "editor",
+      "game": "sky-relay",
+      "checks": [
+        "PASS window",
+        "PASS button PODIUM  >",
+        "PASS button <  PLAY AGAIN",
+        "PASS button PODIUM  >",
+        "PASS Stop removes game UI",
+        "PASS button PODIUM  >",
+        "PASS sky-relay editor"
+      ]
+    },
+    {
+      "host": "player",
+      "game": "river-run",
+      "checks": [
+        "PASS window",
+        "PASS button LOOKOUT  >",
+        "PASS button <   CROSSING",
+        "PASS button LOOKOUT  >",
+        "PASS river-run player"
+      ]
+    },
+    {
+      "host": "editor",
+      "game": "river-run",
+      "checks": [
+        "PASS window",
+        "PASS button LOOKOUT  >",
+        "PASS button <   CROSSING",
+        "PASS button LOOKOUT  >",
+        "PASS Stop removes game UI",
+        "PASS button LOOKOUT  >",
+        "PASS river-run editor"
+      ]
+    },
+    {
+      "host": "player",
+      "game": "atelier",
+      "checks": [
+        "PASS window",
+        "PASS button DETAIL   >",
+        "PASS button <   GALLERY",
+        "PASS button DETAIL   >",
+        "PASS atelier player"
+      ]
+    },
+    {
+      "host": "editor",
+      "game": "atelier",
+      "checks": [
+        "PASS window",
+        "PASS button DETAIL   >",
+        "PASS button <   GALLERY",
+        "PASS button DETAIL   >",
+        "PASS Stop removes game UI",
+        "PASS button DETAIL   >",
+        "PASS atelier editor"
+      ]
+    }
+  ]
+}

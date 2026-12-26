@@ -1,0 +1,1509 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "sun",
+      "parent": null,
+      "name": "SunLight",
+      "active": true,
+      "translation": [
+        0.0,
+        8.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.light.v1": {
+          "direction": [
+            -0.5,
+            0.85,
+            0.66
+          ],
+          "intensity": 1.18
+        },
+        "editor.directional-shadow.v1": {
+          "enabled": true,
+          "center": [
+            0.0,
+            0.5,
+            0.0
+          ],
+          "extent": [
+            18.0,
+            18.0,
+            24.0
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "resolution": 1024,
+          "bias": 0.0005,
+          "filter": "pcf3x3"
+        },
+        "game.audio-bus.v1": {
+          "bus": 0,
+          "gain": 0.85
+        }
+      }
+    },
+    {
+      "id": "skyline",
+      "parent": null,
+      "name": "Skyline",
+      "active": true,
+      "translation": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "skyport",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        }
+      }
+    },
+    {
+      "id": "arena-floor",
+      "parent": null,
+      "name": "ArenaFloor",
+      "active": true,
+      "translation": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "circuit",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        }
+      }
+    },
+    {
+      "id": "foundation",
+      "parent": null,
+      "name": "Foundation",
+      "active": true,
+      "translation": [
+        0,
+        -0.2,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            8,
+            0.2,
+            8
+          ]
+        }
+      }
+    },
+    {
+      "id": "edge-0",
+      "parent": null,
+      "name": "Edge 0",
+      "active": true,
+      "translation": [
+        -6.8,
+        1.0,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            0.12,
+            1.0,
+            7.67
+          ]
+        }
+      }
+    },
+    {
+      "id": "end-0",
+      "parent": null,
+      "name": "End 0",
+      "active": true,
+      "translation": [
+        0,
+        1.0,
+        -7.67
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            6.8,
+            1.0,
+            0.12
+          ]
+        }
+      }
+    },
+    {
+      "id": "edge-1",
+      "parent": null,
+      "name": "Edge 1",
+      "active": true,
+      "translation": [
+        6.8,
+        1.0,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            0.12,
+            1.0,
+            7.67
+          ]
+        }
+      }
+    },
+    {
+      "id": "end-1",
+      "parent": null,
+      "name": "End 1",
+      "active": true,
+      "translation": [
+        0,
+        1.0,
+        7.67
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            6.8,
+            1.0,
+            0.12
+          ]
+        }
+      }
+    },
+    {
+      "id": "bumper-0-0",
+      "parent": null,
+      "name": "Bumper 0 0",
+      "active": true,
+      "translation": [
+        -5.2,
+        0.43,
+        -5.6
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            0.57,
+            0.43,
+            0.57
+          ]
+        }
+      }
+    },
+    {
+      "id": "bumper-0-1",
+      "parent": null,
+      "name": "Bumper 0 1",
+      "active": true,
+      "translation": [
+        -5.2,
+        0.43,
+        4.8
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            0.57,
+            0.43,
+            0.57
+          ]
+        }
+      }
+    },
+    {
+      "id": "bumper-1-0",
+      "parent": null,
+      "name": "Bumper 1 0",
+      "active": true,
+      "translation": [
+        5.2,
+        0.43,
+        -5.6
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            0.57,
+            0.43,
+            0.57
+          ]
+        }
+      }
+    },
+    {
+      "id": "bumper-1-1",
+      "parent": null,
+      "name": "Bumper 1 1",
+      "active": true,
+      "translation": [
+        5.2,
+        0.43,
+        4.8
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            0.57,
+            0.43,
+            0.57
+          ]
+        }
+      }
+    },
+    {
+      "id": "hero",
+      "parent": null,
+      "name": "Relay Runner",
+      "active": true,
+      "translation": [
+        0,
+        0.51,
+        4
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "runner",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "editor.opaque-shadow-caster.v1": {
+          "enabled": true
+        },
+        "game.character.v1": {
+          "half_extents": [
+            0.3,
+            0.5,
+            0.3
+          ],
+          "speed": 4.5,
+          "gravity": -14.0,
+          "jump_speed": 6.0
+        },
+        "game.audio-listener.v1": {},
+        "game.group.v1": "hero"
+      }
+    },
+    {
+      "id": "runner-contact",
+      "parent": "hero",
+      "name": "Runner Contact",
+      "active": true,
+      "translation": [
+        0,
+        -0.49,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "runner-pad",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        }
+      }
+    },
+    {
+      "id": "arena-scout",
+      "parent": null,
+      "name": "Amber Scout",
+      "active": true,
+      "translation": [
+        1.0,
+        0.51,
+        3.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "scout",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "editor.opaque-shadow-caster.v1": {
+          "enabled": true
+        },
+        "game.character.v1": {
+          "half_extents": [
+            0.3,
+            0.5,
+            0.3
+          ],
+          "speed": 4.5,
+          "gravity": -14.0,
+          "jump_speed": 6.0
+        },
+        "game.npc-destination.v1": {
+          "origin": [
+            0.75,
+            2.75
+          ],
+          "cells": [
+            5,
+            3
+          ],
+          "cell_size": 0.5,
+          "floor_y": [
+            -0.1,
+            0.15
+          ],
+          "max_step_height": 0.02,
+          "max_slope_tan": 0.6,
+          "min_clearance": 1.0,
+          "goal": [
+            3.0,
+            3.0
+          ]
+        }
+      }
+    },
+    {
+      "id": "follow-cam",
+      "parent": null,
+      "name": "ArenaCamera",
+      "active": true,
+      "translation": [
+        0.0,
+        3.0,
+        6.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.camera.v1": {
+          "legacy": false,
+          "perspective": true,
+          "target": [
+            0,
+            0.9,
+            4
+          ],
+          "distance": 8.5,
+          "yaw": 0.125,
+          "pitch": 0.38
+        },
+        "game.follow-camera.v1": {
+          "target": "hero",
+          "offset": [
+            0.0,
+            0.5,
+            0.0
+          ],
+          "half_life": 0.12
+        }
+      }
+    },
+    {
+      "id": "moving-shuttle",
+      "parent": null,
+      "name": "MovingShuttle",
+      "active": true,
+      "translation": [
+        4.6,
+        0.47,
+        2
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "shuttle",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            1.2,
+            0.15,
+            1.2
+          ]
+        },
+        "game.kinematic-body.v1": {
+          "velocity_m_s": [
+            0,
+            0,
+            -0.32
+          ]
+        }
+      }
+    },
+    {
+      "id": "first-hop",
+      "parent": null,
+      "name": "First Hop",
+      "active": true,
+      "translation": [
+        0,
+        0.23,
+        2.05
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "hurdle",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            1.25,
+            0.23,
+            0.155
+          ]
+        }
+      }
+    },
+    {
+      "id": "goal-beacon",
+      "parent": null,
+      "name": "GoalBeacon",
+      "active": true,
+      "translation": [
+        0,
+        0.902,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "relay",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box-trigger.v1": {
+          "half_extents": [
+            0.8,
+            0.97,
+            0.64
+          ]
+        },
+        "game.switch.v1": {
+          "enable": [
+            "gate2"
+          ],
+          "disable": [
+            "gate1"
+          ],
+          "actor": "hero"
+        },
+        "game.group.v1": "gate1"
+      }
+    },
+    {
+      "id": "prism-1",
+      "parent": "goal-beacon",
+      "name": "Prism 1",
+      "active": true,
+      "translation": [
+        0,
+        0.035,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "prism",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.angular-motion.v1": {
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "radians_per_second": 2.1
+        }
+      }
+    },
+    {
+      "id": "status-1",
+      "parent": null,
+      "name": "Status 1",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.3802083,
+            0.0333333
+          ],
+          "size": [
+            0.2395833,
+            0.0666667
+          ],
+          "color": [
+            0.0085687,
+            0.012282,
+            0.042329,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "text": {
+            "font": "interface",
+            "content": "SKY RELAY   /   01 OF 03",
+            "size": 15,
+            "color": [
+              1.0,
+              0.9215691,
+              0.7453441,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        },
+        "game.group.v1": "gate1"
+      }
+    },
+    {
+      "id": "goal-2",
+      "parent": null,
+      "name": "Goal 2",
+      "active": false,
+      "translation": [
+        3,
+        0.902,
+        -3
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "relay",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box-trigger.v1": {
+          "half_extents": [
+            0.8,
+            0.97,
+            0.64
+          ]
+        },
+        "game.switch.v1": {
+          "enable": [
+            "gate3"
+          ],
+          "disable": [
+            "gate2"
+          ],
+          "actor": "hero"
+        },
+        "game.group.v1": "gate2"
+      }
+    },
+    {
+      "id": "prism-2",
+      "parent": "goal-2",
+      "name": "Prism 2",
+      "active": true,
+      "translation": [
+        0,
+        0.035,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "prism",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.angular-motion.v1": {
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "radians_per_second": 2.1
+        }
+      }
+    },
+    {
+      "id": "status-2",
+      "parent": null,
+      "name": "Status 2",
+      "active": false,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.3802083,
+            0.0333333
+          ],
+          "size": [
+            0.2395833,
+            0.0666667
+          ],
+          "color": [
+            0.0085687,
+            0.012282,
+            0.042329,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "text": {
+            "font": "interface",
+            "content": "SKY RELAY   /   02 OF 03",
+            "size": 15,
+            "color": [
+              1.0,
+              0.9215691,
+              0.7453441,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        },
+        "game.group.v1": "gate2"
+      }
+    },
+    {
+      "id": "goal-3",
+      "parent": null,
+      "name": "Goal 3",
+      "active": false,
+      "translation": [
+        -2.75,
+        0.902,
+        -3
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "relay",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box-trigger.v1": {
+          "half_extents": [
+            0.8,
+            0.97,
+            0.64
+          ]
+        },
+        "game.switch.v1": {
+          "enable": [
+            "won"
+          ],
+          "disable": [
+            "gate3"
+          ],
+          "actor": "hero"
+        },
+        "game.group.v1": "gate3"
+      }
+    },
+    {
+      "id": "prism-3",
+      "parent": "goal-3",
+      "name": "Prism 3",
+      "active": true,
+      "translation": [
+        0,
+        0.035,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "prism",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.angular-motion.v1": {
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "radians_per_second": 2.1
+        }
+      }
+    },
+    {
+      "id": "status-3",
+      "parent": null,
+      "name": "Status 3",
+      "active": false,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.3802083,
+            0.0333333
+          ],
+          "size": [
+            0.2395833,
+            0.0666667
+          ],
+          "color": [
+            0.0085687,
+            0.012282,
+            0.042329,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "text": {
+            "font": "interface",
+            "content": "SKY RELAY   /   03 OF 03",
+            "size": 15,
+            "color": [
+              1.0,
+              0.9215691,
+              0.7453441,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        },
+        "game.group.v1": "gate3"
+      }
+    },
+    {
+      "id": "relay-signal",
+      "parent": null,
+      "name": "Relay Signal",
+      "active": true,
+      "translation": [
+        0,
+        0.9,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.audio-source.v1": {
+          "asset": "pulse-sfx",
+          "bus": 0,
+          "gain": 0.24,
+          "looping": true,
+          "spatial": true,
+          "near": 1.0,
+          "far": 17.0
+        }
+      }
+    },
+    {
+      "id": "hud-advance-btn",
+      "parent": null,
+      "name": "AdvanceButton",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.0208333,
+            0.0333333
+          ],
+          "size": [
+            0.1375,
+            0.0666667
+          ],
+          "color": [
+            0.0091315,
+            0.0152062,
+            0.0481574,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "action": "voxy.scene.load:victory.scene.json",
+          "text": {
+            "font": "interface",
+            "content": "PODIUM  >",
+            "size": 15,
+            "color": [
+              0.198111,
+              1.0,
+              0.8388191,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        }
+      }
+    },
+    {
+      "id": "reset",
+      "parent": null,
+      "name": "Reset",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.8708333,
+            0.0333333
+          ],
+          "size": [
+            0.1083333,
+            0.0666667
+          ],
+          "color": [
+            0.0091315,
+            0.0152062,
+            0.0481574,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "action": "voxy.scene.load:main.scene.json",
+          "text": {
+            "font": "interface",
+            "content": "RESET",
+            "size": 14,
+            "color": [
+              0.9047411,
+              0.9215691,
+              1.0,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        }
+      }
+    },
+    {
+      "id": "relay-ready",
+      "parent": null,
+      "name": "Relay Ready",
+      "active": false,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.3416667,
+            0.137037
+          ],
+          "size": [
+            0.3166667,
+            0.0962963
+          ],
+          "color": [
+            1.0,
+            0.7156091,
+            0.1274672,
+            1
+          ],
+          "layer": 5,
+          "enabled": true,
+          "action": "voxy.scene.load:victory.scene.json",
+          "text": {
+            "font": "interface",
+            "content": "RELAY COMPLETE  >",
+            "size": 20,
+            "color": [
+              0.0065109,
+              0.0097152,
+              0.0319026,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        },
+        "game.group.v1": "won"
+      }
+    },
+    {
+      "id": "line",
+      "parent": null,
+      "name": "Line",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.0208333,
+            0.1
+          ],
+          "size": [
+            0.1375,
+            0.0055556
+          ],
+          "color": [
+            0.102217,
+            0.9131325,
+            0.7378917,
+            1
+          ],
+          "layer": 3,
+          "enabled": true
+        }
+      }
+    },
+    {
+      "id": "instructions",
+      "parent": null,
+      "name": "Instructions",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.2333333,
+            0.9
+          ],
+          "size": [
+            0.5333333,
+            0.0666667
+          ],
+          "color": [
+            0.0069915,
+            0.010963,
+            0.0331048,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "text": {
+            "font": "interface",
+            "content": "WASD   MOVE     /     SPACE   JUMP     /     CROSS THE GOLD RINGS",
+            "size": 13,
+            "color": [
+              0.8549234,
+              0.9131325,
+              1.0,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-input-hints.v1": {
+          "gestures": "DRAG LEFT TO MOVE   /   TAP RIGHT TO JUMP   /   CROSS THE RINGS",
+          "touch_buttons": "ARROWS   MOVE     /     JUMP     /     CROSS THE GOLD RINGS"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        }
+      }
+    }
+  ],
+  "instances": [
+    {
+      "id": "west-obstacle",
+      "asset": "obstacle-prefab",
+      "parent": null,
+      "overrides": {}
+    }
+  ]
+}

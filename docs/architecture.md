@@ -63,6 +63,8 @@ V1 хранит `BlockStateId` на ячейку. Это подходит для
 
 ```mermaid
 flowchart BT
+    physics_astro --> physics
+    physics_bio --> physics
     physics_voxel --> physics
     physics_voxel --> voxy_core
     physics_voxel --> voxy_world
@@ -73,88 +75,107 @@ flowchart BT
     voxy_app --> voxy_core
     voxy_app --> voxy_cuda
     voxy_app --> voxy_demos
-    voxy_app --> voxy_editor
+    voxy_app --> voxy_gamepad
     voxy_app --> voxy_gpu
     voxy_app --> voxy_input
     voxy_app --> voxy_model
+    voxy_app --> voxy_native_player
     voxy_app --> voxy_render
     voxy_app --> voxy_runtime
-    voxy_app --> voxy_rush
-    voxy_app --> voxy_scene
     voxy_app --> voxy_shell
     voxy_app --> voxy_text
     voxy_app --> voxy_world
-    voxy_audio -.-> voxy_assets
-    voxy_audio -.-> voxy_scene
     voxy_audio_device --> voxy_audio
     voxy_cuda --> physics
+    voxy_cuda --> physics_bio
+    voxy_cuda --> voxy_gpu_core
     voxy_demos --> physics
+    voxy_demos --> physics_bio
     voxy_demos --> physics_voxel
     voxy_demos --> voxy_animation
     voxy_demos --> voxy_core
     voxy_demos --> voxy_cuda
-    voxy_demos --> voxy_editor
     voxy_demos --> voxy_gameplay
     voxy_demos --> voxy_gpu
     voxy_demos --> voxy_input
     voxy_demos --> voxy_model
     voxy_demos --> voxy_render
     voxy_demos --> voxy_scene
+    voxy_demos --> voxy_scene_host
     voxy_demos --> voxy_world
     voxy_editor --> physics
     voxy_editor --> voxy_animation
     voxy_editor --> voxy_assets
     voxy_editor --> voxy_audio
     voxy_editor --> voxy_audio_device
+    voxy_editor --> voxy_gamepad
     voxy_editor --> voxy_gameplay
     voxy_editor --> voxy_input
     voxy_editor --> voxy_model
+    voxy_editor --> voxy_part
+    voxy_editor --> voxy_player
+    voxy_editor --> voxy_presentation
     voxy_editor --> voxy_render
+    voxy_editor --> voxy_runtime
     voxy_editor --> voxy_scene
     voxy_editor --> voxy_text
     voxy_editor --> voxy_ui
+    voxy_gamepad --> voxy_input
     voxy_gameplay --> physics
     voxy_gameplay --> voxy_animation
     voxy_gameplay --> voxy_assets
     voxy_gameplay --> voxy_audio
+    voxy_gameplay --> voxy_core
     voxy_gameplay --> voxy_input
+    voxy_gameplay --> voxy_navigation
     voxy_gameplay --> voxy_scene
     voxy_gameplay --> voxy_text
     voxy_gameplay --> voxy_ui
-    voxy_gameplay -.-> voxy_audio_device
     voxy_gpu --> physics
+    voxy_gpu --> physics_bio
     voxy_gpu --> physics_voxel
     voxy_gpu --> voxy_animation
     voxy_gpu --> voxy_core
     voxy_gpu --> voxy_cuda
     voxy_gpu --> voxy_gpu_core
     voxy_gpu --> voxy_world
-    voxy_gpu -.-> voxy_runtime
     voxy_lighting --> voxy_core
     voxy_lighting --> voxy_world
     voxy_mesher --> voxy_core
     voxy_mesher --> voxy_world
+    voxy_mobile --> voxy_native_player
     voxy_mobile --> voxy_shell
     voxy_model --> voxy_animation
     voxy_model --> voxy_render
-    voxy_model -.-> voxy_gpu_core
+    voxy_model --> voxy_scene
+    voxy_native_player --> voxy_animation
+    voxy_native_player --> voxy_assets
+    voxy_native_player --> voxy_audio
+    voxy_native_player --> voxy_audio_device
+    voxy_native_player --> voxy_gameplay
+    voxy_native_player --> voxy_input
+    voxy_native_player --> voxy_model
+    voxy_native_player --> voxy_player
+    voxy_native_player --> voxy_presentation
+    voxy_native_player --> voxy_render
+    voxy_native_player --> voxy_scene
+    voxy_native_player --> voxy_text
+    voxy_part --> voxy_cad
+    voxy_player --> voxy_assets
+    voxy_player --> voxy_gameplay
+    voxy_player --> voxy_scene
+    voxy_presentation --> voxy_assets
+    voxy_presentation --> voxy_gameplay
+    voxy_presentation --> voxy_render
+    voxy_presentation --> voxy_scene
     voxy_ray_probe --> voxy_demos
+    voxy_ray_probe --> voxy_model
     voxy_ray_probe --> voxy_render
-    voxy_ray_probe -.-> voxy_runtime
-    voxy_ray_probe -.-> voxy_ui
-    voxy_ray_probe -.-> voxy_ui_winit
     voxy_render --> voxy_core
     voxy_render --> voxy_gpu_core
     voxy_render --> voxy_lighting
     voxy_render --> voxy_mesher
-    voxy_render -.-> physics
-    voxy_render -.-> physics_voxel
-    voxy_render -.-> voxy_assets
-    voxy_render -.-> voxy_scene
-    voxy_render -.-> voxy_text
-    voxy_render -.-> voxy_ui
-    voxy_render -.-> voxy_ui_winit
-    voxy_render -.-> voxy_world
+    voxy_render --> voxy_water
     voxy_runtime --> physics_voxel
     voxy_runtime --> voxy_core
     voxy_runtime --> voxy_lighting
@@ -167,52 +188,65 @@ flowchart BT
     voxy_rush --> voxy_scene
     voxy_scene --> voxy_core
     voxy_scene --> voxy_time
-    voxy_scene -.-> voxy_assets
-    voxy_scene -.-> voxy_input
-    voxy_scene -.-> voxy_navigation
+    voxy_scene_host --> voxy_render
     voxy_shell --> physics
-    voxy_shell --> voxy_demos
     voxy_shell --> voxy_input
     voxy_shell --> voxy_render
     voxy_shell --> voxy_runtime
     voxy_shell --> voxy_rush
     voxy_shell --> voxy_scene
+    voxy_shell --> voxy_scene_host
     voxy_shell --> voxy_text
     voxy_storage --> voxy_core
     voxy_storage --> voxy_world
     voxy_streamline --> voxy_render
     voxy_ui_winit --> voxy_ui
     voxy_vulkan --> voxy_cuda
-    voxy_vulkan -.-> voxy_gpu
-    voxy_vulkan -.-> voxy_render
     voxy_web --> physics
     voxy_web --> physics_voxel
+    voxy_web --> voxy_player
+    voxy_web --> voxy_animation
+    voxy_web --> voxy_assets
     voxy_web --> voxy_core
+    voxy_web --> voxy_gameplay
     voxy_web --> voxy_gpu
+    voxy_web --> voxy_input
     voxy_web --> voxy_mesher
+    voxy_web --> voxy_model
+    voxy_web --> voxy_presentation
     voxy_web --> voxy_render
     voxy_web --> voxy_runtime
+    voxy_web --> voxy_scene
     voxy_web --> voxy_world
     voxy_world --> voxy_core
     voxy_xr --> voxy_ui
 ```
 
-Пунктирные рёбра — известные нарушения слоёв, которые снимает
-`docs/architecture-refactoring-plan-2026-10-11.md` (C2, D3, D5); граф
-проверяется тестом `cargo test -p voxy_depgraph` (ADR 0004).
+Все известные нарушения слоёв (`KNOWN_VIOLATIONS`) из
+плана рефакторинга от 2026-10-11 и волны 3 устранены (`KNOWN_VIOLATIONS = &[]`);
+граф проверяется тестом `cargo test -p voxy_depgraph` (ADR 0004).
 
 | Crate | Ответственность | Не должен знать |
 |---|---|---|
 | `voxy_core` | coordinate/value types, IDs, tick values, cooperative cancellation/byte-permit primitives | filesystem, `wgpu`, `winit`, game state |
 | `voxy_world` | block registry, palette chunks, reads, transactions, revisions, generation port | GPU, window, region files |
+| `voxy_cad` | exact solids: shapes, joins and cuts, closed meshes, STL | rendering, scenes, scripts, files |
+| `voxy_part` | Rush part files with sizes, STL/GLB output, projects for the editor | solid geometry, GPU |
 | `voxy_storage` | versioned codec, region store, recovery, I/O actor | renderer, simulation rules |
 | `voxy_mesher` | pure neighborhood-to-quads transformation | GPU objects, mutable world, disk |
 | `voxy_runtime` | fixed ticks, authoritative world, streaming coordinator, job dispatch, renderer-neutral mesh publications | `winit`, `wgpu`, surface/swapchain |
 | `voxy_render` | `wgpu` device/queue/surface lifecycle, mesh residency, passes, culling | world mutation, save files |
-| `voxy_shell` | `winit::ApplicationHandler` (`SceneApp`), scene input, touch, rush scene; shared by desktop, mobile and examples | canonical domain logic, voxel terrain game |
-| `voxy_demos` | character/tissue/liquid/material demos, face preview, body/face parameters | window, event loop |
+| `voxy_shell` | `winit::ApplicationHandler` (`SceneApp`) presenting one `Box<dyn SceneDemo>`, scene input, touch, rush scene, keyboard/mouse/touch state with camera rigs (`controls`), frame profile; shared by desktop, mobile and examples | canonical domain logic, voxel terrain game, concrete demos (`voxy_demos`) |
+| `voxy_scene_host` | contract between the scene shell and a demo: `SceneDemo` trait, frame-phase types (`DemoGpu`, `DemoFrame`, `FrameParts`), windowing-free input (`DemoInput`, `DemoKey`), the shared orbit camera state (`orbit::OrbitController`, `OrbitLimits`) | `winit`, the shell, concrete demos, scene graph |
+| `voxy_demos` | character/tissue/liquid/material demos, face preview, body/face parameters; `SceneDemo` adapters (`scenes`, `female_scene`) constructed by the composition root | window, event loop, `voxy_shell` |
 | `voxy_gpu_core` | compute program, memory budget, readback pool, backend options, indirect mesh handle | scene, passes, world |
-| `voxy_app` | desktop binary: voxel terrain game on the shell, composition root | canonical domain logic |
+| `physics` | geometry-independent rigid/contact, fluid/film, constitutive, plasticity, wear, strand/hair mechanics | GPU, window, voxel world, ECS |
+| `physics_astro` | celestial mechanics, radiation transport, stellar EOS, nuclear networks | GPU, window, voxel world, ECS |
+| `physics_bio` | soft-tissue FEM biomechanics, skin deformation, secondary motion, circulation/lymph/respiration | GPU, window, voxel world, ECS |
+| `voxy_navigation` | grid and heightfield (2.5D) A* path search, steering agents; no workspace dependencies, not yet consumed by a runtime crate | scene, physics, GPU, window |
+| `voxy_player` | platform-independent game host (`GameHost`), UI action codecs, zero-extract in-memory `.vpak` project loader (`InMemoryPackagedProject`) | `winit`, `wgpu`, editor UI panels |
+| `voxy_native_player` | desktop and Android game loading, simulation, input and GPU presentation | `voxy_app`, `voxy_editor`, `voxy_shell`, `voxy_demos` |
+| `voxy_app` | desktop binary: voxel terrain game on the shell, composition root | `voxy_editor`, canonical domain logic |
 
 Правило зависимостей проверяется не интерфейсами ради интерфейсов, а crate graph. Traits вводятся только на настоящих заменяемых границах: generator, storage actor backend, clock/test executor. В hot path используются concrete types и generics, а не повсеместный `dyn Trait`.
 
@@ -1102,11 +1136,9 @@ Rebase — frame-atomic protocol. Renderer держит double/triple-buffered `
 - Device loss инициирует пересоздание GPU replica. Canonical chunks остаются в runtime; CPU mesh cache используется в пределах budget либо meshes пересчитываются.
 - Out-of-memory — контролируемое завершение renderer/app после попытки безопасного budget reduction, без порчи save.
 
-### 11.8 Lighting и LOD roadmap
+### 11.8 Инварианты освещения и дальнего LOD
 
-Lighting после V1 — отдельная derived pipeline с `LightStamp`, dirty propagation budget и cancellation. Оно не должно блокировать canonical edit commit; до готовности новой light field renderer использует предыдущую либо fallback.
-
-Far-world LOD не кодируется в canonical chunks. После профиля возможна отдельная hierarchy/macro-chunk cache с transition band/skirts. Sparse voxel octree не выбирается canonical representation только потому, что мир «воксельный»: mutable 32³ palette chunks проще для edits, persistence и streaming.
+Освещение не должно блокировать канонический commit правок чанка; до готовности нового светового поля рендерер использует предыдущее либо fallback. Дальний LOD мира никогда не кодируется в канонические 32³ palette-чанки (mutable 32³ палитры сохраняются для правок, хранения и стриминга): макро-чанки (`voxy_world::macro_chunk`, `voxy_mesher::macro_lod`) строятся как coarse 32³-сетки над 2×2×2/4×4×4 каноническими чанками с юбками и рисуются отдельным far-слоем (`voxy_render::renderer::far_lod`, `--far-lod`). Открытые работы по фоновому свету, far-кэшу и оконному стрессу ведутся в [`PLAN.md`](PLAN.md) (`ENG-09`).
 
 ## 12. Simulation, interaction и future networking
 

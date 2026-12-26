@@ -257,6 +257,10 @@ fn pivot_transfer_admits_same_support_and_preserves_old_state_on_rejection() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn admitted_heel_to_toe_transfer_rolls_about_physical_surface_and_moves_with_platform() {
     use glam::DQuat;
     use voxy_animation::{FootPlant, RootRigidTransform};
@@ -458,6 +462,10 @@ fn admitted_pivot_target_includes_projection_and_converts_actor_frame() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn admitted_pivot_pose_stages_contact_only_for_reachable_ik() {
     use glam::{DQuat, Mat4};
     use std::sync::Arc;
@@ -517,6 +525,7 @@ fn admitted_pivot_pose_stages_contact_only_for_reachable_ik() {
     assert!(point.distance(candidate.contact.position) < 2e-6);
     assert_eq!(state, candidate.state);
     let original_frame = voxy_animation::AnimatorFrame {
+        properties: Default::default(),
         pose: source.clone(),
         skin_matrices: source.skin_matrices(&rig).unwrap(),
         root_motion: Vec3::new(0.1, 0., 0.2),

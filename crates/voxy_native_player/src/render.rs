@@ -1,0 +1,2417 @@
+//! Editor-free GPU scene/UI renderer and PNG offscreen capture for `voxy_player`.
+
+use super::loader::{StandaloneLight, StandaloneMaterial, load_optional_model_sidecar};
+use super::runtime::StandaloneRuntime;
+use glam::{Mat4, Vec2, Vec3};
+#[path = "render/lod.rs"]
+mod lod;
+#[path = "render/offscreen.rs"]
+mod offscreen;
+#[path = "render/upload.rs"]
+mod upload;
+mod uploads;
+pub use offscreen::{OffscreenRenderer, capture_offscreen_png};
+#[cfg(test)]
+#[path = "render/animation_reference.rs"]
+mod animation_reference;
+#[cfg(test)]
+#[path = "render/decal.rs"]
+mod decal;
+#[path = "render/fog.rs"]
+mod fog;
+#[path = "render/models.rs"]
+mod models;
+#[path = "render/skin.rs"]
+mod skin;
+#[path = "render/ui_cache.rs"]
+mod ui_cache;
+#[path = "render/ui_images.rs"]
+mod ui_images;
+
+use lod::{
+    DEFAULT_GEOMETRY_BUDGET_BYTES, LodViewKey, PRIMARY_VIEW, SECONDARY_VIEW, UploadedGeometry,
+    configured_geometry_budget, upload_geometry, upload_static_lod,
+};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Instant;
+#[cfg(test)]
+use upload::{
+    resolved_animated_texture, resolved_static_texture, select_model_part, sidecar_node_local,
+};
+use voxy_gameplay::{UiControl, element_overlay_rects, hud_focus_rects, prepare_ui_text};
+use voxy_model::{ModelAsset, ModelGeometry};
+use voxy_presentation::{DecalPass, TextLayer, TextureCache};
+use voxy_render::{
+    DrawTransform, OrbitView, RenderOutcome, SceneCamera, SceneDraw, SceneGeometry,
+    SceneLodHistory, SceneMesh, SceneProjection, SceneRenderer, SceneTexture, SceneTransform,
+    SceneVisibility, SceneVisibilityMesh, UiTextDraw, VisibilityMask, VisibilityMode,
+    VisibilityStats,
+};
+#[cfg(test)]
+use voxy_render::{ObjAsset, ObjLimits, SceneVertex};
+
+pub use voxy_render::LAMBERT_SCENE_SHADER as STANDALONE_MATERIAL_WGSL;
+
+use voxy_scene::NodeId;
+
+pub(crate) type ModelKey = (String, Option<u32>);
+
+#[derive(Debug)]
+struct UploadedPart {
+    local: Mat4,
+    geometry: UploadedGeometry,
+    visibility: SceneVisibilityMesh,
+    texture: Option<Arc<SceneTexture>>,
+}
+
+#[derive(Debug)]
+struct UploadedModel {
+    parts: Vec<UploadedPart>,
+    animated: Option<Arc<ModelAsset>>,
+    animated_textures: Vec<Option<Arc<SceneTexture>>>,
+    skinned_lod: Option<Arc<voxy_render::SkinnedLodMesh>>,
+}
+
+#[derive(Debug)]
+struct DrawSlot {
+    owner: NodeId,
+    asset: (String, Option<u32>),
+    transforms: Vec<DrawTransform>,
+    secondary: Vec<DrawTransform>,
+    animation_transform: DrawTransform,
+    animation_secondary: DrawTransform,
+}
+
+use voxy_gameplay::{UiElement, UiElementSnapshot, UiText};
+
+/// Per-view model work from the most recently prepared frame. Range-culled
+/// triangles are measured from the same draw descriptions used by the encoder.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct ModelViewTelemetry {
+    #[serde(flatten)]
+    pub visibility: VisibilityStats,
+    pub triangles_after_lod: u64,
+    pub triangles_submitted: u64,
+    pub draw_calls: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub message: &'static str,
+    pub failed: bool,
+}
+
+/// Render-only labels never take input or become part of a saved scene.
+pub fn overlay_line(
+    owner: voxy_scene::NodeId,
+    rect: [f32; 4],
+    line: String,
+    text_size: f32,
+    color: [f32; 4],
+    text_align: voxy_gameplay::UiTextAlign,
+) -> UiElementSnapshot {
+    UiElementSnapshot {
+        owner,
+        descriptor: UiElement {
+            origin: [0.0; 2],
+            size: [1.0; 2],
+            color,
+            layer: 100,
+            enabled: true,
+            action: None,
+            text: Some(UiText {
+                font: super::runtime::OVERLAY_FONT.to_owned(),
+                content: line,
+                size: text_size,
+                color: [1.0; 4],
+            }),
+        },
+        image: None,
+        control: None,
+        control_state: None,
+        accessibility: None,
+        text_input: None,
+        text_input_placeholder_active: false,
+        text_shadow: None,
+        text_outline: None,
+        text_spacing: None,
+        text_best_fit: None,
+        text_overflow: None,
+        aspect_ratio_fitter: None,
+        rich_text: None,
+        text_align,
+        text_valign: voxy_gameplay::UiTextVAlign::Center,
+        rect,
+        clip: Some(rect),
+        scroll: [0.0; 2],
+        zoom: 1.0,
+        scrollable: false,
+        enabled: true,
+        group_alpha: 1.0,
+        interactable: true,
+        blocks_raycasts: true,
+        selected: None,
+    }
+}
+
+pub struct StandaloneGraphics {
+    pub renderer: SceneRenderer,
+    fog: Option<fog::State>,
+    shadow: fog::DirectShadow,
+    white_texture: SceneTexture,
+    models: BTreeMap<ModelKey, UploadedModel>,
+    residency: models::Residency,
+    slots: Vec<DrawSlot>,
+    lod_history: BTreeMap<LodViewKey, SceneLodHistory>,
+    geometry_budget: Option<u64>,
+    ui_geometry: Option<SceneGeometry>,
+    ui_text_draws: Vec<TextLayer>,
+    ui_cache: ui_cache::UiCache,
+    ui_image_textures: TextureCache,
+    pub(crate) ui_viewport: Option<Vec2>,
+    pub(crate) ui_matrix: Mat4,
+    notice: Option<ui_cache::NoticeDraw>,
+    ui_transform: SceneTransform,
+    decals: DecalPass,
+    decals_secondary: DecalPass,
+    decal_textures: TextureCache,
+    skins: skin::Skins,
+    skinner: Option<Arc<voxy_render::SceneSkinner>>,
+    model_views: Vec<ModelViewTelemetry>,
+
+    loaded_scene: Option<voxy_scene::SceneId>,
+}
+
+impl std::fmt::Debug for StandaloneGraphics {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StandaloneGraphics")
+            .field("models", &self.models.len())
+            .field("draw_slots", &self.slots.len())
+            .field("lod_history", &self.lod_history.len())
+            .field(
+                "geometry_budget",
+                &self
+                    .geometry_budget
+                    .unwrap_or(DEFAULT_GEOMETRY_BUDGET_BYTES),
+            )
+            .field("loaded_scene", &self.loaded_scene)
+            .finish_non_exhaustive()
+    }
+}
+
+impl StandaloneGraphics {
+    /// Keep both profiling boundaries around draw preparation. Acquiring
+    /// the surface and encoding either scene path comes after them.
+    pub fn present(
+        &mut self,
+        surface: &mut voxy_render::SceneSurface,
+        runtime: &mut StandaloneRuntime,
+        size: [u32; 2],
+        mut timing: Option<voxy_render::FrameTimestamps<'_>>,
+    ) -> Result<(RenderOutcome, Instant, Instant), String> {
+        let device = surface.device().clone();
+        let queue = surface.queue().clone();
+        let updated = Instant::now();
+        let (renderer, world_draws, secondary_draws, overlays, secondary_viewport, fog) =
+            self.prepare_draws(&device, &queue, runtime, size, &mut timing)?;
+        let views = scene_views(&world_draws, &secondary_draws, secondary_viewport, size);
+        let prepared = Instant::now();
+        let outcome = if let Some(mut fog) = fog.fog {
+            let outcome = surface
+                .render_custom(|encoder, output| {
+                    fog.encode(timing, encoder, output, renderer, &views, &overlays)
+                })
+                .map_err(|e| e.to_string())?;
+            if outcome == RenderOutcome::Presented {
+                fog.submitted(&queue);
+            }
+            outcome
+        } else {
+            surface
+                .render_scene_views_with_shadows(
+                    renderer,
+                    &views,
+                    &overlays,
+                    fog.direct.as_slice(),
+                    timing,
+                )
+                .map_err(|e| e.to_string())?
+        };
+        Ok((outcome, updated, prepared))
+    }
+
+    pub fn build(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        mut renderer: SceneRenderer,
+        runtime: &StandaloneRuntime,
+    ) -> Result<Self, String> {
+        pollster::block_on(renderer.reload_shader(device, STANDALONE_MATERIAL_WGSL))
+            .map_err(|e| e.to_string())?;
+        // Scenes choose shadows, fog and skinning. Compile all of them while
+        // loading, so that no scene change compiles inside a frame. A device
+        // that lacks one reports it when a scene actually needs it. GL cannot
+        // translate the fog program and aborts, so it still compiles on demand.
+        let ahead = device.adapter_info().backend != wgpu::Backend::Gl;
+        if ahead {
+            let _ = pollster::block_on(renderer.prepare_lambert_shadows(STANDALONE_MATERIAL_WGSL));
+        }
+        let shadow = fog::DirectShadow {
+            program: voxy_render::ShadowMap::new(device, 1, 1).map_err(|e| e.to_string())?,
+            map: None,
+        };
+        let fog = ahead
+            .then(|| fog::State::compile(device, &renderer).ok())
+            .flatten();
+        let skinner = ahead.then(|| skin::compile(&renderer)).flatten();
+        let white_texture = renderer
+            .upload_texture(device, queue, 1, 1, &[255; 4])
+            .map_err(|e| e.to_string())?;
+        let ui_transform = renderer
+            .create_transform(device, Mat4::IDENTITY)
+            .map_err(|e| e.to_string())?;
+        let mut gfx = Self {
+            renderer,
+            fog,
+            shadow,
+            white_texture,
+            models: BTreeMap::new(),
+            residency: Default::default(),
+            slots: Vec::new(),
+            lod_history: BTreeMap::new(),
+            geometry_budget: None,
+            ui_geometry: None,
+            ui_text_draws: Vec::new(),
+            ui_cache: ui_cache::UiCache::default(),
+            ui_image_textures: TextureCache::new("UI image"),
+            ui_viewport: None,
+            ui_matrix: Mat4::IDENTITY,
+            notice: None,
+            ui_transform,
+            decals: DecalPass::default(),
+            decals_secondary: DecalPass::default(),
+            decal_textures: TextureCache::new("decal"),
+            skins: Default::default(),
+            skinner,
+            model_views: Vec::new(),
+            loaded_scene: None,
+        };
+        gfx.sync_scene(device, queue, runtime)?;
+        Ok(gfx)
+    }
+
+    /// Switch to `next`, a session restored from a save of the same project.
+    /// Compiled programs and unchanged models stay. On failure the graphics
+    /// go back to `current`.
+    pub fn reload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        current: &StandaloneRuntime,
+        next: &StandaloneRuntime,
+    ) -> Result<(), String> {
+        if let Err(error) = self.sync_scene(device, queue, next) {
+            // Every frame tries this again, so a second failure is not lost.
+            let _ = self.sync_scene(device, queue, current);
+            return Err(error);
+        }
+        // Images are known by asset id, and the project was read again.
+        self.ui_image_textures.clear();
+        self.decal_textures.clear();
+        Ok(())
+    }
+
+    pub fn sync_scene(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        runtime: &StandaloneRuntime,
+    ) -> Result<(), String> {
+        // Restart and same-path save restore allocate fresh node handles.
+        // The path alone cannot identify the graph or the bound mesh owners.
+        let graph = &runtime.project.loaded.graph;
+        if self.loaded_scene == Some(graph.identity())
+            && graph
+                .components::<String>()
+                .map(|(owner, id)| (owner, id, model_part(graph, owner)))
+                // Containers have no slot, see below.
+                .filter(|(_, _, part)| *part != Some(u32::MAX))
+                .eq(self
+                    .slots
+                    .iter()
+                    .map(|slot| (slot.owner, &slot.asset.0, slot.asset.1)))
+        {
+            return Ok(());
+        }
+        self.loaded_scene = None;
+        self.slots.clear();
+        self.lod_history.clear();
+        self.skins = Default::default();
+        self.ui_text_draws.clear();
+        self.ui_geometry = None;
+        self.ui_cache = ui_cache::UiCache::default();
+        self.residency.switch(
+            &mut self.models,
+            model_keys(graph),
+            runtime,
+            &self.renderer,
+            queue,
+        )?;
+        for (owner, model_id) in graph.components::<String>() {
+            let part = model_part(graph, owner);
+            // Expanded-hierarchy containers (`u32::MAX`) own children that draw
+            // individual parts; the container itself has no geometry.
+            if part == Some(u32::MAX) {
+                continue;
+            }
+            let key = (model_id.clone(), part);
+            let part_count = self.models[&key].parts.len();
+            let mut transforms = Vec::with_capacity(part_count);
+            let mut secondary = Vec::with_capacity(part_count);
+            for _ in 0..part_count {
+                transforms.push(
+                    self.renderer
+                        .create_transform(device, Mat4::IDENTITY)
+                        .map_err(|e| e.to_string())?
+                        .into(),
+                );
+                secondary.push(
+                    self.renderer
+                        .create_transform(device, Mat4::IDENTITY)
+                        .map_err(|e| e.to_string())?
+                        .into(),
+                );
+            }
+            self.slots.push(DrawSlot {
+                owner,
+                asset: key,
+                transforms,
+                secondary,
+                animation_transform: self
+                    .renderer
+                    .create_transform(device, Mat4::IDENTITY)
+                    .map_err(|e| e.to_string())?
+                    .into(),
+                animation_secondary: self
+                    .renderer
+                    .create_transform(device, Mat4::IDENTITY)
+                    .map_err(|e| e.to_string())?
+                    .into(),
+            });
+        }
+        self.skins =
+            skin::Skins::build(&self.renderer, &self.slots, &self.models, &mut self.skinner)?;
+        if self.geometry_budget.is_none() && self.models.values().any(UploadedModel::has_lod) {
+            self.geometry_budget = Some(configured_geometry_budget()?);
+        }
+        self.loaded_scene = Some(graph.identity());
+        Ok(())
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "draw assembly is one ordered GPU publication pipeline"
+    )]
+    fn prepare_draws<'a>(
+        &'a mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        runtime: &mut StandaloneRuntime,
+        size: [u32; 2],
+        timing: &mut Option<voxy_render::FrameTimestamps<'_>>,
+    ) -> Result<
+        (
+            &'a SceneRenderer,
+            Vec<SceneDraw<'a>>,
+            Vec<SceneDraw<'a>>,
+            Vec<SceneDraw<'a>>,
+            Option<[u32; 4]>,
+            fog::Passes<'a>,
+        ),
+        String,
+    > {
+        self.sync_scene(device, queue, runtime)?;
+        self.residency
+            .prepare(&self.models, runtime, &self.renderer, queue);
+        let viewport = self
+            .ui_viewport
+            .unwrap_or_else(|| Vec2::new(size[0].max(1) as f32, size[1].max(1) as f32));
+        let setup = prepare_view_setup(runtime, size)?;
+        let vp = setup.primary_vp;
+        let secondary_vp = setup.secondary_vp;
+        let light = StandaloneLight::active(&runtime.project.loaded.graph).map(|(_, l)| l);
+        if light.is_some_and(|l| !l.valid()) {
+            return Err("invalid presentation light".into());
+        }
+        if let Err(error) = self.update_ui_text_draws(device, queue, runtime, viewport) {
+            eprintln!("voxy_player: UI text overlay unavailable: {error}");
+            self.ui_text_draws.clear();
+            self.ui_cache.clear_text();
+        }
+        if let Err(error) = self.update_ui_images(device, queue, runtime, viewport) {
+            eprintln!("voxy_player: UI image overlay unavailable: {error}");
+            self.ui_cache.images.clear();
+            self.ui_cache.particle_images = None;
+        }
+        self.update_ui_geometry(device, runtime, viewport)?;
+        runtime.render_worlds.clear();
+        let views = lod::lod_views(&setup);
+        let worlds = lod::scene_worlds(runtime, &self.slots)?;
+        let primary_visibility = model_visibility(
+            &self.models,
+            &self.slots,
+            &worlds,
+            setup.primary_vp,
+            setup.primary_viewport,
+        );
+        let secondary_visibility = secondary_vp.map(|vp| {
+            model_visibility(
+                &self.models,
+                &self.slots,
+                &worlds,
+                vp,
+                setup.secondary_viewport_size.unwrap_or([1, 1]),
+            )
+        });
+        let mut primary_telemetry = ModelViewTelemetry {
+            visibility: primary_visibility.stats,
+            ..ModelViewTelemetry::default()
+        };
+        let mut secondary_telemetry =
+            secondary_visibility
+                .as_ref()
+                .map(|mask| ModelViewTelemetry {
+                    visibility: mask.stats,
+                    ..ModelViewTelemetry::default()
+                });
+        self.reconcile_lod(device, &worlds, &views)?;
+        let mut world_draws = Vec::new();
+        let mut secondary_draws = Vec::new();
+        let mut fog = fog::prepare(
+            &mut self.fog,
+            &mut self.shadow,
+            device,
+            &mut self.renderer,
+            runtime,
+            &setup,
+            size,
+        )?;
+        let graph = &runtime.project.loaded.graph;
+        self.skins.prepare(
+            &self.renderer,
+            device,
+            queue,
+            skin::Scene {
+                slots: &self.slots,
+                models: &self.models,
+                graph,
+                animations: &runtime.animations,
+            },
+            timing,
+        )?;
+        self.skins
+            .select_lod(&self.renderer, device, &worlds, &views)?;
+        let mut model_index = 0;
+        for (slot_index, slot) in self.slots.iter_mut().enumerate() {
+            let Some(node_world) = worlds.get(slot_index).copied().flatten() else {
+                continue;
+            };
+            let mat = graph
+                .component::<StandaloneMaterial>(slot.owner)
+                .ok()
+                .flatten()
+                .copied()
+                .unwrap_or_default();
+            if !mat.valid() {
+                return Err("invalid presentation material".into());
+            }
+            let light_vec = mat.direct_light(light);
+            let light_color = mat.light_color(light);
+            let casts = fog.casts(graph, slot.owner)?;
+            let model = &self.models[&slot.asset];
+            if let Some(animated) = &model.animated {
+                let primary = slot
+                    .animation_transform
+                    .prepare(
+                        queue,
+                        vp * node_world,
+                        node_world,
+                        mat.tint,
+                        light_vec,
+                        light_color,
+                    )
+                    .map_err(|e| e.to_string())?;
+                let secondary = secondary_vp
+                    .map(|vp| {
+                        slot.animation_secondary.prepare(
+                            queue,
+                            vp * node_world,
+                            node_world,
+                            mat.tint,
+                            light_vec,
+                            light_color,
+                        )
+                    })
+                    .transpose()
+                    .map_err(|e| e.to_string())?;
+                for primitive in 0..animated.primitives.len() {
+                    let geometry =
+                        self.skins
+                            .geometry_for_view(slot_index, primitive, PRIMARY_VIEW)?;
+                    let texture = model.animated_textures[primitive]
+                        .as_deref()
+                        .unwrap_or(&self.white_texture);
+                    if casts {
+                        fog.add_caster(geometry, node_world)?;
+                    }
+                    if primary_visibility.visible(model_index) {
+                        let draw = SceneDraw {
+                            geometry,
+                            texture,
+                            transform: primary,
+                            overlay: false,
+                        };
+                        record_model_draw(&self.renderer, &mut primary_telemetry, &draw);
+                        world_draws.push(draw);
+                    }
+                    if let Some(transform) = secondary {
+                        let secondary_geometry =
+                            self.skins
+                                .geometry_for_view(slot_index, primitive, SECONDARY_VIEW)?;
+                        if secondary_visibility
+                            .as_ref()
+                            .is_none_or(|mask| mask.visible(model_index))
+                        {
+                            let draw = SceneDraw {
+                                geometry: secondary_geometry,
+                                texture,
+                                transform,
+                                overlay: false,
+                            };
+                            if let Some(telemetry) = &mut secondary_telemetry {
+                                record_model_draw(&self.renderer, telemetry, &draw);
+                            }
+                            secondary_draws.push(draw);
+                        }
+                    }
+                    model_index += 1;
+                }
+                continue;
+            }
+            let owner = slot.owner;
+            for ((part, tf), secondary_tf) in model
+                .parts
+                .iter()
+                .zip(&mut slot.transforms)
+                .zip(&mut slot.secondary)
+            {
+                let world = node_world * part.local;
+                let primary_geometry = {
+                    let history = part
+                        .geometry
+                        .is_lod()
+                        .then(|| self.lod_history.entry((PRIMARY_VIEW, owner)).or_default());
+                    part.geometry.for_view(
+                        Some(setup.primary_camera),
+                        world,
+                        setup.primary_viewport,
+                        history,
+                    )
+                };
+                let tf = tf
+                    .prepare(queue, vp * world, world, mat.tint, light_vec, light_color)
+                    .map_err(|e| e.to_string())?;
+                if casts {
+                    fog.add_caster(primary_geometry, world)?;
+                }
+                if primary_visibility.visible(model_index) {
+                    let draw = SceneDraw {
+                        geometry: primary_geometry,
+                        texture: part.texture.as_deref().unwrap_or(&self.white_texture),
+                        transform: tf,
+                        overlay: false,
+                    };
+                    record_model_draw(&self.renderer, &mut primary_telemetry, &draw);
+                    world_draws.push(draw);
+                }
+                if let Some(secondary_vp) = secondary_vp {
+                    let secondary_camera = setup
+                        .secondary_camera
+                        .ok_or("secondary viewport has no camera")?;
+                    let secondary_viewport = setup
+                        .secondary_viewport_size
+                        .ok_or("secondary camera has no viewport")?;
+                    let secondary_geometry = {
+                        let history = part
+                            .geometry
+                            .is_lod()
+                            .then(|| self.lod_history.entry((SECONDARY_VIEW, owner)).or_default());
+                        part.geometry.for_view(
+                            Some(secondary_camera),
+                            world,
+                            secondary_viewport,
+                            history,
+                        )
+                    };
+                    let secondary_tf = secondary_tf
+                        .prepare(
+                            queue,
+                            secondary_vp * world,
+                            world,
+                            mat.tint,
+                            light_vec,
+                            light_color,
+                        )
+                        .map_err(|e| e.to_string())?;
+                    if secondary_visibility
+                        .as_ref()
+                        .is_none_or(|mask| mask.visible(model_index))
+                    {
+                        let draw = SceneDraw {
+                            geometry: secondary_geometry,
+                            texture: part.texture.as_deref().unwrap_or(&self.white_texture),
+                            transform: secondary_tf,
+                            overlay: false,
+                        };
+                        if let Some(telemetry) = &mut secondary_telemetry {
+                            record_model_draw(&self.renderer, telemetry, &draw);
+                        }
+                        secondary_draws.push(draw);
+                    }
+                }
+                model_index += 1;
+            }
+        }
+        let graph = &runtime.project.loaded.graph;
+        ui_images::refresh_textures(
+            &mut self.decal_textures,
+            &self.renderer,
+            device,
+            queue,
+            &runtime.project,
+            &voxy_presentation::decal_texture_keys(graph),
+        )?;
+        let quads = voxy_presentation::scene_decal_quads(graph, &runtime.decals)
+            .map_err(|error| error.to_string())?;
+        let show = |pass: &mut DecalPass, quads, eye, view_projection| {
+            pass.update(&self.renderer, device, quads, Some(eye))
+                .and_then(|()| pass.update_camera(&self.renderer, device, queue, view_projection))
+                .map_err(|error| error.to_string())
+        };
+        if let Some((vp, eye)) = secondary_vp.zip(setup.secondary_eye) {
+            show(&mut self.decals_secondary, quads.clone(), eye, vp)?;
+        } else {
+            self.decals_secondary = DecalPass::default();
+        }
+        show(&mut self.decals, quads, setup.primary_eye, vp)?;
+        let decal_texture =
+            |key: Option<&str>| self.decal_textures.texture(key, &self.white_texture);
+        world_draws.extend(self.decals.draws(decal_texture));
+        secondary_draws.extend(self.decals_secondary.draws(decal_texture));
+        if self.ui_geometry.is_some()
+            || self
+                .ui_cache
+                .images
+                .get()
+                .is_some_and(|images| !images.is_empty())
+            || self
+                .ui_cache
+                .particle_images
+                .as_ref()
+                .is_some_and(|images| !images.is_empty())
+            || !self.ui_text_draws.is_empty()
+            || self.ui_cache.tooltip().is_some()
+            || self.notice.is_some()
+        {
+            self.ui_transform
+                .update(queue, self.ui_matrix)
+                .map_err(|e| e.to_string())?;
+        }
+        let mut overlays = Vec::new();
+        let ui_images = self.ui_cache.images.get().map_or(&[][..], Vec::as_slice);
+        let particle_images = self.ui_cache.particle_images.as_deref().unwrap_or(&[]);
+        append_overlays(
+            self.ui_geometry.as_ref(),
+            particle_images,
+            ui_images,
+            &self.ui_image_textures,
+            &self.ui_transform,
+            &self.ui_text_draws,
+            &[],
+            &self.white_texture,
+            &mut overlays,
+        );
+        if let Some((background, label)) = self.ui_cache.tooltip() {
+            append_overlays(
+                Some(background),
+                &[],
+                &[],
+                &self.ui_image_textures,
+                &self.ui_transform,
+                &[],
+                std::slice::from_ref(label),
+                &self.white_texture,
+                &mut overlays,
+            );
+        }
+        if let Some(notice) = &self.notice {
+            append_overlays(
+                notice.background.as_ref(),
+                &[],
+                &[],
+                &self.ui_image_textures,
+                &self.ui_transform,
+                &[],
+                std::slice::from_ref(&notice.label),
+                &self.white_texture,
+                &mut overlays,
+            );
+        }
+        self.model_views = Vec::with_capacity(1 + usize::from(secondary_telemetry.is_some()));
+        self.model_views.push(primary_telemetry);
+        self.model_views.extend(secondary_telemetry);
+        Ok((
+            &self.renderer,
+            world_draws,
+            secondary_draws,
+            overlays,
+            setup.secondary_viewport,
+            fog,
+        ))
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "painter-ordered overlay layers (untextured, particle textures, UI images, text) stay explicit at the single draw-list assembly point"
+)]
+fn append_overlays<'a>(
+    ui_geometry: Option<&'a SceneGeometry>,
+    particle_images: &'a [ui_images::UploadedUiImage],
+    ui_images: &'a [ui_images::UploadedUiImage],
+    ui_image_textures: &'a TextureCache,
+    ui_transform: &'a SceneTransform,
+    ui_text_draws: &'a [TextLayer],
+    extra_text_draws: &'a [UiTextDraw],
+    white_texture: &'a SceneTexture,
+    overlays: &mut Vec<SceneDraw<'a>>,
+) {
+    if let Some(ui_geom) = ui_geometry {
+        overlays.push(SceneDraw {
+            geometry: ui_geom,
+            texture: white_texture,
+            transform: ui_transform,
+            overlay: true,
+        });
+    }
+    // Textured particle billboards draw above the untextured UI/trail batch and
+    // below UI images, matching the layer order of the legacy sprite quads
+    // that used to live in `ui_geometry`.
+    for image in particle_images {
+        overlays.push(SceneDraw {
+            geometry: &image.geometry,
+            texture: ui_image_textures.texture(image.texture.as_deref(), white_texture),
+            transform: ui_transform,
+            overlay: true,
+        });
+    }
+    for image in ui_images {
+        overlays.push(SceneDraw {
+            geometry: &image.geometry,
+            texture: ui_image_textures.texture(image.texture.as_deref(), white_texture),
+            transform: ui_transform,
+            overlay: true,
+        });
+    }
+    for layer in ui_text_draws {
+        match layer {
+            TextLayer::Glyphs(text) => overlays.push(SceneDraw {
+                geometry: &text.geometry,
+                texture: &text.texture,
+                transform: ui_transform,
+                overlay: true,
+            }),
+            TextLayer::Quads(geometry) => overlays.push(SceneDraw {
+                geometry,
+                texture: white_texture,
+                transform: ui_transform,
+                overlay: true,
+            }),
+        }
+    }
+    for text in extra_text_draws {
+        overlays.push(SceneDraw {
+            geometry: &text.geometry,
+            texture: &text.texture,
+            transform: ui_transform,
+            overlay: true,
+        });
+    }
+}
+
+fn model_visibility(
+    models: &BTreeMap<ModelKey, UploadedModel>,
+    slots: &[DrawSlot],
+    worlds: &[Option<Mat4>],
+    view_projection: Mat4,
+    viewport: [u32; 2],
+) -> VisibilityMask {
+    let mut visibility = SceneVisibility::new(viewport, VisibilityMode::configured());
+    for (slot, node_world) in slots.iter().zip(worlds) {
+        let Some(node_world) = node_world else {
+            continue;
+        };
+        let Some(model) = models.get(&slot.asset) else {
+            continue;
+        };
+        if let Some(animated) = &model.animated {
+            // Deformed bounds are not available here: fail open instead of
+            // pretending that the bind pose covers the current animation.
+            for _ in &animated.primitives {
+                visibility.add_bounds(None, view_projection, 0);
+            }
+            continue;
+        }
+        for part in &model.parts {
+            // Textures may contain cutouts even when their authored material is
+            // nominally opaque. They remain frustum-tested but never occlude.
+            let opaque = part.texture.is_none();
+            visibility.add_static(
+                &part.visibility,
+                view_projection * *node_world * part.local,
+                opaque,
+                !part.geometry.is_lod(),
+            );
+        }
+    }
+    visibility.finish()
+}
+
+fn record_model_draw(
+    renderer: &SceneRenderer,
+    telemetry: &mut ModelViewTelemetry,
+    draw: &SceneDraw<'_>,
+) {
+    let (calls, triangles) = renderer.model_draw_work(draw);
+    telemetry.draw_calls += calls;
+    telemetry.triangles_after_lod += u64::from(draw.geometry.index_count() / 3);
+    telemetry.triangles_submitted += triangles;
+}
+
+struct ViewSetup {
+    primary_camera: SceneCamera,
+    secondary_camera: Option<SceneCamera>,
+    primary_vp: Mat4,
+    primary_eye: Vec3,
+    primary_viewport: [u32; 2],
+    secondary_vp: Option<Mat4>,
+    secondary_eye: Option<Vec3>,
+    secondary_viewport: Option<[u32; 4]>,
+    secondary_viewport_size: Option<[u32; 2]>,
+}
+
+fn prepare_view_setup(runtime: &StandaloneRuntime, size: [u32; 2]) -> Result<ViewSetup, String> {
+    let viewport = Vec2::new(size[0].max(1) as f32, size[1].max(1) as f32);
+    let secondary_view = runtime.secondary_view().filter(|_| size[0] >= 2).cloned();
+    let primary_size = if secondary_view.is_some() {
+        Vec2::new((size[0] / 2) as f32, viewport.y)
+    } else {
+        viewport
+    };
+    let primary_view = runtime.shaken_view();
+    let primary_camera = resolve_camera(primary_view.as_ref(), primary_size);
+    let primary_vp = primary_camera
+        .view_projection()
+        .map_err(|e| e.to_string())?;
+    let primary_eye = primary_camera.eye;
+    let Some(secondary_size) = secondary_view
+        .is_some()
+        .then(|| Vec2::new((viewport.x - primary_size.x).max(1.0), viewport.y))
+    else {
+        return Ok(ViewSetup {
+            primary_camera,
+            secondary_camera: None,
+            primary_vp,
+            primary_eye,
+            primary_viewport: [primary_size.x as u32, primary_size.y as u32],
+            secondary_vp: None,
+            secondary_eye: None,
+            secondary_viewport: None,
+            secondary_viewport_size: None,
+        });
+    };
+    let secondary_camera = resolve_camera(secondary_view.as_ref(), secondary_size);
+    let secondary_vp = secondary_camera
+        .view_projection()
+        .map_err(|e| e.to_string())?;
+    let secondary_eye = Some(secondary_camera.eye);
+    let width = size[0] / 2;
+    Ok(ViewSetup {
+        primary_camera,
+        secondary_camera: Some(secondary_camera),
+        primary_vp,
+        primary_eye,
+        primary_viewport: [primary_size.x as u32, primary_size.y as u32],
+        secondary_vp: Some(secondary_vp),
+        secondary_eye,
+        secondary_viewport: Some([width, 0, size[0] - width, size[1]]),
+        secondary_viewport_size: Some([secondary_size.x as u32, secondary_size.y as u32]),
+    })
+}
+
+fn compute_view_projection_for(view: Option<&OrbitView>, size: Vec2) -> Result<Mat4, String> {
+    resolve_camera(view, size)
+        .view_projection()
+        .map_err(|e| e.to_string())
+}
+
+fn resolve_camera(view: Option<&OrbitView>, size: Vec2) -> SceneCamera {
+    if let Some(view) = view
+        && let Ok(Some(cam)) = view.scene_camera(size)
+    {
+        return cam;
+    }
+    SceneCamera {
+        eye: Vec3::new(3.5, 3.0, 6.0),
+        target: Vec3::new(0.0, 0.8, 0.0),
+        up: Vec3::Y,
+        projection: SceneProjection::Perspective {
+            vertical_fov: 55_f32.to_radians(),
+            aspect: (size.x / size.y).max(0.05),
+            near: 0.1,
+            far: 1000.0,
+        },
+    }
+}
+
+/// Every model, or selected part of one, that a scene draws.
+pub(crate) fn model_keys(graph: &voxy_scene::SceneGraph) -> std::collections::BTreeSet<ModelKey> {
+    graph
+        .components::<String>()
+        .map(|(owner, id)| (id.clone(), model_part(graph, owner)))
+        .filter(|(_, part)| *part != Some(u32::MAX))
+        .collect()
+}
+
+fn model_part(graph: &voxy_scene::SceneGraph, owner: NodeId) -> Option<u32> {
+    graph
+        .component::<super::loader::StandaloneModelPart>(owner)
+        .ok()
+        .flatten()
+        .map(|part| part.node)
+}
+
+/// Both native and offscreen presentation use integer viewports and apply the
+/// global overlay exactly once, independently of the number of world cameras.
+pub(super) fn scene_views<'a>(
+    primary: &'a [SceneDraw<'a>],
+    secondary: &'a [SceneDraw<'a>],
+    split: Option<[u32; 4]>,
+    [width, height]: [u32; 2],
+) -> Vec<voxy_render::SceneView<'a>> {
+    let mut views = vec![voxy_render::SceneView {
+        viewport: [0, 0, split.map_or(width, |rect| rect[0]), height],
+        draws: primary,
+    }];
+    if let Some(viewport) = split {
+        views.push(voxy_render::SceneView {
+            viewport,
+            draws: secondary,
+        });
+    }
+    views
+}
+
+fn create_offscreen_tex(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+    sample_count: u32,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("voxy_player offscreen"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_part_selection_preserves_mesh_and_uses_scene_node_transform_once() {
+        let mut nodes = [voxy_model::ImportedNode {
+            name: "nested".into(),
+            parent: Some(2),
+            local: voxy_scene::Transform {
+                translation: Vec3::Y,
+                ..Default::default()
+            },
+            mesh: None,
+            image: Some(7),
+            sampling: Default::default(),
+            use_mips: true,
+            geometry_key: None,
+            material: voxy_model::DEFAULT_MATERIAL_KEY.into(),
+        }];
+        assert!(select_model_part(&mut nodes, 1).is_err());
+        // An in-range non-mesh node is a no-op/container part: it draws nothing
+        // and still uses the scene object transform once when a mesh is added.
+        let empty = select_model_part(&mut nodes, 0).unwrap();
+        assert!(empty.mesh.is_none());
+        assert_eq!(empty.parent, None);
+        assert_eq!(empty.local.matrix().unwrap(), Mat4::IDENTITY);
+        nodes[0].mesh = Some(
+            SceneMesh::new(
+                [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]
+                    .into_iter()
+                    .map(|position| SceneVertex {
+                        position,
+                        uv: [0.; 2],
+                        color: [1.; 4],
+                    })
+                    .collect(),
+                vec![0, 1, 2],
+            )
+            .unwrap(),
+        );
+        let selected = select_model_part(&mut nodes, 0).unwrap();
+        assert_eq!(selected.parent, None);
+        assert_eq!(selected.local.matrix().unwrap(), Mat4::IDENTITY);
+        assert_eq!(selected.image, Some(7));
+        assert!(selected.mesh.is_some());
+    }
+
+    #[test]
+    fn sidecar_scales_and_swaps_static_gltf_node_offsets_like_the_editor() {
+        let node = voxy_model::ImportedNode {
+            name: "part".into(),
+            parent: None,
+            local: voxy_scene::Transform {
+                translation: Vec3::new(1.0, 2.0, 3.0),
+                ..voxy_scene::Transform::default()
+            },
+            mesh: None,
+            image: None,
+            sampling: voxy_render::TextureSampling::default(),
+            use_mips: true,
+            geometry_key: None,
+            material: voxy_model::DEFAULT_MATERIAL_KEY.into(),
+        };
+        let cfg = crate::loader::StandaloneModelImport {
+            uniform_scale: 2.0,
+            swap_yz: true,
+            ..crate::loader::StandaloneModelImport::default()
+        };
+        let local = sidecar_node_local(&node, cfg).unwrap();
+        assert_eq!(local.w_axis.truncate(), Vec3::new(2.0, 6.0, -4.0));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table verifies static and animated resolution for listed, unlisted, authored and untextured bindings"
+    )]
+    fn upload_texture_bindings_resolve_per_material_like_editor_and_native_loader() {
+        let mut cfg = voxy_model::ModelImportConfig {
+            texture_linear: true,
+            texture_mips: true,
+            texture_wrap: voxy_render::TextureWrap::Repeat,
+            texture_anisotropy: 1,
+            ..Default::default()
+        };
+        cfg.materials
+            .insert(
+                "Bark",
+                voxy_model::MaterialTextureSettings {
+                    texture_linear: Some(true),
+                    texture_mips: Some(true),
+                    texture_wrap: Some(voxy_render::TextureWrap::Mirror),
+                    texture_anisotropy: Some(4),
+                },
+            )
+            .unwrap();
+        cfg.materials
+            .insert(
+                "material#1",
+                voxy_model::MaterialTextureSettings {
+                    texture_linear: Some(false),
+                    texture_mips: Some(false),
+                    texture_wrap: None,
+                    texture_anisotropy: None,
+                },
+            )
+            .unwrap();
+        let authored = voxy_render::TextureSampling {
+            wrap_u: voxy_render::TextureWrap::Mirror,
+            wrap_v: voxy_render::TextureWrap::Mirror,
+            min_filter: voxy_render::TextureFilter::Nearest,
+            mag_filter: voxy_render::TextureFilter::Nearest,
+            mipmap_filter: None,
+            anisotropy: 1,
+        };
+        let node = |name: &str, material: &str, image: Option<usize>| voxy_model::ImportedNode {
+            name: name.into(),
+            parent: None,
+            local: voxy_scene::Transform::default(),
+            mesh: None,
+            image,
+            sampling: authored,
+            use_mips: true,
+            geometry_key: None,
+            material: material.into(),
+        };
+        let nodes = [
+            node("bark", "Bark", Some(0)),
+            node("unnamed", "material#1", Some(0)),
+            node("trunk", "Trunk", Some(0)),
+            node("plain", "material#default", None),
+        ];
+        let listed_mirror = voxy_render::TextureSampling {
+            wrap_u: voxy_render::TextureWrap::Mirror,
+            wrap_v: voxy_render::TextureWrap::Mirror,
+            min_filter: voxy_render::TextureFilter::Linear,
+            mag_filter: voxy_render::TextureFilter::Linear,
+            mipmap_filter: Some(voxy_render::TextureFilter::Linear),
+            anisotropy: 4,
+        };
+        let model_wide = voxy_render::TextureSampling {
+            wrap_u: voxy_render::TextureWrap::Repeat,
+            wrap_v: voxy_render::TextureWrap::Repeat,
+            min_filter: voxy_render::TextureFilter::Linear,
+            mag_filter: voxy_render::TextureFilter::Linear,
+            mipmap_filter: Some(voxy_render::TextureFilter::Linear),
+            anisotropy: 1,
+        };
+        let nearest_repeat = voxy_render::TextureSampling {
+            wrap_u: voxy_render::TextureWrap::Repeat,
+            wrap_v: voxy_render::TextureWrap::Repeat,
+            min_filter: voxy_render::TextureFilter::Nearest,
+            mag_filter: voxy_render::TextureFilter::Nearest,
+            mipmap_filter: Some(voxy_render::TextureFilter::Nearest),
+            anisotropy: 1,
+        };
+        assert_eq!(
+            resolved_static_texture(&nodes[0], Some(&cfg)),
+            Some((0, listed_mirror, true))
+        );
+        assert_eq!(
+            resolved_static_texture(&nodes[1], Some(&cfg)),
+            Some((0, nearest_repeat, false))
+        );
+        assert_eq!(
+            resolved_static_texture(&nodes[2], Some(&cfg)),
+            Some((0, model_wide, true))
+        );
+        assert_eq!(resolved_static_texture(&nodes[3], Some(&cfg)), None);
+        // No sidecar keeps the glTF-authored sampling and mip usage.
+        assert_eq!(
+            resolved_static_texture(&nodes[0], None),
+            Some((0, authored, true))
+        );
+        let mesh = SceneMesh::new(
+            [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]
+                .into_iter()
+                .map(|position| SceneVertex {
+                    position,
+                    uv: [0.; 2],
+                    color: [1.; 4],
+                })
+                .collect(),
+            vec![0, 1, 2],
+        )
+        .unwrap();
+        let primitive = |material: &str, textured: bool| voxy_model::ModelPrimitive {
+            geometry: ModelGeometry::Static(mesh.clone()),
+            color: [1.; 4],
+            base_color_texture: textured.then_some(voxy_model::ModelTexture {
+                image: 0,
+                sampling: authored,
+                use_mips: false,
+            }),
+            material: material.into(),
+        };
+        let primitives = [
+            primitive("Bark", true),
+            primitive("material#1", true),
+            primitive("Trunk", true),
+            primitive("Trunk", false),
+        ];
+        assert_eq!(
+            resolved_animated_texture(&primitives[0], Some(&cfg)),
+            Some((0, listed_mirror, true))
+        );
+        assert_eq!(
+            resolved_animated_texture(&primitives[1], Some(&cfg)),
+            Some((0, nearest_repeat, false))
+        );
+        assert_eq!(
+            resolved_animated_texture(&primitives[2], Some(&cfg)),
+            Some((0, model_wide, true))
+        );
+        assert_eq!(resolved_animated_texture(&primitives[3], Some(&cfg)), None);
+        // Without a sidecar, primitive bindings keep glTF-authored values.
+        assert_eq!(
+            resolved_animated_texture(&primitives[0], None),
+            Some((0, authored, false))
+        );
+    }
+}
+
+#[cfg(test)]
+mod lod_tests {
+    use super::lod::{mesh_bounds, reconcile_lod_residency};
+    use super::*;
+    use crate::loader::lod::LOD_ARCHIVE_LIMITS;
+    use crate::loader::lod::test_support::{SQUARE_OBJ, encode_two_level_archive};
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use voxy_render::{CertifiedLodIndexSet, SceneLodGeometry, SceneProjection};
+
+    const VIEWPORT: [u32; 2] = [960, 540];
+    const COARSE_INDEX_BYTES: u64 = 3 * 4;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let unique = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "voxy-player-render-lod-{name}-{}-{unique}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fixture_archive() -> (SceneMesh, Vec<u8>) {
+        let base = ObjAsset::parse(SQUARE_OBJ, ObjLimits::default()).unwrap();
+        let mesh = base.mesh;
+        let positions: Vec<_> = mesh
+            .vertices()
+            .iter()
+            .map(|vertex| vertex.position)
+            .collect();
+        let coarse = &mesh.indices()[..3];
+        let archive = encode_two_level_archive(&positions, mesh.indices(), coarse);
+        (mesh, archive)
+    }
+
+    fn decode_archive(archive: &[u8]) -> Arc<CertifiedLodIndexSet> {
+        Arc::new(voxy_render::decode_lod_archive(archive, LOD_ARCHIVE_LIMITS).unwrap())
+    }
+
+    fn lod_bundle(model: &UploadedModel) -> &SceneLodGeometry {
+        let UploadedGeometry::Lod { bundle, .. } = &model.parts[0].geometry else {
+            panic!("expected a streaming LOD part");
+        };
+        bundle
+    }
+
+    fn level_selected(history: &SceneLodHistory) -> Option<usize> {
+        history.previous()
+    }
+
+    fn lod_model(
+        renderer: &SceneRenderer,
+        device: &wgpu::Device,
+        mesh: &SceneMesh,
+        artifact: Arc<CertifiedLodIndexSet>,
+    ) -> UploadedModel {
+        let bundle = renderer
+            .upload_streaming_certified_lod_mesh(device, mesh, artifact)
+            .unwrap();
+        let (min, max) = mesh_bounds(mesh);
+        UploadedModel {
+            parts: vec![UploadedPart {
+                local: Mat4::IDENTITY,
+                geometry: UploadedGeometry::Lod { bundle, min, max },
+                visibility: SceneVisibilityMesh::new(mesh),
+                texture: None,
+            }],
+            animated: None,
+            animated_textures: Vec::new(),
+            skinned_lod: None,
+        }
+    }
+
+    fn camera_at(distance: f32, near: f32) -> SceneCamera {
+        SceneCamera {
+            eye: Vec3::new(0.5, 0.5, distance),
+            target: Vec3::new(0.5, 0.5, 0.0),
+            up: Vec3::Y,
+            projection: SceneProjection::Perspective {
+                vertical_fov: std::f32::consts::FRAC_PI_3,
+                aspect: 960.0 / 540.0,
+                near,
+                far: 100_000.0,
+            },
+        }
+    }
+
+    fn error_pixels(geometry: &UploadedGeometry, distance: f32) -> f64 {
+        let UploadedGeometry::Lod { bundle, min, max } = geometry else {
+            panic!("expected LOD geometry");
+        };
+        let camera = camera_at(distance, 0.1);
+        let bounds = camera.lod_bounds(Mat4::IDENTITY, *min, *max).unwrap();
+        let pixels = camera
+            .lod_pixel_scale(bounds.view_min, bounds.view_max, VIEWPORT)
+            .unwrap()
+            .unwrap();
+        bundle.level_metadata(1).unwrap().object_error * bounds.error_scale * pixels
+    }
+
+    fn distance_for_pixels(geometry: &UploadedGeometry, pixels: f64) -> f32 {
+        let (mut low, mut high) = (0.1_f32, 100_000.0_f32);
+        for _ in 0..80 {
+            let middle = (low + high) * 0.5;
+            if error_pixels(geometry, middle) > pixels {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        (low + high) * 0.5
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one sequential selection, hysteresis, near-plane and fallback scenario"
+    )]
+    fn selection_uses_policy_hysteresis_near_plane_and_resident_fallback() {
+        let (mesh, archive) = fixture_archive();
+        let artifact = decode_archive(&archive);
+        let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let bundle = renderer
+            .upload_streaming_certified_lod_mesh(&device, &mesh, artifact)
+            .unwrap();
+        let (min, max) = mesh_bounds(&mesh);
+        let mut geometry = UploadedGeometry::Lod { bundle, min, max };
+        assert_eq!(
+            geometry.desired_for_view(Some(camera_at(1000.0, 0.1)), Mat4::IDENTITY, VIEWPORT, None),
+            Some(1)
+        );
+        assert_eq!(
+            geometry.desired_for_view(Some(camera_at(1.0, 0.1)), Mat4::IDENTITY, VIEWPORT, None),
+            Some(0)
+        );
+        let single =
+            UploadedGeometry::Single(Arc::new(renderer.upload_mesh(&device, &mesh).unwrap()));
+        assert_eq!(
+            single.desired_for_view(Some(camera_at(1000.0, 0.1)), Mat4::IDENTITY, VIEWPORT, None),
+            None
+        );
+
+        // A desired level that is not resident falls back to the base and
+        // records that actual selection for the next frame's hysteresis.
+        let far = distance_for_pixels(&geometry, 0.5);
+        let mut fallback = SceneLodHistory::default();
+        let selected = geometry.for_view(
+            Some(camera_at(far, 0.1)),
+            Mat4::IDENTITY,
+            VIEWPORT,
+            Some(&mut fallback),
+        );
+        assert_eq!(level_selected(&fallback), Some(0));
+        assert_eq!(selected.index_count(), 6);
+        assert!(
+            geometry
+                .ensure_level(&renderer, &device, 1, u64::MAX)
+                .unwrap()
+        );
+
+        let mut history = SceneLodHistory::default();
+        let selected = geometry.for_view(
+            Some(camera_at(far, 0.1)),
+            Mat4::IDENTITY,
+            VIEWPORT,
+            Some(&mut history),
+        );
+        assert_eq!(level_selected(&history), Some(1));
+        assert_eq!(selected.index_count(), 3);
+
+        // At 1.05 px coarse error stays selected because it is within the
+        // +15% hysteresis dead band of the previous selection.
+        let dead_band = distance_for_pixels(&geometry, 1.05);
+        geometry.for_view(
+            Some(camera_at(dead_band, 0.1)),
+            Mat4::IDENTITY,
+            VIEWPORT,
+            Some(&mut history),
+        );
+        assert_eq!(level_selected(&history), Some(1));
+        // Above 1.15 px the view refines to exact base geometry.
+        let refine = distance_for_pixels(&geometry, 1.2);
+        geometry.for_view(
+            Some(camera_at(refine, 0.1)),
+            Mat4::IDENTITY,
+            VIEWPORT,
+            Some(&mut history),
+        );
+        assert_eq!(level_selected(&history), Some(0));
+        // Returning to 0.9 px does not coarsen while previous is base.
+        let dead_band_from_base = distance_for_pixels(&geometry, 0.9);
+        geometry.for_view(
+            Some(camera_at(dead_band_from_base, 0.1)),
+            Mat4::IDENTITY,
+            VIEWPORT,
+            Some(&mut history),
+        );
+        assert_eq!(level_selected(&history), Some(0));
+
+        // Near-plane crossing selects base geometry and records it.
+        let mut near_history = SceneLodHistory::default();
+        geometry.for_view(
+            Some(camera_at(far, 0.1)),
+            Mat4::IDENTITY,
+            VIEWPORT,
+            Some(&mut near_history),
+        );
+        let selected = geometry.for_view(
+            Some(camera_at(0.05, 0.1)),
+            Mat4::IDENTITY,
+            VIEWPORT,
+            Some(&mut near_history),
+        );
+        assert_eq!(level_selected(&near_history), Some(0));
+        assert_eq!(selected.index_count(), 6);
+
+        // An invalid camera query resets history and returns base geometry.
+        let mut failed_history = SceneLodHistory::default();
+        geometry.for_view(
+            Some(camera_at(far, 0.1)),
+            Mat4::IDENTITY,
+            VIEWPORT,
+            Some(&mut failed_history),
+        );
+        let mut invalid = camera_at(far, 0.1);
+        invalid.projection = SceneProjection::Perspective {
+            vertical_fov: std::f32::consts::FRAC_PI_3,
+            aspect: 960.0 / 540.0,
+            near: 0.0,
+            far: 100_000.0,
+        };
+        let selected = geometry.for_view(
+            Some(invalid),
+            Mat4::IDENTITY,
+            VIEWPORT,
+            Some(&mut failed_history),
+        );
+        assert_eq!(level_selected(&failed_history), None);
+        assert_eq!(selected.index_count(), 6);
+    }
+
+    #[test]
+    fn residency_admits_within_budget_evicts_unrequested_and_retries_on_pressure() {
+        let (mesh, archive) = fixture_archive();
+        let artifact = decode_archive(&archive);
+        let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let key_a = ("a".to_owned(), None);
+        let key_b = ("b".to_owned(), None);
+        let mut models = BTreeMap::new();
+        models.insert(
+            key_a.clone(),
+            lod_model(&renderer, &device, &mesh, Arc::clone(&artifact)),
+        );
+        models.insert(
+            key_b.clone(),
+            lod_model(&renderer, &device, &mesh, Arc::clone(&artifact)),
+        );
+        let base_bytes = lod_bundle(&models[&key_a])
+            .level(0)
+            .unwrap()
+            .allocation_bytes();
+        assert_eq!(
+            lod_bundle(&models[&key_b])
+                .level(0)
+                .unwrap()
+                .allocation_bytes(),
+            base_bytes
+        );
+        let mut requested = BTreeMap::new();
+        requested.insert(key_a.clone(), BTreeSet::from([1]));
+        requested.insert(key_b.clone(), BTreeSet::from([1]));
+
+        // Only one optional level fits: deterministic admission picks A and B
+        // remains base-only with a pending request.
+        let budget = 2 * base_bytes + COARSE_INDEX_BYTES;
+        let (live, pending) =
+            reconcile_lod_residency(&renderer, &device, &mut models, &requested, 0, budget);
+        assert_eq!(live, budget);
+        assert_eq!(pending, BTreeSet::from([(key_b.clone(), 1)]));
+        assert!(lod_bundle(&models[&key_a]).level(1).is_some());
+        assert!(lod_bundle(&models[&key_b]).level(1).is_none());
+
+        // Moving the request to B evicts A's stale optional level before loading B.
+        requested.clear();
+        requested.insert(key_b.clone(), BTreeSet::from([1]));
+        let (live, pending) =
+            reconcile_lod_residency(&renderer, &device, &mut models, &requested, 0, budget);
+        assert_eq!(live, budget);
+        assert!(pending.is_empty());
+        assert!(lod_bundle(&models[&key_a]).level(1).is_none());
+        assert!(lod_bundle(&models[&key_b]).level(1).is_some());
+
+        // One byte short rejects admission, evicts the old optional level and
+        // keeps both models drawable at their base geometry.
+        requested.clear();
+        requested.insert(key_a.clone(), BTreeSet::from([1]));
+        requested.insert(key_b.clone(), BTreeSet::from([1]));
+        let (live, pending) =
+            reconcile_lod_residency(&renderer, &device, &mut models, &requested, 0, budget - 1);
+        assert_eq!(live, 2 * base_bytes);
+        assert_eq!(
+            pending,
+            BTreeSet::from([(key_a.clone(), 1), (key_b.clone(), 1)])
+        );
+        assert!(lod_bundle(&models[&key_a]).level(1).is_none());
+        assert!(lod_bundle(&models[&key_b]).level(1).is_none());
+
+        // Restoring the budget loads both optional levels again.
+        let (live, pending) = reconcile_lod_residency(
+            &renderer,
+            &device,
+            &mut models,
+            &requested,
+            0,
+            budget + COARSE_INDEX_BYTES,
+        );
+        assert_eq!(live, budget + COARSE_INDEX_BYTES);
+        assert!(pending.is_empty());
+        assert!(lod_bundle(&models[&key_a]).level(1).is_some());
+        assert!(lod_bundle(&models[&key_b]).level(1).is_some());
+
+        // No request evicts every optional level and returns to mandatory bytes.
+        let (live, pending) =
+            reconcile_lod_residency(&renderer, &device, &mut models, &BTreeMap::new(), 0, budget);
+        assert_eq!(live, 2 * base_bytes);
+        assert!(pending.is_empty());
+        assert!(lod_bundle(&models[&key_a]).level(1).is_none());
+        assert!(lod_bundle(&models[&key_b]).level(1).is_none());
+    }
+
+    fn write_lod_project(root: &Path) {
+        let (_, archive) = fixture_archive();
+        std::fs::write(root.join("base.obj"), SQUARE_OBJ).unwrap();
+        std::fs::write(root.join("proof.lod"), archive).unwrap();
+        std::fs::write(
+            root.join("mesh.vmodel"),
+            br#"{"version":1,"base":"base.obj","certificate":"proof.lod"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("assets.json"),
+            br#"{"version":1,"assets":[{"asset":"mesh","source":"mesh.vmodel"}]}"#,
+        )
+        .unwrap();
+        let camera = |distance: f32| {
+            serde_json::json!({
+                "legacy": false,
+                "perspective": true,
+                "target": [0.5, 0.5, 0.0],
+                "distance": distance,
+                "yaw": 0.0,
+                "pitch": 0.0
+            })
+        };
+        let object = |id: &str, components: serde_json::Value| {
+            serde_json::json!({
+                "id": id,
+                "parent": null,
+                "name": id,
+                "active": true,
+                "translation": [0.0, 0.0, 0.0],
+                "rotation": [0.0, 0.0, 0.0, 1.0],
+                "scale": [1.0, 1.0, 1.0],
+                "components": components
+            })
+        };
+        let scene = serde_json::json!({
+            "version": 1,
+            "objects": [
+                object("mesh-object", serde_json::json!({"editor.model.v1": "mesh"})),
+                object(
+                    "primary-camera",
+                    serde_json::json!({
+                        "editor.camera.v1": camera(1000.0),
+                        "game.follow-camera.v1": {
+                            "target": "mesh-object",
+                            "offset": [0.0, 0.0, 0.0],
+                            "half_life": 0.1
+                        },
+                        "game.active-camera.v1": null
+                    })
+                ),
+                object(
+                    "secondary-camera",
+                    serde_json::json!({
+                        "editor.camera.v1": camera(1.0),
+                        "game.follow-camera.v1": {
+                            "target": "mesh-object",
+                            "offset": [0.0, 0.0, 0.0],
+                            "half_life": 0.1
+                        },
+                        "game.secondary-camera.v1": null
+                    })
+                )
+            ]
+        });
+        std::fs::write(
+            root.join("main.scene.json"),
+            serde_json::to_vec(&scene).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("project.voxy"),
+            br#"{"version":1,"name":"LodPlayer","asset_manifest":"assets.json","startup_scene":"main.scene.json"}"#,
+        )
+        .unwrap();
+    }
+
+    fn part_project(root: &Path, assets: &str, objects: serde_json::Value) {
+        std::fs::write(root.join("assets.json"), assets.as_bytes()).unwrap();
+        std::fs::write(
+            root.join("main.scene.json"),
+            serde_json::to_vec(&serde_json::json!({"version": 1, "objects": objects})).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("project.voxy"),
+            br#"{"version":1,"name":"PartsPlayer","asset_manifest":"assets.json","startup_scene":"main.scene.json"}"#,
+        )
+        .unwrap();
+    }
+
+    fn start_project(root: &Path) -> Result<crate::runtime::StandaloneRuntime, String> {
+        let registry = crate::loader::build_player_registry().unwrap();
+        let project = crate::loader::LoadedPlayerProject::open(root, &registry)?;
+        crate::runtime::StandaloneRuntime::start(registry, project, false)
+    }
+
+    fn part_object(id: &str, parent: Option<&str>, node: u32) -> serde_json::Value {
+        serde_json::json!({
+            "id": id,
+            "parent": parent,
+            "name": id,
+            "active": true,
+            "translation": [0.0, 0.0, 0.0],
+            "rotation": [0.0, 0.0, 0.0, 1.0],
+            "scale": [1.0, 1.0, 1.0],
+            "components": {
+                "editor.model.v1": "mesh",
+                "editor.model-part.v1": {"node": node},
+            }
+        })
+    }
+
+    fn copy_project_files(source: &Path, target: &Path) {
+        std::fs::create_dir_all(target).unwrap();
+        for name in [
+            "base.glb",
+            "base.obj",
+            "proof.lod",
+            "model.vmodel",
+            "assets.json",
+            "project.voxy",
+            "main.scene.json",
+        ] {
+            let path = source.join(name);
+            if path.is_file() {
+                std::fs::copy(path, target.join(name)).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a real GPU adapter"]
+    fn a_hierarchy_container_does_not_rebuild_draw_slots_every_frame() {
+        let dir = TempDir::new("container-slots");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../voxy_editor/examples/scene3d/assembly.glb"),
+            dir.0.join("assembly.glb"),
+        )
+        .unwrap();
+        part_project(
+            &dir.0,
+            r#"{"version":1,"assets":[{"asset":"mesh","source":"assembly.glb"}]}"#,
+            serde_json::json!([
+                part_object("container", None, u32::MAX),
+                part_object("child", Some("container"), 2),
+            ]),
+        );
+        let mut runtime = start_project(&dir.0).unwrap();
+        let mut target = OffscreenRenderer::create_for_test(&mut runtime, [64, 64]).unwrap();
+        fog::tests::frame(&mut target, &mut runtime);
+        let slots = |target: &OffscreenRenderer| target.graphics().slots.as_ptr();
+        let transforms =
+            |target: &OffscreenRenderer| target.graphics().slots[0].transforms.as_ptr();
+        let before = (slots(&target), transforms(&target));
+        fog::tests::frame(&mut target, &mut runtime);
+        assert_eq!((slots(&target), transforms(&target)), before);
+    }
+
+    #[test]
+    #[ignore = "requires a real GPU adapter"]
+    fn a_mesh_particle_is_visible_in_the_frame() {
+        let dir = TempDir::new("mesh-particle");
+        let object = |id: &str, components: serde_json::Value| {
+            serde_json::json!({
+                "id": id, "parent": null, "name": id, "active": true,
+                "translation": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0],
+                "scale": [1.0, 1.0, 1.0], "components": components,
+            })
+        };
+        part_project(
+            &dir.0,
+            r#"{"version":1,"assets":[]}"#,
+            serde_json::json!([
+                object(
+                    "camera",
+                    serde_json::json!({"editor.camera.v1": {
+                        "legacy": false, "perspective": true, "target": [0.0, 0.0, 0.0],
+                        "distance": 4.0, "yaw": 0.0, "pitch": 0.0,
+                    }})
+                ),
+                // The overlay with particles exists only next to a HUD.
+                object(
+                    "hud",
+                    serde_json::json!({"game.ui-element.v1": {
+                        "origin": [0.0, 0.0], "size": [0.1, 0.1], "color": [0.0, 0.0, 1.0, 1.0],
+                        "layer": 0, "enabled": true, "action": null, "text": null,
+                    }})
+                ),
+                object(
+                    "spark",
+                    serde_json::json!({
+                        "game.particle-emitter-3d.v1": {
+                            "rate": 0.0, "lifetime": 10.0, "speed": 0.0, "gravity": 0.0,
+                            "size": 1.0, "initial_burst": 1, "color": [1.0, 0.0, 0.0, 1.0],
+                        },
+                        "game.particle-mesh-renderer-3d.v1": {
+                            "vertices": [[0.0, 0.6, 0.0], [-0.6, -0.4, 0.0], [0.6, -0.4, 0.0]],
+                            "triangles": [[0, 1, 2]],
+                        },
+                    })
+                ),
+            ]),
+        );
+        let mut runtime = start_project(&dir.0).unwrap();
+        let mut target = OffscreenRenderer::create_for_test(&mut runtime, [65, 65]).unwrap();
+        target.submit(&mut runtime, false).unwrap();
+        let png = target.png().unwrap();
+        let limits = voxy_presentation::overlay_image_limits();
+        let image = voxy_render::ImageAsset::decode(&png, limits).unwrap();
+        let pixel = |x: usize, y: usize| &image.rgba()[(y * 65 + x) * 4..][..3];
+        let [red, green, blue] = pixel(32, 32) else {
+            unreachable!()
+        };
+        assert!(
+            *red > 100 && *green < 30 && *blue < 30,
+            "{:?}",
+            pixel(32, 32)
+        );
+        assert!(pixel(60, 60)[0] < 30, "{:?}", pixel(60, 60));
+    }
+
+    #[test]
+    fn model_part_projects_validate_static_nodes_and_reject_unsupported_bases() {
+        let dir = TempDir::new("parts");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../voxy_editor/examples/scene3d/assembly.glb"),
+            dir.0.join("assembly.glb"),
+        )
+        .unwrap();
+        let assets = r#"{"version":1,"assets":[{"asset":"mesh","source":"assembly.glb"}]}"#;
+        part_project(
+            &dir.0,
+            assets,
+            serde_json::json!([
+                {"id": "whole", "parent": null, "name": "whole", "active": true,
+                 "translation": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0],
+                 "scale": [1.0, 1.0, 1.0], "components": {"editor.model.v1": "mesh"}},
+                part_object("direct", None, 1),
+                part_object("root-container", None, 0),
+                part_object("container", None, u32::MAX),
+                part_object("child", Some("container"), 2),
+            ]),
+        );
+        // Whole models, direct parts and expanded-hierarchy containers/children
+        // all validate; node 0 is a non-mesh root and node 1/2 are mesh nodes.
+        let runtime = start_project(&dir.0).expect("valid part project must start");
+        drop(runtime);
+
+        part_project(
+            &dir.0,
+            assets,
+            serde_json::json!([part_object("bad", None, 99)]),
+        );
+        let Err(error) = start_project(&dir.0) else {
+            panic!("invalid model part must reject");
+        };
+        assert!(error.contains("missing model part 99"), "{error}");
+
+        // Animated `.vmodel` bases require whole-model owners.
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/engine-status-2026-12-12/vmodel");
+        let skinned = TempDir::new("parts-skinned");
+        copy_project_files(&docs.join("skinned/project"), &skinned.0);
+        let mut scene: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(skinned.0.join("main.scene.json")).unwrap())
+                .unwrap();
+        scene["objects"][0]["components"]["editor.model-part.v1"] = serde_json::json!({"node": 0});
+        std::fs::write(
+            skinned.0.join("main.scene.json"),
+            serde_json::to_vec(&scene).unwrap(),
+        )
+        .unwrap();
+        let Err(error) = start_project(&skinned.0) else {
+            panic!("animated model part must reject");
+        };
+        assert!(
+            error.contains("animated models require a whole-model owner"),
+            "{error}"
+        );
+
+        // OBJ bases have no glTF node hierarchy.
+        let obj = TempDir::new("parts-obj");
+        copy_project_files(&docs.join("project"), &obj.0);
+        let mut scene: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(obj.0.join("main.scene.json")).unwrap()).unwrap();
+        scene["objects"][0]["components"]["editor.model-part.v1"] = serde_json::json!({"node": 0});
+        std::fs::write(
+            obj.0.join("main.scene.json"),
+            serde_json::to_vec(&scene).unwrap(),
+        )
+        .unwrap();
+        let Err(error) = start_project(&obj.0) else {
+            panic!("OBJ model part must reject");
+        };
+        assert!(
+            error.contains("model part selection requires a glTF hierarchy"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires a real GPU adapter"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one offscreen frame sequence checks selection, eviction, budget and recovery"
+    )]
+    fn offscreen_lod_selects_evicts_falls_back_and_recovers() {
+        let dir = TempDir::new("offscreen");
+        write_lod_project(&dir.0);
+        let registry = crate::loader::build_player_registry().unwrap();
+        let project = crate::loader::LoadedPlayerProject::open(&dir.0, &registry).unwrap();
+        let mut runtime =
+            crate::runtime::StandaloneRuntime::start(registry, project, false).unwrap();
+        let mut target = OffscreenRenderer::create_for_test(&mut runtime, VIEWPORT).unwrap();
+        let key = ("mesh".to_owned(), None);
+        let owner = runtime
+            .project
+            .loaded
+            .graph
+            .components::<String>()
+            .find_map(|(owner, id)| (id == "mesh").then_some(owner))
+            .unwrap();
+
+        // Primary camera is far (coarse), secondary is near (base); both
+        // views share one bundle and keep both requested levels resident.
+        target.submit(&mut runtime, false).unwrap();
+        let base_bytes;
+        {
+            let gfx = target.graphics();
+            assert_eq!(
+                gfx.lod_history
+                    .get(&(PRIMARY_VIEW, owner))
+                    .and_then(SceneLodHistory::previous),
+                Some(1)
+            );
+            assert_eq!(
+                gfx.lod_history
+                    .get(&(SECONDARY_VIEW, owner))
+                    .and_then(SceneLodHistory::previous),
+                Some(0)
+            );
+            let bundle = lod_bundle(&gfx.models[&key]);
+            assert!(bundle.has_certified_geometric_errors());
+            assert_eq!(bundle.level_count(), 2);
+            assert!(bundle.level(1).is_some());
+            base_bytes = bundle.level(0).unwrap().allocation_bytes();
+            assert_eq!(bundle.allocation_bytes(), base_bytes + COARSE_INDEX_BYTES);
+        }
+
+        // A budget that admits base geometry only rejects the optional level;
+        // the far view falls back to base without an error.
+        target.graphics_mut().geometry_budget = Some(base_bytes);
+        target.submit(&mut runtime, false).unwrap();
+        {
+            let gfx = target.graphics();
+            assert_eq!(
+                gfx.lod_history
+                    .get(&(PRIMARY_VIEW, owner))
+                    .and_then(SceneLodHistory::previous),
+                Some(0)
+            );
+            assert_eq!(
+                gfx.lod_history
+                    .get(&(SECONDARY_VIEW, owner))
+                    .and_then(SceneLodHistory::previous),
+                Some(0)
+            );
+            let bundle = lod_bundle(&gfx.models[&key]);
+            assert!(bundle.level(1).is_none());
+            assert_eq!(bundle.allocation_bytes(), base_bytes);
+        }
+
+        // Restoring the budget re-admits the far view, then moving the primary
+        // camera near evicts the unrequested coarse level again.
+        target.graphics_mut().geometry_budget = Some(DEFAULT_GEOMETRY_BUDGET_BYTES);
+        target.submit(&mut runtime, false).unwrap();
+        {
+            let gfx = target.graphics();
+            assert_eq!(
+                gfx.lod_history
+                    .get(&(PRIMARY_VIEW, owner))
+                    .and_then(SceneLodHistory::previous),
+                Some(1)
+            );
+            assert!(lod_bundle(&gfx.models[&key]).level(1).is_some());
+        }
+        runtime.zoom_camera(0.001);
+        target.submit(&mut runtime, false).unwrap();
+        {
+            let gfx = target.graphics();
+            assert_eq!(
+                gfx.lod_history
+                    .get(&(PRIMARY_VIEW, owner))
+                    .and_then(SceneLodHistory::previous),
+                Some(0)
+            );
+            assert_eq!(
+                gfx.lod_history
+                    .get(&(SECONDARY_VIEW, owner))
+                    .and_then(SceneLodHistory::previous),
+                Some(0)
+            );
+            let bundle = lod_bundle(&gfx.models[&key]);
+            assert!(bundle.level(1).is_none());
+            assert_eq!(bundle.allocation_bytes(), base_bytes);
+        }
+        runtime.zoom_camera(1000.0);
+        target.submit(&mut runtime, false).unwrap();
+        {
+            let gfx = target.graphics();
+            assert_eq!(
+                gfx.lod_history
+                    .get(&(PRIMARY_VIEW, owner))
+                    .and_then(SceneLodHistory::previous),
+                Some(1)
+            );
+            assert!(lod_bundle(&gfx.models[&key]).level(1).is_some());
+        }
+        let png = target.png().unwrap();
+        assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+    }
+
+    #[test]
+    #[ignore = "requires a real GPU adapter"]
+    fn offscreen_selected_model_parts_render_only_selected_nodes() {
+        // Reuses the checked-in part fixture package: whole certified static
+        // LOD instances (near/far), direct vmodel/raw GLB parts, an expanded
+        // hierarchy container with two children and an empty container.
+        let viewport = [960_u32, 540_u32];
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/engine-status-2026-12-12/vmodel/parts/browser-model-parts.vpak");
+        let registry = crate::loader::build_player_registry().unwrap();
+        let project = crate::loader::LoadedPlayerProject::open(&fixture, &registry).unwrap();
+        let mut runtime =
+            crate::runtime::StandaloneRuntime::start(registry, project, false).unwrap();
+        let mut target = OffscreenRenderer::create_for_test(&mut runtime, viewport).unwrap();
+        target.submit(&mut runtime, false).unwrap();
+        let png = target.png().unwrap();
+        let image = image::load_from_memory(&png).unwrap().to_rgba8();
+        let (width, height) = image.dimensions();
+        assert_eq!((width, height), (viewport[0], viewport[1]));
+        let pixels_per_unit = (height as f32 / 2.0) / (8.0 * 0.577_350_269_189_625_7);
+        let classify = |x: u32, y: u32| -> (u32, u32) {
+            let pixel = image.get_pixel(x, y).0;
+            let (r, g, b) = (
+                f32::from(pixel[0]),
+                f32::from(pixel[1]),
+                f32::from(pixel[2]),
+            );
+            (
+                u32::from(r >= 70.0 && r >= 1.4 * g && r >= 1.4 * b),
+                u32::from(g >= 70.0 && g >= 1.4 * r && g >= 1.4 * b),
+            )
+        };
+        let count = |center: [f32; 2], half_width: f32, half_height: f32| -> (u32, u32) {
+            let left =
+                ((width as f32 / 2.0) + (center[0] - half_width) * pixels_per_unit).max(0.0) as u32;
+            let right = ((width as f32 / 2.0) + (center[0] + half_width) * pixels_per_unit)
+                .min(width as f32 - 1.0) as u32;
+            let top = ((height as f32 / 2.0) - (center[1] + half_height) * pixels_per_unit).max(0.0)
+                as u32;
+            let bottom = ((height as f32 / 2.0) - (center[1] - half_height) * pixels_per_unit)
+                .min(height as f32 - 1.0) as u32;
+            let mut red = 0;
+            let mut green = 0;
+            for y in top..=bottom {
+                for x in left..=right {
+                    let (is_red, is_green) = classify(x, y);
+                    red += is_red;
+                    green += is_green;
+                }
+            }
+            (red, green)
+        };
+        // Direct node 2 (green) and raw GLB node 1 (red) must not leak the
+        // other node's color (whole-model rendering would show both).
+        let (red, green) = count([5.8, 0.9], 0.75, 0.75);
+        assert_eq!(red, 0, "part-direct leaked red: {red}");
+        assert!(green >= 60, "part-direct missing green: {green}");
+        let (red, green) = count([-5.8, -2.6], 0.75, 0.75);
+        assert!(red >= 60, "part-raw missing red: {red}");
+        assert_eq!(green, 0, "part-raw leaked green: {green}");
+        // Expanded-hierarchy container draws nothing; its children draw parts.
+        let (red, green) = count([-0.3, -3.2], 0.75, 0.75);
+        assert!(red >= 60, "hier-left missing red: {red}");
+        assert_eq!(green, 0, "hier-left leaked green: {green}");
+        let (red, green) = count([3.3, -3.2], 0.75, 0.75);
+        assert_eq!(red, 0, "hier-right leaked red: {red}");
+        assert!(green >= 60, "hier-right missing green: {green}");
+        let (red, green) = count([2.4, 2.4], 1.1, 0.6);
+        assert_eq!((red, green), (0, 0), "empty container drew geometry");
+        // Whole certified-LOD instances still render both nodes.
+        let (red, green) = count([-3.6, 1.2], 3.6, 2.0);
+        assert!(
+            red >= 100 && green >= 100,
+            "whole-near missing colors: {red}/{green}"
+        );
+        let (red, green) = count([5.8, 2.6], 0.65, 0.35);
+        assert!(
+            red >= 10 && green >= 10,
+            "whole-far missing colors: {red}/{green}"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires a real GPU adapter"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single Metal offscreen fixture checks whole and per-part textured LOD bindings"
+    )]
+    fn offscreen_textured_certified_lod_and_per_part_lod_keep_bindings() {
+        let viewport = [960_u32, 540_u32];
+        let render = |relative: &str| {
+            let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../docs/engine-status-2026-12-12/vmodel")
+                .join(relative);
+            let registry = crate::loader::build_player_registry().unwrap();
+            let project = crate::loader::LoadedPlayerProject::open(&fixture, &registry).unwrap();
+            let mut runtime =
+                crate::runtime::StandaloneRuntime::start(registry, project, false).unwrap();
+            let mut target = OffscreenRenderer::create_for_test(&mut runtime, viewport).unwrap();
+            target.submit(&mut runtime, false).unwrap();
+            let png = target.png().unwrap();
+            let image = image::load_from_memory(&png).unwrap().to_rgba8();
+            let gfx = target.graphics();
+            let mut histories: Vec<_> = gfx
+                .lod_history
+                .values()
+                .map(voxy_render::SceneLodHistory::previous)
+                .collect();
+            histories.sort();
+            let mut models: Vec<_> = gfx
+                .models
+                .iter()
+                .map(|(key, model)| {
+                    let (lod, coarse) = match model.parts.first().map(|part| &part.geometry) {
+                        Some(super::lod::UploadedGeometry::Lod { bundle, .. }) => {
+                            (true, bundle.level(1).is_some())
+                        }
+                        _ => (false, false),
+                    };
+                    (key.0.clone(), key.1, lod, coarse)
+                })
+                .collect();
+            models.sort();
+            (image, histories, models)
+        };
+        let count = |image: &image::RgbaImage,
+                     center: [f32; 2],
+                     half_width: f32,
+                     half_height: f32|
+         -> (u32, u32) {
+            let (width, height) = image.dimensions();
+            let pixels_per_unit = (height as f32 / 2.0) / (8.0 * 0.577_350_269_189_625_7);
+            let left =
+                ((width as f32 / 2.0) + (center[0] - half_width) * pixels_per_unit).max(0.0) as u32;
+            let right = ((width as f32 / 2.0) + (center[0] + half_width) * pixels_per_unit)
+                .min(width as f32 - 1.0) as u32;
+            let top = ((height as f32 / 2.0) - (center[1] + half_height) * pixels_per_unit).max(0.0)
+                as u32;
+            let bottom = ((height as f32 / 2.0) - (center[1] - half_height) * pixels_per_unit)
+                .min(height as f32 - 1.0) as u32;
+            let mut red = 0;
+            let mut green = 0;
+            for y in top..=bottom {
+                for x in left..=right {
+                    let pixel = image.get_pixel(x, y).0;
+                    let (r, g, b) = (
+                        f32::from(pixel[0]),
+                        f32::from(pixel[1]),
+                        f32::from(pixel[2]),
+                    );
+                    red += u32::from(r >= 70.0 && r >= 1.4 * g && r >= 1.4 * b);
+                    green += u32::from(g >= 70.0 && g >= 1.4 * r && g >= 1.4 * b);
+                }
+            }
+            (red, green)
+        };
+        // Textured certified fixtures: embedded GLB texture (auto whole binding)
+        // and explicit OBJ recipe texture keep left-red/right-green on base and
+        // coarse levels alike.
+        let (image, histories, _) = render("textured/browser-textured-vmodel.vpak");
+        assert_eq!(
+            histories,
+            vec![Some(0), Some(0), Some(1), Some(1)],
+            "textured LOD selections"
+        );
+        for (name, _center, half_red, half_green, minimum) in [
+            ("gltf-near", [-3.6, 0.5], [-4.6, 0.5], [-2.6, 0.5], 300),
+            ("obj-near", [3.6, 0.5], [2.6, 0.5], [4.6, 0.5], 300),
+            ("gltf-far", [-5.0, -3.6], [-5.125, -3.6], [-4.875, -3.6], 20),
+            ("obj-far", [5.0, -3.6], [4.875, -3.6], [5.125, -3.6], 20),
+        ] {
+            let (half_width, half_height) = if minimum > 100 {
+                (0.8, 1.8)
+            } else {
+                (0.1, 0.18)
+            };
+            let (red, green) = count(&image, half_red, half_width, half_height);
+            assert!(red >= minimum, "{name} left red: {red}");
+            assert_eq!(green, 0, "{name} left leaked green: {green}");
+            let (red, green) = count(&image, half_green, half_width, half_height);
+            assert!(green >= minimum, "{name} right green: {green}");
+            assert_eq!(red, 0, "{name} right leaked red: {red}");
+        }
+        // Per-part static LOD: near part keeps LOD0 (coarse evicted, separate
+        // bundle), far part streams LOD1; raw-GLB part stays base geometry.
+        let (image, histories, models) = render("parts-lod/browser-parts-lod.vpak");
+        assert_eq!(histories, vec![Some(0), Some(1)], "per-part LOD selections");
+        assert_eq!(
+            models,
+            vec![
+                ("mesh".into(), Some(1), true, true),
+                ("mesh".into(), Some(2), true, false),
+                ("raw".into(), Some(2), false, false),
+            ]
+        );
+        let (red, green) = count(&image, [3.6, 0.5], 2.0, 2.0);
+        assert_eq!(red, 0, "part-near leaked red: {red}");
+        assert!(green >= 200, "part-near missing green: {green}");
+        let (red, green) = count(&image, [-3.6, 0.5], 2.0, 2.0);
+        assert_eq!(red, 0, "part-fallback leaked red: {red}");
+        assert!(green >= 200, "part-fallback missing green: {green}");
+        let (red, green) = count(&image, [-5.5, -3.7], 0.4, 0.4);
+        assert!(red >= 20, "part-far missing red: {red}");
+        assert_eq!(green, 0, "part-far leaked green: {green}");
+    }
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+    use voxy_gameplay::{append_focus_ring, control_overlay_rects};
+
+    fn checkbox(checked: bool) -> UiControl {
+        UiControl::checkbox(checked)
+    }
+
+    #[test]
+    fn control_overlays_draw_checked_box_and_slider_knob() {
+        let mut rects = Vec::new();
+        rects.extend(control_overlay_rects(
+            checkbox(true),
+            (1.0, true),
+            [0.0, 0.0, 100.0, 40.0],
+            true,
+        ));
+        assert_eq!(rects.len(), 1);
+        assert!(rects[0].0[0] > 0.0 && rects[0].0[2] < 100.0);
+
+        rects.clear();
+        let slider = UiControl::slider(5.0, 0.0, 10.0, 0.0).unwrap();
+        rects.extend(control_overlay_rects(
+            slider,
+            (5.0, false),
+            [0.0, 0.0, 200.0, 40.0],
+            true,
+        ));
+        assert_eq!(rects.len(), 2);
+        assert!((rects[0].0[0] - 0.0).abs() < f32::EPSILON);
+        assert!((rects[0].0[2] - 100.0).abs() < f32::EPSILON);
+        assert!((rects[1].0[0] - 91.0).abs() < f32::EPSILON);
+        assert!((rects[1].0[2] - 18.0).abs() < f32::EPSILON);
+
+        rects.clear();
+        rects.extend(control_overlay_rects(
+            checkbox(false),
+            (0.0, false),
+            [0.0, 0.0, 100.0, 40.0],
+            false,
+        ));
+        assert_eq!(rects.len(), 1);
+        assert!(rects[0].1[3] < 0.35);
+    }
+
+    #[test]
+    fn slider_direction_moves_native_overlay_fill_and_knob() {
+        let mut rects = Vec::new();
+        let rtl = UiControl::slider(2.5, 0.0, 10.0, 0.0)
+            .unwrap()
+            .with_direction(voxy_gameplay::UiControlDirection::RightToLeft);
+        rects.extend(control_overlay_rects(
+            rtl,
+            (2.5, false),
+            [0.0, 0.0, 200.0, 40.0],
+            true,
+        ));
+        assert_eq!(rects.len(), 2);
+        assert!((rects[0].0[0] - 150.0).abs() < f32::EPSILON);
+        assert!((rects[0].0[2] - 50.0).abs() < f32::EPSILON);
+        assert!((rects[1].0[0] - 141.0).abs() < f32::EPSILON);
+
+        rects.clear();
+        let btt = UiControl::slider(2.5, 0.0, 10.0, 0.0)
+            .unwrap()
+            .with_direction(voxy_gameplay::UiControlDirection::BottomToTop);
+        rects.extend(control_overlay_rects(
+            btt,
+            (2.5, false),
+            [0.0, 0.0, 40.0, 200.0],
+            true,
+        ));
+        assert_eq!(rects.len(), 2);
+        assert!((rects[0].0[0] - 16.0).abs() < f32::EPSILON);
+        assert!((rects[0].0[1] - 150.0).abs() < f32::EPSILON);
+        assert!((rects[0].0[3] - 50.0).abs() < f32::EPSILON);
+        assert!((rects[1].0[1] - 141.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn focus_ring_emits_four_border_rects() {
+        let mut rects = Vec::new();
+        append_focus_ring(&mut rects, [10.0, 20.0, 100.0, 40.0]);
+        assert_eq!(rects.len(), 4);
+        assert_eq!(rects[0].0, [10.0, 20.0, 100.0, 2.0]);
+        assert_eq!(rects[1].0, [10.0, 58.0, 100.0, 2.0]);
+        assert_eq!(rects[2].0, [10.0, 22.0, 2.0, 36.0]);
+        assert_eq!(rects[3].0, [108.0, 22.0, 2.0, 36.0]);
+        rects.clear();
+        append_focus_ring(&mut rects, [0.0, 0.0, 0.0, 10.0]);
+        assert!(rects.is_empty());
+    }
+    #[test]
+    fn tooltip_rect_clamps_inside_the_viewport() {
+        let mut scene = voxy_scene::SceneGraph::new(1);
+        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        let tooltip = voxy_gameplay::UiTooltipView {
+            owner,
+            text: "Open settings".into(),
+            font: "interface".into(),
+            anchor: [90.0, 90.0, 10.0, 10.0],
+        };
+        let font = crate::runtime::load_controls_font().unwrap();
+        let (snapshot, label) = tooltip.prepare([100., 100.], &font).unwrap().unwrap();
+        let plate = &snapshot.elements[0];
+        assert!(plate.descriptor.color[3] > 0.9);
+        let rect = plate.rect;
+        for glyph in label.run.glyphs() {
+            for axis in 0..2 {
+                let start = label.origin[axis] + glyph.origin[axis];
+                let end = start + glyph.region.size[axis] as f32;
+                assert!(start >= rect[axis] + 4. && end <= rect[axis] + rect[axis + 2] - 4.);
+            }
+        }
+        assert!(rect[0] + rect[2] <= 100.0);
+        assert!(rect[1] + rect[3] <= 100.0);
+        assert!(rect[2] > 0.0 && rect[3] > 0.0);
+        assert!(
+            rect[1] + rect[3] < tooltip.anchor[1],
+            "bottom tip covers its button"
+        );
+    }
+    #[test]
+    fn tooltip_shrinking_to_one_pixel_hides_the_overlay() {
+        let mut scene = voxy_scene::SceneGraph::new(1);
+        let tooltip = voxy_gameplay::UiTooltipView {
+            owner: scene.spawn(None, voxy_scene::Transform::default()).unwrap(),
+            text: "Restart".into(),
+            font: "interface".into(),
+            anchor: [0., 0., 1., 1.],
+        };
+        let font = crate::runtime::load_controls_font().unwrap();
+        for size in [[1., 1.], [39., 1280.], [800., 2.], [f32::NAN, 30.]] {
+            assert!(tooltip.prepare(size, &font).unwrap().is_none());
+        }
+    }
+    #[test]
+    fn animated_model_cpu_poses_differ_between_times() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../voxy_render/examples/assets/fox/Fox.glb");
+        let raw = std::fs::read(path).unwrap();
+        let asset = ModelAsset::parse_animated(
+            &raw,
+            &[],
+            voxy_model::ModelLimits {
+                bytes: 32 * 1024 * 1024,
+                vertices: 65_536,
+                indices: 196_608,
+                keys: 65_536,
+            },
+        )
+        .unwrap();
+        let first = asset.sample_pose(Some(0), 0.0).unwrap();
+        let second = asset.sample_pose(Some(0), 0.5).unwrap();
+        let first_meshes = asset.scene_meshes(&first).unwrap();
+        let second_meshes = asset.scene_meshes(&second).unwrap();
+        assert_eq!(first_meshes.len(), second_meshes.len());
+        assert!(first_meshes.iter().zip(&second_meshes).any(|(a, b)| {
+            a.vertices()
+                .iter()
+                .zip(b.vertices())
+                .any(|(a, b)| a.position != b.position)
+        }));
+    }
+}

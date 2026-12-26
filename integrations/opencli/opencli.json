@@ -1,0 +1,4383 @@
+{
+  "opencli": "1.0.0-alpha.16",
+  "info": {
+    "title": "Voxy Agent-First Engine & Editor OpenCLI",
+    "version": "0.1.0",
+    "description": "Deterministic JSON-first CLI, Code Mode runner (TypeScript/JS + Rush), live editor controller, and MCP server for Voxy.",
+    "binary": "voxy"
+  },
+  "conventions": {
+    "groupOptions": false,
+    "optionArgumentSeparator": " "
+  },
+  "options": [
+    {
+      "name": "compact",
+      "aliases": [
+        "no-compact"
+      ],
+      "description": "Emit single-line compact JSON output",
+      "required": false,
+      "arity": {
+        "min": 0,
+        "max": 1
+      },
+      "acceptedTypes": [
+        "boolean"
+      ]
+    },
+    {
+      "name": "project",
+      "aliases": [
+        "p"
+      ],
+      "description": "Optional path to project.voxy or project root directory",
+      "required": false,
+      "arity": {
+        "min": 1,
+        "max": 1
+      },
+      "acceptedTypes": [
+        "string"
+      ]
+    },
+    {
+      "name": "help",
+      "aliases": [
+        "no-help"
+      ],
+      "description": "Print CLI usage summary",
+      "required": false,
+      "arity": {
+        "min": 0,
+        "max": 1
+      },
+      "acceptedTypes": [
+        "boolean"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "name": "spec",
+      "description": "Emit the OpenCLI 1.0.0-alpha.16 specification document",
+      "options": [
+        {
+          "name": "output",
+          "aliases": [
+            "o"
+          ],
+          "description": "Optional file path to write opencli.json",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "compact",
+          "aliases": [
+            "no-compact"
+          ],
+          "description": "Emit compact single-line JSON",
+          "required": false,
+          "arity": {
+            "min": 0,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "boolean"
+          ]
+        }
+      ],
+      "examples": [
+        "voxy spec -o integrations/opencli/opencli.json"
+      ],
+      "exitCodes": {
+        "0": "Success",
+        "1": "Tool, validation, or runtime execution error",
+        "2": "Invalid CLI arguments"
+      }
+    },
+    {
+      "name": "tools",
+      "aliases": [
+        "search"
+      ],
+      "description": "Progressive discovery over Voxy MCP tools, resources, TypeScript .d.ts SDK, and Rush guide",
+      "options": [
+        {
+          "name": "domain",
+          "aliases": [
+            "d"
+          ],
+          "description": "Filter by domain (project, assets, scene, prefabs, play, ui, world, package, render)",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "dts",
+          "aliases": [
+            "no-dts"
+          ],
+          "description": "Include compact TypeScript .d.ts SDK declarations",
+          "required": false,
+          "arity": {
+            "min": 0,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "boolean"
+          ]
+        },
+        {
+          "name": "rush",
+          "aliases": [
+            "no-rush"
+          ],
+          "description": "Include embedded Rush host SDK reference",
+          "required": false,
+          "arity": {
+            "min": 0,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "boolean"
+          ]
+        },
+        {
+          "name": "schemas",
+          "aliases": [
+            "no-schemas"
+          ],
+          "description": "Include full JSON input/output schemas",
+          "required": false,
+          "arity": {
+            "min": 0,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "boolean"
+          ]
+        },
+        {
+          "name": "read-only",
+          "aliases": [
+            "no-read-only"
+          ],
+          "description": "Return only read-only tools",
+          "required": false,
+          "arity": {
+            "min": 0,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "boolean"
+          ]
+        },
+        {
+          "name": "limit",
+          "description": "Maximum tools returned (1..=100)",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "integer"
+          ]
+        }
+      ],
+      "arguments": [
+        {
+          "name": "query",
+          "description": "Optional keyword filter",
+          "required": false,
+          "ordinal": 0,
+          "arity": {
+            "min": 0,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        }
+      ],
+      "examples": [
+        "voxy tools scene --dts",
+        "voxy tools --domain ui --schemas"
+      ],
+      "exitCodes": {
+        "0": "Success",
+        "1": "Tool, validation, or runtime execution error",
+        "2": "Invalid CLI arguments"
+      }
+    },
+    {
+      "name": "call",
+      "description": "Invoke any Voxy Engine MCP tool in-process with JSON or --set arguments",
+      "options": [
+        {
+          "name": "project",
+          "aliases": [
+            "p"
+          ],
+          "description": "Path to project.voxy or project root directory",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "args",
+          "aliases": [
+            "a"
+          ],
+          "description": "Inline JSON object of tool arguments",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "args-file",
+          "description": "Path to JSON file containing tool arguments",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "set",
+          "aliases": [
+            "s"
+          ],
+          "description": "Repeatable dot-path assignment key.sub=value (supports @file, @json:file, @base64:file)",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "output",
+          "aliases": [
+            "o"
+          ],
+          "description": "Save first returned image/binary attachment to disk",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        }
+      ],
+      "arguments": [
+        {
+          "name": "tool",
+          "description": "Registered MCP tool name (e.g. scene_get, viewport_render_offscreen)",
+          "required": true,
+          "ordinal": 0,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        }
+      ],
+      "examples": [
+        "voxy call project_validate --project examples_project",
+        "voxy call scene_ui_inspect --project examples/reference-3d-action --set query.node_id=hud-advance-btn"
+      ],
+      "exitCodes": {
+        "0": "Success",
+        "1": "Tool, validation, or runtime execution error",
+        "2": "Invalid CLI arguments"
+      }
+    },
+    {
+      "name": "codemode",
+      "aliases": [
+        "exec"
+      ],
+      "description": "Run a sandboxed Code Mode script (async TypeScript/JS or Rush) chaining multiple Voxy tools",
+      "options": [
+        {
+          "name": "eval",
+          "aliases": [
+            "e"
+          ],
+          "description": "Inline TypeScript/JS or Rush script body",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "file",
+          "aliases": [
+            "f"
+          ],
+          "description": "Path to .ts, .js, or .r script file",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "lang",
+          "description": "Script language",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ],
+          "choices": [
+            {
+              "value": "auto"
+            },
+            {
+              "value": "typescript"
+            },
+            {
+              "value": "javascript"
+            },
+            {
+              "value": "rush"
+            }
+          ]
+        },
+        {
+          "name": "project",
+          "aliases": [
+            "p"
+          ],
+          "description": "Initial project.voxy or project root directory",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "input",
+          "aliases": [
+            "i"
+          ],
+          "description": "JSON object exposed as `input` inside the sandbox",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "read-only",
+          "aliases": [
+            "no-read-only"
+          ],
+          "description": "Block all mutating tools and stash writes",
+          "required": false,
+          "arity": {
+            "min": 0,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "boolean"
+          ]
+        },
+        {
+          "name": "timeout-ms",
+          "description": "Execution wall-clock timeout in milliseconds",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "integer"
+          ]
+        },
+        {
+          "name": "max-calls",
+          "description": "Maximum backend tool calls allowed",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "integer"
+          ]
+        },
+        {
+          "name": "output",
+          "aliases": [
+            "o"
+          ],
+          "description": "Write first forwarded image attachment to disk",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        }
+      ],
+      "examples": [
+        "voxy codemode --project examples/reference-3d-action --read-only -e 'const ui = await tools.scene_ui_inspect(); return ui.nodes.map(node => node.id);'",
+        "voxy codemode --project p --lang rush -e 'let info = mcp_call(\"project_info\", \"{}\"); { ok: true, info }'"
+      ],
+      "exitCodes": {
+        "0": "Success",
+        "1": "Tool, validation, or runtime execution error",
+        "2": "Invalid CLI arguments"
+      }
+    },
+    {
+      "name": "check",
+      "description": "Auto-detect and validate a Voxy project, .scene.json, .voxypkg, 3D model, or .r Rush script",
+      "arguments": [
+        {
+          "name": "target",
+          "description": "Path to project directory, project.voxy, .scene.json, .voxypkg, .gltf/.glb/.obj, or .r",
+          "required": true,
+          "ordinal": 0,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        }
+      ],
+      "examples": [
+        "voxy check project.voxy"
+      ],
+      "exitCodes": {
+        "0": "Success",
+        "1": "Tool, validation, or runtime execution error",
+        "2": "Invalid CLI arguments"
+      }
+    },
+    {
+      "name": "export",
+      "description": "Export a validated .voxypkg game package or render an offscreen Metal PNG from a project",
+      "options": [
+        {
+          "name": "output",
+          "aliases": [
+            "o"
+          ],
+          "description": "Output path ending in .voxypkg or .png",
+          "required": true,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "scene",
+          "description": "Optional project-relative scene path to open before PNG render",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "width",
+          "description": "Viewport width for .png export (64..=2048)",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "integer"
+          ]
+        },
+        {
+          "name": "height",
+          "description": "Viewport height for .png export (64..=2048)",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "integer"
+          ]
+        }
+      ],
+      "arguments": [
+        {
+          "name": "project",
+          "description": "Path to project.voxy or project root",
+          "required": true,
+          "ordinal": 0,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        }
+      ],
+      "examples": [
+        "voxy export my_game -o dist/my_game.voxypkg",
+        "voxy export my_game -o dist/shot.png --width 1280 --height 720"
+      ],
+      "exitCodes": {
+        "0": "Success",
+        "1": "Tool, validation, or runtime execution error",
+        "2": "Invalid CLI arguments"
+      }
+    },
+    {
+      "name": "play",
+      "description": "Run deterministic HeadlessGame simulation ticks and inspect state + frame attribution",
+      "options": [
+        {
+          "name": "ticks",
+          "description": "Number of fixed 60 Hz simulation ticks to step (default: 60)",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "integer"
+          ]
+        },
+        {
+          "name": "scene",
+          "description": "Optional project-relative scene path",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "key",
+          "description": "Optional keyboard KeyCode to hold during stepping (e.g. KeyW)",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        }
+      ],
+      "arguments": [
+        {
+          "name": "project",
+          "description": "Path to project.voxy or project root",
+          "required": true,
+          "ordinal": 0,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        }
+      ],
+      "examples": [
+        "voxy play my_game --ticks 120 --key KeyD"
+      ],
+      "exitCodes": {
+        "0": "Success",
+        "1": "Tool, validation, or runtime execution error",
+        "2": "Invalid CLI arguments"
+      }
+    },
+    {
+      "name": "editor",
+      "description": "Inspect, command, and capture a running live voxy_editor window",
+      "options": [
+        {
+          "name": "project",
+          "aliases": [
+            "p"
+          ],
+          "description": "Project directory or project.voxy",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "live-dir",
+          "description": "Explicit live bridge directory",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "output",
+          "aliases": [
+            "o"
+          ],
+          "description": "PNG file path for `editor capture`",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "width",
+          "description": "Capture width override",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "integer"
+          ]
+        },
+        {
+          "name": "height",
+          "description": "Capture height override",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "integer"
+          ]
+        },
+        {
+          "name": "json",
+          "description": "Raw LiveCommandPayload JSON for `editor command`",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        }
+      ],
+      "arguments": [
+        {
+          "name": "subcommand",
+          "description": "Action: status | navigation | capture | select | focus | reload | save | apply-prefab | profiler | undo | redo | play | command",
+          "required": true,
+          "ordinal": 0,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "rest",
+          "description": "Optional object IDs or play state (on|off)",
+          "required": false,
+          "ordinal": 1,
+          "arity": {
+            "min": 0,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        }
+      ],
+      "examples": [
+        "voxy editor status --project my_game",
+        "voxy editor navigation --project my_game",
+        "voxy editor capture --project my_game -o live.png",
+        "voxy editor select hero_1 --project my_game"
+      ],
+      "exitCodes": {
+        "0": "Success",
+        "1": "Tool, validation, or runtime execution error",
+        "2": "Invalid CLI arguments"
+      }
+    },
+    {
+      "name": "mcp",
+      "description": "Start the Voxy Engine MCP server (stdio or loopback Streamable HTTP, full or --codemode)",
+      "options": [
+        {
+          "name": "codemode",
+          "aliases": [
+            "no-codemode"
+          ],
+          "description": "Expose compact 2-tool Code Mode surface (voxy_code_search + voxy_code_execute)",
+          "required": false,
+          "arity": {
+            "min": 0,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "boolean"
+          ]
+        },
+        {
+          "name": "http",
+          "description": "Bind loopback Streamable HTTP address (127.0.0.1:port)",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        },
+        {
+          "name": "http-port",
+          "description": "Bind loopback Streamable HTTP on 127.0.0.1:<port>",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "integer"
+          ]
+        },
+        {
+          "name": "page-size",
+          "description": "Pagination page size",
+          "required": false,
+          "arity": {
+            "min": 1,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "integer"
+          ]
+        }
+      ],
+      "arguments": [
+        {
+          "name": "project",
+          "description": "Optional initial project.voxy",
+          "required": false,
+          "ordinal": 0,
+          "arity": {
+            "min": 0,
+            "max": 1
+          },
+          "acceptedTypes": [
+            "string"
+          ]
+        }
+      ],
+      "examples": [
+        "voxy mcp --codemode",
+        "voxy mcp my_game/project.voxy --codemode --http-port 8787"
+      ],
+      "exitCodes": {
+        "0": "Success",
+        "1": "Tool, validation, or runtime execution error",
+        "2": "Invalid CLI arguments"
+      },
+      "interactive": true
+    },
+    {
+      "name": "rpc",
+      "description": "Schema-typed domain commands generated 1:1 from Voxy MCP ToolDef schemas",
+      "commands": [
+        {
+          "name": "assets",
+          "description": "Generated assets MCP tool wrappers",
+          "commands": [
+            {
+              "name": "asset-import-settings-get",
+              "aliases": [
+                "asset_import_settings_get"
+              ],
+              "description": "Read persistent .import.json sidecar settings for a 3D model or WAV audio asset. Model controls report whether geometry and base color texture settings are editable, the model's material keys (controls.materials) and the per-material override limit (controls.material_limit). Per-material overrides live in settings.materials keyed by material key.",
+              "options": [
+                {
+                  "name": "asset",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "asset"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call asset_import_settings_get"
+              ],
+              "metadata": {
+                "domain": "assets",
+                "idempotentHint": true,
+                "mcpTool": "asset_import_settings_get",
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "asset-import-settings-set",
+              "aliases": [
+                "asset_import_settings_set"
+              ],
+              "description": "Patch model import settings or write a WAV recipe. Textured animated models allow texture_linear, texture_mips, texture_wrap and texture_anisotropy. Per-material overrides are patched through settings.materials as a JSON map keyed by a key from controls.materials (e.g. {\"materials\":{\"bark\":{\"texture_wrap\":\"mirror\",\"texture_anisotropy\":4}}}); null removes an entry or override field, unset fields inherit model-wide values and at most 32 material entries are stored. Only static models without certified LOD allow geometry changes. Unchanged, unknown-material or unsupported model edits fail.",
+              "options": [
+                {
+                  "name": "asset",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "asset"
+                  }
+                },
+                {
+                  "name": "settings",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "settings"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call asset_import_settings_set"
+              ],
+              "metadata": {
+                "domain": "assets",
+                "idempotentHint": false,
+                "mcpTool": "asset_import_settings_set",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "asset-inspect",
+              "aliases": [
+                "asset_inspect"
+              ],
+              "description": "Inspect detailed metadata, BLAKE3 digest, and imported model/scene structure for a project asset.",
+              "options": [
+                {
+                  "name": "asset",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "asset"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call asset_inspect"
+              ],
+              "metadata": {
+                "domain": "assets",
+                "idempotentHint": true,
+                "mcpTool": "asset_inspect",
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "asset-list",
+              "aliases": [
+                "asset_list"
+              ],
+              "description": "List all assets registered in the active project manifest with size, kind, and BLAKE3 digest.",
+              "examples": [
+                "voxy call asset_list"
+              ],
+              "metadata": {
+                "domain": "assets",
+                "idempotentHint": true,
+                "mcpTool": "asset_list",
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "asset-register",
+              "aliases": [
+                "asset_register"
+              ],
+              "description": "Bind or update a project-relative source file in assets.json and reload the active project.",
+              "options": [
+                {
+                  "name": "asset",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "asset"
+                  }
+                },
+                {
+                  "name": "replace",
+                  "aliases": [
+                    "no-replace"
+                  ],
+                  "required": false,
+                  "arity": {
+                    "min": 0,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "boolean"
+                  ],
+                  "metadata": {
+                    "default": true,
+                    "jsonField": "replace"
+                  }
+                },
+                {
+                  "name": "source",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "source"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call asset_register"
+              ],
+              "metadata": {
+                "domain": "assets",
+                "idempotentHint": false,
+                "mcpTool": "asset_register",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "asset-remove",
+              "aliases": [
+                "asset_remove"
+              ],
+              "description": "Remove an asset ID from assets.json and reload the active project.",
+              "options": [
+                {
+                  "name": "asset",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "asset"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call asset_remove"
+              ],
+              "metadata": {
+                "domain": "assets",
+                "idempotentHint": false,
+                "mcpTool": "asset_remove",
+                "readOnlyHint": false
+              }
+            }
+          ]
+        },
+        {
+          "name": "client",
+          "description": "Generated client MCP tool wrappers",
+          "commands": [
+            {
+              "name": "animation-state-machine-add-state",
+              "aliases": [
+                "animation_state_machine_add_state"
+              ],
+              "description": "Add one state to a saved state-machine asset, auto-place it, validate and persist atomically.",
+              "options": [
+                {
+                  "name": "name",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "name"
+                  }
+                },
+                {
+                  "name": "node",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "jsonField": "node"
+                  }
+                },
+                {
+                  "name": "path",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "path"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call animation_state_machine_add_state"
+              ],
+              "metadata": {
+                "domain": "client",
+                "idempotentHint": false,
+                "mcpTool": "animation_state_machine_add_state",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "animation-state-machine-add-transition",
+              "aliases": [
+                "animation_state_machine_add_transition"
+              ],
+              "description": "Append one authored transition to a saved state-machine asset, validate and persist atomically.",
+              "options": [
+                {
+                  "name": "path",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "path"
+                  }
+                },
+                {
+                  "name": "transition",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "transition"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call animation_state_machine_add_transition"
+              ],
+              "metadata": {
+                "domain": "client",
+                "idempotentHint": false,
+                "mcpTool": "animation_state_machine_add_transition",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "animation-state-machine-graph-svg",
+              "aliases": [
+                "animation_state_machine_graph_svg"
+              ],
+              "description": "Render a saved state-machine graph (states, positions and directed transitions) as SVG for preview.",
+              "options": [
+                {
+                  "name": "out",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "out"
+                  }
+                },
+                {
+                  "name": "path",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "path"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call animation_state_machine_graph_svg"
+              ],
+              "metadata": {
+                "domain": "client",
+                "idempotentHint": true,
+                "mcpTool": "animation_state_machine_graph_svg",
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "animation-state-machine-layout",
+              "aliases": [
+                "animation_state_machine_layout"
+              ],
+              "description": "Assign stable editor graph positions to states that have none and return the updated document JSON.",
+              "options": [
+                {
+                  "name": "document",
+                  "description": "StateMachineDocument JSON text",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "document"
+                  }
+                },
+                {
+                  "name": "mode",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "choices": [
+                    {
+                      "value": "grid"
+                    },
+                    {
+                      "value": "layered"
+                    }
+                  ],
+                  "metadata": {
+                    "jsonField": "mode"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call animation_state_machine_layout"
+              ],
+              "metadata": {
+                "domain": "client",
+                "idempotentHint": true,
+                "mcpTool": "animation_state_machine_layout",
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "animation-state-machine-load",
+              "aliases": [
+                "animation_state_machine_load"
+              ],
+              "description": "Load and validate a state-machine JSON asset from the open project.",
+              "options": [
+                {
+                  "name": "parameters",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "parameters"
+                  }
+                },
+                {
+                  "name": "path",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "path"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call animation_state_machine_load"
+              ],
+              "metadata": {
+                "domain": "client",
+                "idempotentHint": false,
+                "mcpTool": "animation_state_machine_load",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "animation-state-machine-remove-state",
+              "aliases": [
+                "animation_state_machine_remove_state"
+              ],
+              "description": "Remove an unreferenced state from a saved state-machine asset and persist atomically.",
+              "options": [
+                {
+                  "name": "path",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "path"
+                  }
+                },
+                {
+                  "name": "state",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "state"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call animation_state_machine_remove_state"
+              ],
+              "metadata": {
+                "domain": "client",
+                "idempotentHint": false,
+                "mcpTool": "animation_state_machine_remove_state",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "animation-state-machine-remove-transition",
+              "aliases": [
+                "animation_state_machine_remove_transition"
+              ],
+              "description": "Remove a transition by zero-based index from a saved state-machine asset.",
+              "options": [
+                {
+                  "name": "index",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "jsonField": "index"
+                  }
+                },
+                {
+                  "name": "path",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "path"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call animation_state_machine_remove_transition"
+              ],
+              "metadata": {
+                "domain": "client",
+                "idempotentHint": false,
+                "mcpTool": "animation_state_machine_remove_transition",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "animation-state-machine-rename-state",
+              "aliases": [
+                "animation_state_machine_rename_state"
+              ],
+              "description": "Rename a state in a saved state-machine asset while keeping transition indices valid.",
+              "options": [
+                {
+                  "name": "name",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "name"
+                  }
+                },
+                {
+                  "name": "path",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "path"
+                  }
+                },
+                {
+                  "name": "state",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "state"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call animation_state_machine_rename_state"
+              ],
+              "metadata": {
+                "domain": "client",
+                "idempotentHint": false,
+                "mcpTool": "animation_state_machine_rename_state",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "animation-state-machine-save",
+              "aliases": [
+                "animation_state_machine_save"
+              ],
+              "description": "Validate and atomically save an authored JSON state machine into the open project.",
+              "options": [
+                {
+                  "name": "document",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "document"
+                  }
+                },
+                {
+                  "name": "parameters",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "parameters"
+                  }
+                },
+                {
+                  "name": "path",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "path"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call animation_state_machine_save"
+              ],
+              "metadata": {
+                "domain": "client",
+                "idempotentHint": false,
+                "mcpTool": "animation_state_machine_save",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "animation-state-machine-set-entry",
+              "aliases": [
+                "animation_state_machine_set_entry"
+              ],
+              "description": "Set the entry state by name in a saved state-machine asset and persist atomically.",
+              "options": [
+                {
+                  "name": "path",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "path"
+                  }
+                },
+                {
+                  "name": "state",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "state"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call animation_state_machine_set_entry"
+              ],
+              "metadata": {
+                "domain": "client",
+                "idempotentHint": false,
+                "mcpTool": "animation_state_machine_set_entry",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "animation-state-machine-set-position",
+              "aliases": [
+                "animation_state_machine_set_position"
+              ],
+              "description": "Set one state's editor position in a saved state-machine asset and atomically persist it.",
+              "options": [
+                {
+                  "name": "path",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "path"
+                  }
+                },
+                {
+                  "name": "state",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "state"
+                  }
+                },
+                {
+                  "name": "x",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "number"
+                  ],
+                  "metadata": {
+                    "jsonField": "x"
+                  }
+                },
+                {
+                  "name": "y",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "number"
+                  ],
+                  "metadata": {
+                    "jsonField": "y"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call animation_state_machine_set_position"
+              ],
+              "metadata": {
+                "domain": "client",
+                "idempotentHint": false,
+                "mcpTool": "animation_state_machine_set_position",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "animation-state-machine-update-transition",
+              "aliases": [
+                "animation_state_machine_update_transition"
+              ],
+              "description": "Replace a transition by zero-based index and persist the validated state-machine asset.",
+              "options": [
+                {
+                  "name": "index",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "jsonField": "index"
+                  }
+                },
+                {
+                  "name": "path",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "path"
+                  }
+                },
+                {
+                  "name": "transition",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "transition"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call animation_state_machine_update_transition"
+              ],
+              "metadata": {
+                "domain": "client",
+                "idempotentHint": false,
+                "mcpTool": "animation_state_machine_update_transition",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "animation-state-machine-validate",
+              "aliases": [
+                "animation_state_machine_validate"
+              ],
+              "description": "Validate and compile an authored JSON animation state machine against named parameters.",
+              "options": [
+                {
+                  "name": "document",
+                  "description": "StateMachineDocument JSON text",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "document"
+                  }
+                },
+                {
+                  "name": "parameters",
+                  "description": "Parameter name -> {type: float|bool|int, value: number|bool}",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "parameters"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call animation_state_machine_validate"
+              ],
+              "metadata": {
+                "domain": "client",
+                "idempotentHint": true,
+                "mcpTool": "animation_state_machine_validate",
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "bridge-probe",
+              "aliases": [
+                "client_bridge_probe"
+              ],
+              "description": "Invoke MCP server->client capabilities (`roots`, `sampling`, `elicitation`, or `ping`) cleanly without holding server locks.",
+              "options": [
+                {
+                  "name": "action",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "choices": [
+                    {
+                      "value": "roots"
+                    },
+                    {
+                      "value": "sampling"
+                    },
+                    {
+                      "value": "elicitation"
+                    },
+                    {
+                      "value": "ping"
+                    }
+                  ],
+                  "metadata": {
+                    "jsonField": "action"
+                  }
+                },
+                {
+                  "name": "payload",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "payload"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call client_bridge_probe"
+              ],
+              "metadata": {
+                "domain": "client",
+                "idempotentHint": false,
+                "mcpTool": "client_bridge_probe",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "editor-play-navigation",
+              "aliases": [
+                "editor_play_navigation"
+              ],
+              "description": "Read dynamic Play navigation diagnostics from a live voxy_editor window: revision, last refresh state, route counts, preserved/recomputed/removed/unreachable routes, refresh and rejection counters, and last error. Returns playing=false/available=false outside Play and errors when no fresh live window is connected.",
+              "options": [
+                {
+                  "name": "live-dir",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "live_dir"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call editor_play_navigation"
+              ],
+              "metadata": {
+                "domain": "client",
+                "idempotentHint": true,
+                "mcpTool": "editor_play_navigation",
+                "readOnlyHint": true
+              }
+            }
+          ]
+        },
+        {
+          "name": "package",
+          "description": "Generated package MCP tool wrappers",
+          "commands": [
+            {
+              "name": "export-game",
+              "aliases": [
+                "package_export_game"
+              ],
+              "description": "Export a model + scene pair into an immutable game package.",
+              "options": [
+                {
+                  "name": "asset",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "asset"
+                  }
+                },
+                {
+                  "name": "manifest-path",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "manifest_path"
+                  }
+                },
+                {
+                  "name": "model-path",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "model_path"
+                  }
+                },
+                {
+                  "name": "output-path",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "output_path"
+                  }
+                },
+                {
+                  "name": "scene-path",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "scene_path"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call package_export_game"
+              ],
+              "metadata": {
+                "domain": "package",
+                "idempotentHint": false,
+                "mcpTool": "package_export_game",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "export-project",
+              "aliases": [
+                "package_export_project"
+              ],
+              "description": "Export a validated Voxy project into a standalone immutable .voxypkg distribution.",
+              "options": [
+                {
+                  "name": "output-path",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "output_path"
+                  }
+                },
+                {
+                  "name": "project-path",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "project_path"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call package_export_project"
+              ],
+              "metadata": {
+                "domain": "package",
+                "idempotentHint": false,
+                "mcpTool": "package_export_project",
+                "readOnlyHint": false
+              }
+            }
+          ]
+        },
+        {
+          "name": "play",
+          "description": "Generated play MCP tool wrappers",
+          "commands": [
+            {
+              "name": "input",
+              "aliases": [
+                "play_input"
+              ],
+              "description": "Deliver keyboard press/release, typed text, pointer click/move, modifier state, or focus change to the active HeadlessGame session. Editing keys include Backspace, Delete, Home and End. modifiers replaces the Play Shift/Ctrl state (omitted keeps current; [] clears; focus loss and Play start/stop clear it) and enables native-like Shift+Arrow/Home/End selection plus Ctrl+A/C/X/V and Ctrl+Left/Right/Backspace/Delete. Headless text input keeps an internal clipboard for Ctrl+C/X/V when no system clipboard is available (copy/cut update it). Clicking an editable UI text field places the caret at the clicked character boundary. With key, text routes like native key+text input; without key, text requires a focused editable UI text field and inserts at the caret. Text above the 256-byte input bound or the focused field's max_bytes budget is rejected explicitly without leaking the key press.",
+              "options": [
+                {
+                  "name": "focused",
+                  "aliases": [
+                    "no-focused"
+                  ],
+                  "required": false,
+                  "arity": {
+                    "min": 0,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "boolean"
+                  ],
+                  "metadata": {
+                    "jsonField": "focused"
+                  }
+                },
+                {
+                  "name": "key",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "key"
+                  }
+                },
+                {
+                  "name": "modifiers",
+                  "description": "Replace the current Play modifier state: unique shift/ctrl values. Omit to keep the current state; [] clears it. Focus loss and Play start/stop also clear modifiers.",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "modifiers"
+                  }
+                },
+                {
+                  "name": "pointer",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "pointer"
+                  }
+                },
+                {
+                  "name": "pressed",
+                  "aliases": [
+                    "no-pressed"
+                  ],
+                  "required": false,
+                  "arity": {
+                    "min": 0,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "boolean"
+                  ],
+                  "metadata": {
+                    "jsonField": "pressed"
+                  }
+                },
+                {
+                  "name": "text",
+                  "description": "Printable text (no control characters) for the focused UI text field. The authoritative bound is 1..=256 UTF-8 bytes (JSON maxLength counts code points); focused fields may allow fewer bytes via max_bytes. Pair with key for native key+text routing or send alone to insert at the caret.",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "text"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call play_input"
+              ],
+              "metadata": {
+                "domain": "play",
+                "idempotentHint": false,
+                "mcpTool": "play_input",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "snapshot",
+              "aliases": [
+                "play_snapshot"
+              ],
+              "description": "Capture fixed tick count, scene document, presentation camera, audio stats, character physics, and optional skeletal animation snapshot.",
+              "options": [
+                {
+                  "name": "animation-node-id",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "animation_node_id"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call play_snapshot"
+              ],
+              "metadata": {
+                "domain": "play",
+                "idempotentHint": false,
+                "mcpTool": "play_snapshot",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "start",
+              "aliases": [
+                "play_start"
+              ],
+              "description": "Start a HeadlessGame Play simulation from the active project, a project.voxy path, or a .voxypkg package.",
+              "options": [
+                {
+                  "name": "package-path",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "package_path"
+                  }
+                },
+                {
+                  "name": "project-path",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "project_path"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call play_start"
+              ],
+              "metadata": {
+                "domain": "play",
+                "idempotentHint": false,
+                "mcpTool": "play_start",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "step",
+              "aliases": [
+                "play_step"
+              ],
+              "description": "Advance HeadlessGame by N fixed ticks (cancellable via notifications/cancelled with _meta.progressToken progress).",
+              "options": [
+                {
+                  "name": "step-seconds",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "number"
+                  ],
+                  "metadata": {
+                    "default": 0.0166666667,
+                    "jsonField": "step_seconds"
+                  }
+                },
+                {
+                  "name": "tick-delay-ms",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "jsonField": "tick_delay_ms"
+                  }
+                },
+                {
+                  "name": "ticks",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "default": 1,
+                    "jsonField": "ticks"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call play_step"
+              ],
+              "metadata": {
+                "domain": "play",
+                "idempotentHint": false,
+                "mcpTool": "play_step",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "stop",
+              "aliases": [
+                "play_stop"
+              ],
+              "description": "Stop the active HeadlessGame Play session and join resource workers cleanly.",
+              "examples": [
+                "voxy call play_stop"
+              ],
+              "metadata": {
+                "domain": "play",
+                "idempotentHint": false,
+                "mcpTool": "play_stop",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "transition-scene",
+              "aliases": [
+                "play_transition_scene"
+              ],
+              "description": "Transition the active HeadlessGame Play session to another .scene.json in the project or .voxypkg package while synchronizing active background workers.",
+              "options": [
+                {
+                  "name": "scene-path",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "scene_path"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call play_transition_scene"
+              ],
+              "metadata": {
+                "domain": "play",
+                "idempotentHint": false,
+                "mcpTool": "play_transition_scene",
+                "readOnlyHint": false
+              }
+            }
+          ]
+        },
+        {
+          "name": "prefabs",
+          "description": "Generated prefabs MCP tool wrappers",
+          "commands": [
+            {
+              "name": "prefab-instance-add",
+              "aliases": [
+                "prefab_instance_add"
+              ],
+              "description": "Instantiate a prefab asset ID non-destructively into a scene file and save atomically.",
+              "options": [
+                {
+                  "name": "asset",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "asset"
+                  }
+                },
+                {
+                  "name": "id",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "id"
+                  }
+                },
+                {
+                  "name": "overrides",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "overrides"
+                  }
+                },
+                {
+                  "name": "parent",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "parent"
+                  }
+                },
+                {
+                  "name": "scene-path",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "scene_path"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call prefab_instance_add"
+              ],
+              "metadata": {
+                "domain": "prefabs",
+                "idempotentHint": false,
+                "mcpTool": "prefab_instance_add",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "prefab-instance-apply",
+              "aliases": [
+                "prefab_instance_apply"
+              ],
+              "description": "Apply a PrefabInstance's overrides back to its source prefab asset file and refresh sibling instances.",
+              "options": [
+                {
+                  "name": "instance-id",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "instance_id"
+                  }
+                },
+                {
+                  "name": "scene-path",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "scene_path"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call prefab_instance_apply"
+              ],
+              "metadata": {
+                "domain": "prefabs",
+                "idempotentHint": false,
+                "mcpTool": "prefab_instance_apply",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "prefab-instance-remove",
+              "aliases": [
+                "prefab_instance_remove"
+              ],
+              "description": "Remove a prefab instance by ID from a scene file without touching other instances.",
+              "options": [
+                {
+                  "name": "id",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "id"
+                  }
+                },
+                {
+                  "name": "scene-path",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "scene_path"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call prefab_instance_remove"
+              ],
+              "metadata": {
+                "domain": "prefabs",
+                "idempotentHint": false,
+                "mcpTool": "prefab_instance_remove",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "prefab-override-clear",
+              "aliases": [
+                "prefab_override_clear"
+              ],
+              "description": "Clear a single target ObjectOverride or all overrides on a prefab instance.",
+              "options": [
+                {
+                  "name": "instance-id",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "instance_id"
+                  }
+                },
+                {
+                  "name": "scene-path",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "scene_path"
+                  }
+                },
+                {
+                  "name": "target-id",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "target_id"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call prefab_override_clear"
+              ],
+              "metadata": {
+                "domain": "prefabs",
+                "idempotentHint": false,
+                "mcpTool": "prefab_override_clear",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "prefab-override-set",
+              "aliases": [
+                "prefab_override_set"
+              ],
+              "description": "Set or replace an ObjectOverride on a target object inside a prefab instance.",
+              "options": [
+                {
+                  "name": "instance-id",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "instance_id"
+                  }
+                },
+                {
+                  "name": "override",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "override"
+                  }
+                },
+                {
+                  "name": "scene-path",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "scene_path"
+                  }
+                },
+                {
+                  "name": "target-id",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "target_id"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call prefab_override_set"
+              ],
+              "metadata": {
+                "domain": "prefabs",
+                "idempotentHint": false,
+                "mcpTool": "prefab_override_set",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "prefab-scene-get",
+              "aliases": [
+                "prefab_scene_get"
+              ],
+              "description": "Read raw PrefabSceneDocument (instances + overrides preserved) and its expanded scene preview.",
+              "options": [
+                {
+                  "name": "scene-path",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "scene_path"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call prefab_scene_get"
+              ],
+              "metadata": {
+                "domain": "prefabs",
+                "idempotentHint": true,
+                "mcpTool": "prefab_scene_get",
+                "readOnlyHint": true
+              }
+            }
+          ]
+        },
+        {
+          "name": "project",
+          "description": "Generated project MCP tool wrappers",
+          "commands": [
+            {
+              "name": "create",
+              "aliases": [
+                "project_create"
+              ],
+              "description": "Create a new Voxy project directory (project.voxy, assets.json, main.scene.json) and open it.",
+              "options": [
+                {
+                  "name": "directory",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "directory"
+                  }
+                },
+                {
+                  "name": "name",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "name"
+                  }
+                },
+                {
+                  "name": "open",
+                  "aliases": [
+                    "no-open"
+                  ],
+                  "required": false,
+                  "arity": {
+                    "min": 0,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "boolean"
+                  ],
+                  "metadata": {
+                    "default": true,
+                    "jsonField": "open"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call project_create"
+              ],
+              "metadata": {
+                "domain": "project",
+                "idempotentHint": false,
+                "mcpTool": "project_create",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "info",
+              "aliases": [
+                "project_info"
+              ],
+              "description": "Inspect currently active project metadata, scene revision, and open paths.",
+              "examples": [
+                "voxy call project_info"
+              ],
+              "metadata": {
+                "domain": "project",
+                "idempotentHint": true,
+                "mcpTool": "project_info",
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "open",
+              "aliases": [
+                "project_open"
+              ],
+              "description": "Open an existing project.voxy file into the session, resetting unsaved history.",
+              "options": [
+                {
+                  "name": "path",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "path"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call project_open"
+              ],
+              "metadata": {
+                "domain": "project",
+                "idempotentHint": false,
+                "mcpTool": "project_open",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "update-descriptor",
+              "aliases": [
+                "project_update_descriptor"
+              ],
+              "description": "Atomically update active project.voxy fields (name, startup_scene, asset_manifest).",
+              "options": [
+                {
+                  "name": "asset-manifest",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "asset_manifest"
+                  }
+                },
+                {
+                  "name": "name",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "name"
+                  }
+                },
+                {
+                  "name": "startup-scene",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "startup_scene"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call project_update_descriptor"
+              ],
+              "metadata": {
+                "domain": "project",
+                "idempotentHint": false,
+                "mcpTool": "project_update_descriptor",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "validate",
+              "aliases": [
+                "project_validate"
+              ],
+              "description": "Validate strict project assets, scene hierarchy, and gameplay descriptors.",
+              "options": [
+                {
+                  "name": "path",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "path"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call project_validate"
+              ],
+              "metadata": {
+                "domain": "project",
+                "idempotentHint": true,
+                "mcpTool": "project_validate",
+                "readOnlyHint": true
+              }
+            }
+          ]
+        },
+        {
+          "name": "render",
+          "description": "Generated render MCP tool wrappers",
+          "commands": [
+            {
+              "name": "editor-window-capture",
+              "aliases": [
+                "editor_window_capture"
+              ],
+              "description": "Capture a PNG from the live editor. Omit both dimensions to fit the viewport within 2048 px. Give one dimension to scale proportionally or both to set the output aspect ratio.",
+              "options": [
+                {
+                  "name": "height",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "jsonField": "height"
+                  }
+                },
+                {
+                  "name": "live-dir",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "live_dir"
+                  }
+                },
+                {
+                  "name": "timeout-ms",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "default": 3000,
+                    "jsonField": "timeout_ms"
+                  }
+                },
+                {
+                  "name": "width",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "jsonField": "width"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call editor_window_capture"
+              ],
+              "metadata": {
+                "domain": "render",
+                "idempotentHint": true,
+                "mcpTool": "editor_window_capture",
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "editor-window-command",
+              "aliases": [
+                "editor_window_command"
+              ],
+              "description": "Execute a command inside a running voxy_editor window. Use set_play_paused during Play and step_play to advance a paused scene by one fixed tick. Returns the current tick and selected local translation for Play commands.",
+              "options": [
+                {
+                  "name": "command",
+                  "description": "Pass paused to set_play_paused. Pass expected_tick to step_play to reject stale or duplicate steps.",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "command"
+                  }
+                },
+                {
+                  "name": "live-dir",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "live_dir"
+                  }
+                },
+                {
+                  "name": "timeout-ms",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "default": 3000,
+                    "jsonField": "timeout_ms"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call editor_window_command"
+              ],
+              "metadata": {
+                "domain": "render",
+                "idempotentHint": false,
+                "mcpTool": "editor_window_command",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "editor-window-status",
+              "aliases": [
+                "editor_window_status"
+              ],
+              "description": "Check whether a live voxy_editor window is running for the active project and inspect its live viewport state.",
+              "options": [
+                {
+                  "name": "live-dir",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "live_dir"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call editor_window_status"
+              ],
+              "metadata": {
+                "domain": "render",
+                "idempotentHint": true,
+                "mcpTool": "editor_window_status",
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "viewport-render-offscreen",
+              "aliases": [
+                "viewport_render_offscreen"
+              ],
+              "description": "Render the active session scene (including unsaved edits, glTF/GLB/OBJ/materials/lights/fog) offscreen via Voxy/Metal to PNG.",
+              "options": [
+                {
+                  "name": "camera",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "camera"
+                  }
+                },
+                {
+                  "name": "height",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "default": 512,
+                    "jsonField": "height"
+                  }
+                },
+                {
+                  "name": "width",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "default": 512,
+                    "jsonField": "width"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call viewport_render_offscreen"
+              ],
+              "metadata": {
+                "domain": "render",
+                "idempotentHint": true,
+                "mcpTool": "viewport_render_offscreen",
+                "readOnlyHint": true
+              }
+            }
+          ]
+        },
+        {
+          "name": "scene",
+          "description": "Generated scene MCP tool wrappers",
+          "commands": [
+            {
+              "name": "component-schemas",
+              "aliases": [
+                "component_schemas"
+              ],
+              "description": "List all built-in Voxy component schemas with categories, descriptions, and valid JSON samples.",
+              "options": [
+                {
+                  "name": "category",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "category"
+                  }
+                },
+                {
+                  "name": "query",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "query"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call component_schemas"
+              ],
+              "metadata": {
+                "domain": "scene",
+                "idempotentHint": true,
+                "mcpTool": "component_schemas",
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "apply",
+              "aliases": [
+                "scene_apply"
+              ],
+              "description": "Atomically apply 1..128 hierarchy, transform, duplicate, and component edits (component_set, component_patch, component_remove, create, duplicate, remove, reparent, rename, active, transform, material, camera, light).",
+              "options": [
+                {
+                  "name": "edits",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "edits"
+                  }
+                },
+                {
+                  "name": "expected-revision",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "jsonField": "expected_revision"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call scene_apply"
+              ],
+              "metadata": {
+                "domain": "scene",
+                "idempotentHint": false,
+                "mcpTool": "scene_apply",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "get",
+              "aliases": [
+                "scene_get"
+              ],
+              "description": "Read the active scene document, revision, dirty state, assets, and BLAKE3 sceneHash.",
+              "examples": [
+                "voxy call scene_get"
+              ],
+              "metadata": {
+                "domain": "scene",
+                "idempotentHint": true,
+                "mcpTool": "scene_get",
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "open-file",
+              "aliases": [
+                "scene_open_file"
+              ],
+              "description": "Switch active scene editing to any .scene.json file inside the open project.",
+              "options": [
+                {
+                  "name": "scene-path",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "scene_path"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call scene_open_file"
+              ],
+              "metadata": {
+                "domain": "scene",
+                "idempotentHint": false,
+                "mcpTool": "scene_open_file",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "query",
+              "aliases": [
+                "scene_query"
+              ],
+              "description": "Query scene objects by component schema, name substring, active status, or 3D sphere proximity with computed world positions.",
+              "options": [
+                {
+                  "name": "active-only",
+                  "aliases": [
+                    "no-active-only"
+                  ],
+                  "required": false,
+                  "arity": {
+                    "min": 0,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "boolean"
+                  ],
+                  "metadata": {
+                    "jsonField": "active_only"
+                  }
+                },
+                {
+                  "name": "center",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "center"
+                  }
+                },
+                {
+                  "name": "name-contains",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "name_contains"
+                  }
+                },
+                {
+                  "name": "radius",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "number"
+                  ],
+                  "metadata": {
+                    "jsonField": "radius"
+                  }
+                },
+                {
+                  "name": "schema",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "schema"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call scene_query"
+              ],
+              "metadata": {
+                "domain": "scene",
+                "idempotentHint": true,
+                "mcpTool": "scene_query",
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "recover-autosave",
+              "aliases": [
+                "scene_recover_autosave"
+              ],
+              "description": "Recover or discard a detected crash-recovery autosave journal for the active scene.",
+              "options": [
+                {
+                  "name": "action",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "choices": [
+                    {
+                      "value": "recover"
+                    },
+                    {
+                      "value": "discard"
+                    }
+                  ],
+                  "metadata": {
+                    "jsonField": "action"
+                  }
+                },
+                {
+                  "name": "force",
+                  "aliases": [
+                    "no-force"
+                  ],
+                  "required": false,
+                  "arity": {
+                    "min": 0,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "boolean"
+                  ],
+                  "metadata": {
+                    "default": false,
+                    "jsonField": "force"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call scene_recover_autosave"
+              ],
+              "metadata": {
+                "domain": "scene",
+                "idempotentHint": false,
+                "mcpTool": "scene_recover_autosave",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "redo",
+              "aliases": [
+                "scene_redo"
+              ],
+              "description": "Redo the previously undone batch in scene history.",
+              "options": [
+                {
+                  "name": "expected-revision",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "jsonField": "expected_revision"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call scene_redo"
+              ],
+              "metadata": {
+                "domain": "scene",
+                "idempotentHint": false,
+                "mcpTool": "scene_redo",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "save",
+              "aliases": [
+                "scene_save"
+              ],
+              "description": "Save the active scene atomically, preserving prefab links and overrides. Rejects stale inputs.",
+              "options": [
+                {
+                  "name": "expected-revision",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "jsonField": "expected_revision"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call scene_save"
+              ],
+              "metadata": {
+                "domain": "scene",
+                "idempotentHint": false,
+                "mcpTool": "scene_save",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "undo",
+              "aliases": [
+                "scene_undo"
+              ],
+              "description": "Undo the last atomic edit batch in scene history.",
+              "options": [
+                {
+                  "name": "expected-revision",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "jsonField": "expected_revision"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call scene_undo"
+              ],
+              "metadata": {
+                "domain": "scene",
+                "idempotentHint": false,
+                "mcpTool": "scene_undo",
+                "readOnlyHint": false
+              }
+            }
+          ]
+        },
+        {
+          "name": "ui",
+          "description": "Generated ui MCP tool wrappers",
+          "commands": [
+            {
+              "name": "editor-ui-action",
+              "aliases": [
+                "editor_ui_action"
+              ],
+              "description": "Operate a live editor revision. press needs a visible canInvoke id. replace_draft needs text. Commit or cancel a draft. drag uses node_id and from/to in logical window points. game_click needs node_id and expected_layout_id from surface game. Inspect again after a presented frame.",
+              "options": [
+                {
+                  "name": "expected-revision",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "expected_revision"
+                  }
+                },
+                {
+                  "name": "live-dir",
+                  "description": "Active editor bridge folder, defaults to the open project.",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "live_dir"
+                  }
+                },
+                {
+                  "name": "operation",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "operation"
+                  }
+                },
+                {
+                  "name": "timeout-ms",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "default": 3000,
+                    "jsonField": "timeout_ms"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call editor_ui_action"
+              ],
+              "metadata": {
+                "domain": "ui",
+                "idempotentHint": false,
+                "mcpTool": "editor_ui_action",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "editor-ui-inspect",
+              "aliases": [
+                "editor_ui_inspect"
+              ],
+              "description": "Read the live editor without images or input. Select panels (semantic controls in logical window points), labels (rendered captions), game (HUD-local pixels), or performance. Inspect ready, revision, draft and nextOffset.",
+              "options": [
+                {
+                  "name": "live-dir",
+                  "description": "Active editor bridge folder, defaults to the open project.",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "live_dir"
+                  }
+                },
+                {
+                  "name": "query",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "query"
+                  }
+                },
+                {
+                  "name": "surface",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "choices": [
+                    {
+                      "value": "panels"
+                    },
+                    {
+                      "value": "labels"
+                    },
+                    {
+                      "value": "game"
+                    },
+                    {
+                      "value": "performance"
+                    }
+                  ],
+                  "metadata": {
+                    "default": "panels",
+                    "jsonField": "surface"
+                  }
+                },
+                {
+                  "name": "timeout-ms",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "default": 3000,
+                    "jsonField": "timeout_ms"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call editor_ui_inspect"
+              ],
+              "metadata": {
+                "domain": "ui",
+                "idempotentHint": true,
+                "mcpTool": "editor_ui_inspect",
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "play-ui-click",
+              "aliases": [
+                "play_ui_click"
+              ],
+              "description": "Click a reachable Play element through both real pointer edges. Copy viewport, layoutId, fixedTicks and revision from play_ui_inspect. Omit point for an exposed location. Use play_step to advance.",
+              "options": [
+                {
+                  "name": "expected-layout-id",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "expected_layout_id"
+                  }
+                },
+                {
+                  "name": "expected-revision",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "jsonField": "expected_revision"
+                  }
+                },
+                {
+                  "name": "expected-tick",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "jsonField": "expected_tick"
+                  }
+                },
+                {
+                  "name": "node-id",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "node_id"
+                  }
+                },
+                {
+                  "name": "point",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "point"
+                  }
+                },
+                {
+                  "name": "viewport",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "viewport"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call play_ui_click"
+              ],
+              "metadata": {
+                "domain": "ui",
+                "idempotentHint": false,
+                "mcpTool": "play_ui_click",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "play-ui-inspect",
+              "aliases": [
+                "play_ui_inspect"
+              ],
+              "description": "Inspect the running headless Play UI, current text, focus and hit target without changing input, time or viewport. Returns layoutId, revision and fixedTicks for play_ui_click.",
+              "options": [
+                {
+                  "name": "query",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "query"
+                  }
+                },
+                {
+                  "name": "viewport",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "viewport"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call play_ui_inspect"
+              ],
+              "metadata": {
+                "domain": "ui",
+                "idempotentHint": true,
+                "mcpTool": "play_ui_inspect",
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "scene-ui-edit",
+              "aliases": [
+                "scene_ui_edit"
+              ],
+              "description": "Create or patch game UI objects as one undoable revision in the active project. Origin and size are fractions relative to the parent. Empty action or tooltip removes it. Use scene_save to persist before play_start.",
+              "options": [
+                {
+                  "name": "edits",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "edits"
+                  }
+                },
+                {
+                  "name": "expected-revision",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "jsonField": "expected_revision"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call scene_ui_edit"
+              ],
+              "metadata": {
+                "domain": "ui",
+                "idempotentHint": false,
+                "mcpTool": "scene_ui_edit",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "scene-ui-inspect",
+              "aliases": [
+                "scene_ui_inspect"
+              ],
+              "description": "Inspect game UI including unsaved scene edits without a window. Returns revision, bounds in viewport pixels, hit target, exposedFraction, clickPoint, accessibility, text clipping and nextOffset. Defaults to 1280x720.",
+              "options": [
+                {
+                  "name": "query",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "query"
+                  }
+                },
+                {
+                  "name": "viewport",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "viewport"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call scene_ui_inspect"
+              ],
+              "metadata": {
+                "domain": "ui",
+                "idempotentHint": true,
+                "mcpTool": "scene_ui_inspect",
+                "readOnlyHint": true
+              }
+            }
+          ]
+        },
+        {
+          "name": "world",
+          "description": "Generated world MCP tool wrappers",
+          "commands": [
+            {
+              "name": "close",
+              "aliases": [
+                "world_close"
+              ],
+              "description": "Close the terrain. Unsaved changes require an explicit discard flag.",
+              "options": [
+                {
+                  "name": "discard",
+                  "aliases": [
+                    "no-discard"
+                  ],
+                  "required": false,
+                  "arity": {
+                    "min": 0,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "boolean"
+                  ],
+                  "metadata": {
+                    "default": false,
+                    "jsonField": "discard"
+                  }
+                },
+                {
+                  "name": "expected-revision",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "expected_revision"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call world_close"
+              ],
+              "metadata": {
+                "domain": "world",
+                "idempotentHint": false,
+                "mcpTool": "world_close",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "create",
+              "aliases": [
+                "world_create"
+              ],
+              "description": "Start a separate streaming terrain document in the current project. Radius is in 32-voxel chunks. Seed 19 and radius 8 reproduce the full terrain route. No window or scene changes.",
+              "options": [
+                {
+                  "name": "radius",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "jsonField": "radius"
+                  }
+                },
+                {
+                  "name": "seed",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "jsonField": "seed"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call world_create"
+              ],
+              "metadata": {
+                "domain": "world",
+                "idempotentHint": false,
+                "mcpTool": "world_create",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "edit",
+              "aliases": [
+                "world_edit"
+              ],
+              "description": "Fill one inclusive XYZ box in the visible area (up to 4096 voxels, 128 edited chunks). Use voxy:air to dig or voxy:stone to build. Publishes collision, mesh and light together.",
+              "options": [
+                {
+                  "name": "block",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "block"
+                  }
+                },
+                {
+                  "name": "expected-revision",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "expected_revision"
+                  }
+                },
+                {
+                  "name": "max",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "max"
+                  }
+                },
+                {
+                  "name": "min",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "min"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call world_edit"
+              ],
+              "metadata": {
+                "domain": "world",
+                "idempotentHint": false,
+                "mcpTool": "world_edit",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "inspect",
+              "aliases": [
+                "world_inspect"
+              ],
+              "description": "Inspect visible XYZ cells, local light and XZ columns. Each column runs a ray and a 60 Hz character drop. Set verify for independent full mesh/light rebuild, fingerprint for a digest only. Does not simulate or advance the document.",
+              "options": [
+                {
+                  "name": "cells",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "cells"
+                  }
+                },
+                {
+                  "name": "columns",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "columns"
+                  }
+                },
+                {
+                  "name": "fingerprint",
+                  "aliases": [
+                    "no-fingerprint"
+                  ],
+                  "required": false,
+                  "arity": {
+                    "min": 0,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "boolean"
+                  ],
+                  "metadata": {
+                    "jsonField": "fingerprint"
+                  }
+                },
+                {
+                  "name": "verify",
+                  "aliases": [
+                    "no-verify"
+                  ],
+                  "required": false,
+                  "arity": {
+                    "min": 0,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "boolean"
+                  ],
+                  "metadata": {
+                    "jsonField": "verify"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call world_inspect"
+              ],
+              "metadata": {
+                "domain": "world",
+                "idempotentHint": true,
+                "mcpTool": "world_inspect",
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "open",
+              "aliases": [
+                "world_open"
+              ],
+              "description": "Load a project-root .vxt terrain checkpoint. Close the current terrain first.",
+              "options": [
+                {
+                  "name": "file",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "file"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call world_open"
+              ],
+              "metadata": {
+                "domain": "world",
+                "idempotentHint": false,
+                "mcpTool": "world_open",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "profile",
+              "aliases": [
+                "world_profile"
+              ],
+              "description": "Measure resident voxels on the GPU without opening a window or copying color data. Serial submit and wait. Check gpuComplete before using voxelGpuMs. No display FPS. Maximum viewport 1920x1080.",
+              "options": [
+                {
+                  "name": "frames",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "default": 120,
+                    "jsonField": "frames"
+                  }
+                },
+                {
+                  "name": "viewport",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "viewport"
+                  }
+                },
+                {
+                  "name": "warmup",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "integer"
+                  ],
+                  "metadata": {
+                    "default": 30,
+                    "jsonField": "warmup"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call world_profile"
+              ],
+              "metadata": {
+                "domain": "world",
+                "idempotentHint": true,
+                "mcpTool": "world_profile",
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "save",
+              "aliases": [
+                "world_save"
+              ],
+              "description": "Save all modified terrain, including evicted chunks, to a NEW .vxt file in the project root. Never overwrites.",
+              "options": [
+                {
+                  "name": "expected-revision",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "expected_revision"
+                  }
+                },
+                {
+                  "name": "file",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "file"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call world_save"
+              ],
+              "metadata": {
+                "domain": "world",
+                "idempotentHint": false,
+                "mcpTool": "world_save",
+                "readOnlyHint": false
+              }
+            },
+            {
+              "name": "travel",
+              "aliases": [
+                "world_travel"
+              ],
+              "description": "Stream to a new [chunkX, chunkZ] center. Retains unloaded edits. Change counters count edited evictions and restorations, and reused visible chunks.",
+              "options": [
+                {
+                  "name": "center",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "center"
+                  }
+                },
+                {
+                  "name": "expected-revision",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "expected_revision"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call world_travel"
+              ],
+              "metadata": {
+                "domain": "world",
+                "idempotentHint": false,
+                "mcpTool": "world_travel",
+                "readOnlyHint": false
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "metadata": {
+    "codeModeSupported": true,
+    "mcpProtocolVersion": "2025-11-25",
+    "totalMcpTools": 67
+  }
+}

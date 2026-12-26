@@ -99,6 +99,11 @@ fn save_local_terminal(
 
 /// Bounded local SQP restoration experiment. Rejected probes never become
 /// contact state; every accepted iterate rebuilds its geometric model.
+#[expect(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn local_restoration(
     rods: &mut Vec<HairRod>,
     meshes: &[crate::hair::TriangleMesh],
@@ -112,8 +117,7 @@ fn local_restoration(
     let measure_path =
         collision && std::env::var("VOXY_HAIR_LOCAL_TRAJECTORY_MERIT").as_deref() == Ok("1");
     let limit = std::env::var("VOXY_HAIR_LOCAL_RESTORATION_STEPS")
-        .map(|value| value.parse::<usize>().unwrap())
-        .unwrap_or(32);
+        .map_or(32, |value| value.parse::<usize>().unwrap());
     assert!((1..=128).contains(&limit));
     for iteration in 0..=limit {
         let pairs = refresh(rods, meshes, radius, collision, continuous);
@@ -528,6 +532,10 @@ fn assert_recovery_geometry(
 
 #[test]
 #[ignore = "requires actual nonlinear failure VHR; reports candidate gates, not qualification"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn captured_second_order_feasibility_candidate() {
     let (dt, radius, _, collision, mut rods, meshes, continuous) =
         contact_replay::tests::load_replay_with_mode();
@@ -561,8 +569,7 @@ fn captured_second_order_feasibility_candidate() {
     )
     .unwrap();
     let scale: f64 = std::env::var("VOXY_HAIR_CORRECTION_TRIAL_SCALE")
-        .map(|value| value.parse().unwrap())
-        .unwrap_or(1.);
+        .map_or(1., |value| value.parse().unwrap());
     assert!(scale.is_finite() && scale > 0. && scale <= 1.);
     if scale < 1. {
         for (rod, initial) in rods.iter_mut().zip(&origin) {
@@ -1026,6 +1033,10 @@ fn captured_terminal_feasibility_repair() {
 
 #[test]
 #[ignore = "requires VHR material/predictions and VDP1 complete rejected direction"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn captured_direction_energy_curve() {
     use std::io::Read;
     let (dt, radius, _, collision, mut rods, meshes, continuous) =

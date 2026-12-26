@@ -6,6 +6,10 @@ use voxy_render::{
 /// Full authored groom dimensions, including terminal frames and all followers.
 /// This qualifies geometry extraction, not simulation throughput or rendered FPS.
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "Linux adapter checks run via tools/test_linux_gpu.py"
+)]
 fn full_density_gpu_fibres_preserve_rotated_local_frames() {
     let instance = GraphicsOptions::default().create_instance();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default()))

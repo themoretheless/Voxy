@@ -493,6 +493,7 @@ pub(super) struct ContactLedger {
     pub loss: f64,
     pub particle_loss: Vec<f64>,
     pub(super) environment_impulse: [f64; 3],
+    pub(super) boundary_impact_work: f64,
 }
 pub(super) fn sweep_particles(
     particles: &mut [Particle],
@@ -523,6 +524,10 @@ pub(super) fn sweep_particles(
         None,
     )
 }
+#[expect(
+    clippy::too_many_arguments,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn sweep_particles_query(
     particles: &mut [Particle],
     body: &mut TranslatingBody,

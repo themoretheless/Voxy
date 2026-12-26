@@ -1,0 +1,220 @@
+{
+  "base_commit": "b026451b",
+  "base_commit_time": "2026-12-16 15:37:52 +0400",
+  "release_binary": {
+    "path": "target/release/voxy_app",
+    "sha256": "b5fdd9a545e1a322caf3ecd6f5fb85fbdd215107d3975e1c802aac1f03aea144",
+    "built_at": "2026-12-16 16:31:37",
+    "used_for_windowed_runs": false,
+    "note": "Built from b026451b + 2a5f0000 (Stride parity) + round-25 working tree + concurrent external WIP; no windowed evidence was recorded because the M27P6 160 Hz display was offline."
+  },
+  "display_state": {
+    "m27p6_160hz_online": false,
+    "active_displays": 2,
+    "online": [
+      "built-in 120 Hz main display",
+      "LG UltraFine 60 Hz secondary"
+    ],
+    "windowed_runs": 0,
+    "note": "No windowed runs were made in round 25; all measurements below are offscreen Metal or CPU unit tests."
+  },
+  "quality_presets": {
+    "full": {
+      "scale": 1.0,
+      "far_lod": false,
+      "near_lod": false,
+      "vegetation": "full"
+    },
+    "high": {
+      "scale": 0.85,
+      "far_lod": false,
+      "near_lod": false,
+      "vegetation": "full"
+    },
+    "balanced": {
+      "scale": 0.75,
+      "far_lod": true,
+      "near_lod": true,
+      "vegetation": "full"
+    },
+    "performance": {
+      "scale": 0.5,
+      "far_lod": true,
+      "near_lod": true,
+      "vegetation": "reduced"
+    }
+  },
+  "visual_vs_full_1920x1080": {
+    "reference": "full (scale 1.0, full near/far shaders, full vegetation)",
+    "note": "Metal offscreen far+near through BodycamPostProcess; vegetation reduction is a separate CPU instance-subset tier and is not in the far+near pixel comparison.",
+    "rows": [
+      {
+        "tier": "high 0.85/full",
+        "diff_pixels": 16834,
+        "mean_abs_delta_255": 0.24,
+        "psnr_db": 39.32
+      },
+      {
+        "tier": "scale 0.75/full",
+        "diff_pixels": 17974,
+        "mean_abs_delta_255": 0.277,
+        "psnr_db": 37.98
+      },
+      {
+        "tier": "scale 0.5/full",
+        "diff_pixels": 22601,
+        "mean_abs_delta_255": 0.408,
+        "psnr_db": 34.13
+      },
+      {
+        "tier": "near-LOD 1.0/full-far",
+        "diff_pixels": 207,
+        "mean_abs_delta_255": 0.026,
+        "psnr_db": 59.58
+      },
+      {
+        "tier": "balanced 0.75+near/far-LOD",
+        "diff_pixels": 92717,
+        "mean_abs_delta_255": 0.669,
+        "psnr_db": 37.22
+      },
+      {
+        "tier": "performance 0.5+near/far-LOD",
+        "diff_pixels": 92728,
+        "mean_abs_delta_255": 0.761,
+        "psnr_db": 33.81
+      }
+    ],
+    "total_pixels": 2073600
+  },
+  "visual_vs_full_64x64": [
+    {
+      "tier": "high 0.85/full",
+      "diff_pixels": 536,
+      "mean_abs_delta_255": 3.274,
+      "psnr_db": 25.14
+    },
+    {
+      "tier": "scale 0.75/full",
+      "diff_pixels": 607,
+      "mean_abs_delta_255": 3.944,
+      "psnr_db": 24.04
+    },
+    {
+      "tier": "scale 0.5/full",
+      "diff_pixels": 761,
+      "mean_abs_delta_255": 6.535,
+      "psnr_db": 19.94
+    },
+    {
+      "tier": "near-LOD 1.0/full-far",
+      "diff_pixels": 4,
+      "mean_abs_delta_255": 0.063,
+      "psnr_db": 55.36
+    },
+    {
+      "tier": "balanced 0.75+near/far-LOD",
+      "diff_pixels": 692,
+      "mean_abs_delta_255": 4.136,
+      "psnr_db": 23.95
+    },
+    {
+      "tier": "performance 0.5+near/far-LOD",
+      "diff_pixels": 819,
+      "mean_abs_delta_255": 6.65,
+      "psnr_db": 19.87
+    }
+  ],
+  "near_shader_offscreen_cost_1920x1080": {
+    "test": "bodycam near-shader offscreen cost (near-only submit+poll, 40 iterations, 2 warmup)",
+    "full_ms_per_iter": 0.904,
+    "near_lod_ms_per_iter": 0.417,
+    "speedup": 2.17,
+    "observed_range_across_runs": {
+      "full_ms": [
+        0.904,
+        1.44,
+        1.765
+      ],
+      "near_lod_ms": [
+        0.417,
+        1.045,
+        0.799
+      ],
+      "speedup": [
+        1.38,
+        2.17,
+        2.21
+      ]
+    },
+    "note": "Offscreen submit+poll wall timing; noisy relative measurement, not GPU timestamp or windowed frame evidence."
+  },
+  "vegetation_reduced": {
+    "rule": "every other active plant instance kept deterministically (same transform subset); bounds/shadows shrink with instances",
+    "unit_test": "native_plants::reduced_tier_tests::reduced_vegetation_tier_keeps_every_other_active_plant",
+    "startup_test_scene": {
+      "full_instances": 1,
+      "reduced_instances": 1,
+      "note": "2-chunk test scene has only one active placement; subset/count/ceil rule asserted"
+    },
+    "profile_scene": {
+      "full_seeded_plants": 13,
+      "expected_reduced_drawn_instances": 7,
+      "measured_in_window": false,
+      "note": "13 seeded plants is the round-23 startup log count; reduced/windowed vegetation was not GPU-measured because M27P6 is offline."
+    }
+  },
+  "terrain_publication": {
+    "windowed_before_round23_160hz": {
+      "near_upload_ms_median": 0.409,
+      "near_upload_ms_range": [
+        0.329,
+        0.459
+      ],
+      "far_upload_ms_median": 0.252,
+      "far_upload_ms_range": [
+        0.236,
+        0.304
+      ],
+      "transition_latency_ms_cold_median": 174.75,
+      "transition_latency_ms_warm_median": 75.5,
+      "startup_far_build_ms_median": 254.98,
+      "note": "Round-23 160 Hz terrain evidence; far build is worker-side, near upload is foreground."
+    },
+    "windowed_after_round25": {
+      "measured": false,
+      "reason": "M27P6 160 Hz offline; no windowed runs allowed on main display."
+    },
+    "unit_evidence": {
+      "prepack_reserve_overflow": "terrain_prepare_packs_near_and_far_off_main_with_camera_anchor: 2 chunks / 237 quads / 70340 bytes; worker-side pack_cpu_ms=0.007 (20-iteration average); scene exercises quads+reserve > next_power_of_two so pre-fix try_pack returned None and publish fell back to main raw upload",
+      "try_pack_fix": "PreparedLitWindow::try_pack budgets the actual payload/GPU allocation and lets pack() skip edit reserve when it would exceed the allocation, so near windows prepack on the worker",
+      "refresh_policy": "source changes re-run the terrain worker up to 2 rounds; main derive is only the liveness fallback and is counted",
+      "near_chunk_updates": "PreparedChunkUpdate + ChunkUpdateLayout + layout epoch; worker-side pack; bounded batch max 4 chunks / 256 KiB per frame; stale layout falls back to atomic full upload",
+      "tests": [
+        "terrain_prepare_packs_near_and_far_off_main_with_camera_anchor",
+        "source_change_retries_worker_before_main_derive_fallback",
+        "upload_batch_plan_bounds_chunks_and_bytes",
+        "prepared_chunk_update_packs_against_layout_and_rejects_stale_or_overflow"
+      ],
+      "telemetry": "voxel_workload.terrain (publications, near_prepacked/raw fallbacks, near bytes/ms, publish/content/far upload ms, worker_refresh_rounds, main_derive_fallbacks, rebuild prepacked/batches/bytes/deferred/full_fallbacks)"
+    }
+  },
+  "gates": {
+    "tool_tests": 23,
+    "app_tests": {
+      "passed": 68,
+      "ignored": 3
+    },
+    "render_tests": {
+      "passed": 418,
+      "ignored": 76
+    },
+    "shell_tests": 33,
+    "runtime_tests": 60,
+    "clippy_world": "clean: workspace clippy clean at final snapshot; voxy_app/voxy_render/voxy_shell/voxy_runtime scoped clean (intermediate snapshots hit external audio WIP that landed)",
+    "fmt": "clean",
+    "diff_check": "clean",
+    "depgraph": "clean",
+    "workspace_clippy": "clean"
+  }
+}

@@ -1,0 +1,55 @@
+Round-25 terrain near/publication evidence (offscreen + unit/CPU only; NO windowed run)
+Base commit: b026451b (2026-12-16 15:37:52 +0400)
+M27P6 160 Hz display: OFFLINE (active displays: built-in 120 Hz + LG UltraFine 60 Hz)
+Windowed runs: 0 (main display not used)
+Release binary: target/release/voxy_app sha256 b5fdd9a545e1a322caf3ecd6f5fb85fbdd215107d3975e1c802aac1f03aea144, built 16:31:37
+(from b026451b + 2a5f0000 (Stride parity) + round-25 working tree + concurrent external WIP; not used for windowed evidence)
+
+Commands / captured unit evidence:
+- cargo test --locked -p voxy_app --bin voxy_app terrain_prepare_packs -- --nocapture
+    Voxy terrain near prepack (worker-side): chunks=2 quads=237 bytes=70340 pack_cpu_ms=0.007
+    test terrain_window::tests::terrain_prepare_packs_near_and_far_off_main_with_camera_anchor ... ok
+  (the 2-chunk test scene has 237 quads / next_power 256 and edit-reserve padding pushes the padded
+   count above 256; the test asserts quads+reserve > next_power_of_two. Before the try_pack fix this
+   returned None and publish_terrain_window fell back to main-loop upload_lit_window raw packing.)
+- cargo test --locked -p voxy_app --bin voxy_app source_change_retries
+    test terrain_window::tests::source_change_retries_worker_before_main_derive_fallback ... ok
+- cargo test --locked -p voxy_app --bin voxy_app upload_batch_plan
+    test app_tick::near_upload::tests::upload_batch_plan_bounds_chunks_and_bytes ... ok
+- cargo test --locked -p voxy_render --lib prepared_chunk_update_packs
+    test renderer::packed_window::prepared_chunk_update_packs_against_layout_and_rejects_stale_or_overflow ... ok
+- cargo test --locked -p voxy_app --bin voxy_app (full) -> 68 passed / 3 ignored
+- cargo test --locked -p voxy_render --lib (full) -> 418 passed / 76 ignored (includes Metal bodycam quality/scale test)
+- cargo test --locked -p voxy_shell --lib -> 33 passed; -p voxy_runtime --lib -> 60 passed
+- python3 -m unittest tools/test_qualify_window_stress.py -> 23 OK
+
+Round-23 160 Hz baseline (for comparison, from window-stress/terrain-160fifo logs; no round-25 windowed rerun):
+- near upload median 0.409 ms (0.329-0.459), far upload median 0.252 ms (0.236-0.304)
+- transition latency medians 174.75 ms cold / 75.50 ms warm (far build is worker-side)
+- startup far build median 254.98 ms; near chunk pull (rebuild_poll) foreground max 0.36 ms
+- terrain_window foreground stage max 5.979 ms (baseline pair02 outlier) / 0.682-0.728 ms far-lod
+
+Round-25 code changes:
+1. PreparedLitWindow::try_pack no longer rejects windows whose optional edit reserve exceeds
+   next_power_of_two; it budgets the actual payload/GPU allocation and pack() skips reserve
+   when it does not fit. Worker near prepack therefore succeeds and publish uses
+   upload_prepared_lit_window instead of main-loop raw packing.
+2. Terrain derive packs near quads relative to camera_anchor (main reanchor is a no-op).
+3. Source changes during a pending terrain preparation re-run the worker refresh up to 2
+   rounds; main-loop derive is only the counted liveness fallback.
+4. PreparedChunkUpdate/ChunkUpdateLayout/layout epoch: rebuild near-chunk quad+light packing
+   runs on a worker; main applies bounded batches (max 4 chunks / 256 KiB per frame) with
+   all-or-nothing layout validation; stale layout falls back to the atomic full upload.
+5. Telemetry: voxel_workload.terrain + publication log fields (near_prepacked, near_bytes,
+   publish_ms) + tool README terrain table.
+
+Residual/unmeasured:
+- No round-25 windowed 160 Hz measurement of near upload, transition latency, or rebuild
+  update bytes (M27P6 offline). Before/after foreground stage max and transition latency are
+  NOT measured in-window; only unit-level prepack CPU (0.007 ms on the 2-chunk/237-quad test
+  scene) and code-path/counter evidence exist.
+- Rebuild near-update worker path was not exercised by a windowed rebuild (no destruction
+  scenario with 160 Hz display); unit tests cover batch planning and prepared-update packing.
+- 13-plant vegetation reduction was not GPU-measured; unit test covers subset/count rule on
+  the 2-chunk startup test scene (1 active placement -> 1).
+- M27P6 remains offline; strict 8.33 ms status is unchanged (not proven).

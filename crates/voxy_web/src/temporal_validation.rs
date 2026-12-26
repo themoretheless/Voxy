@@ -3,57 +3,7 @@ use super::browser::{error, yield_browser};
 use wasm_bindgen::JsValue;
 
 pub(crate) async fn validate(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<u32, JsValue> {
-    let texture = |format, bytes: &[u8], stride| {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("browser temporal acceptance"),
-            size: wgpu::Extent3d {
-                width: 4,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_DST
-                | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        queue.write_texture(
-            texture.as_image_copy(),
-            bytes,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(stride),
-                rows_per_image: Some(1),
-            },
-            texture.size(),
-        );
-        texture
-    };
-    let floats = |values: &[f32]| {
-        values
-            .iter()
-            .flat_map(|value| value.to_le_bytes())
-            .collect::<Vec<_>>()
-    };
-    let color = |value| {
-        texture(
-            wgpu::TextureFormat::Rgba32Float,
-            &floats(
-                &(0..4)
-                    .flat_map(|_| [value, value, value, 1.0])
-                    .collect::<Vec<_>>(),
-            ),
-            64,
-        )
-    };
-    let bright = color(10.0);
-    let current = color(2.0);
-    let motion = texture(wgpu::TextureFormat::Rg16Float, &[0; 16], 16);
-    let depth = texture(wgpu::TextureFormat::R32Float, &floats(&[0.5; 4]), 16);
-    let wrong = texture(wgpu::TextureFormat::R32Float, &floats(&[0.75; 4]), 16);
+    let [bright, current, motion, depth, wrong] = sample_textures(device, queue);
     let resolver = voxy_render::TemporalResolve::new(device).map_err(error)?;
     let mut history = voxy_render::TemporalHistory::new(device, 4, 1).map_err(error)?;
     let mut checked = 0;
@@ -132,4 +82,59 @@ pub(crate) async fn validate(device: &wgpu::Device, queue: &wgpu::Queue) -> Resu
         }
     }
     Ok(checked)
+}
+
+fn sample_textures(device: &wgpu::Device, queue: &wgpu::Queue) -> [wgpu::Texture; 5] {
+    let texture = |format, bytes: &[u8], stride| {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("browser temporal acceptance"),
+            size: wgpu::Extent3d {
+                width: 4,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            texture.as_image_copy(),
+            bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(stride),
+                rows_per_image: Some(1),
+            },
+            texture.size(),
+        );
+        texture
+    };
+    let floats = |values: &[f32]| {
+        values
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect::<Vec<_>>()
+    };
+    let color = |value| {
+        texture(
+            wgpu::TextureFormat::Rgba32Float,
+            &floats(
+                &(0..4)
+                    .flat_map(|_| [value, value, value, 1.0])
+                    .collect::<Vec<_>>(),
+            ),
+            64,
+        )
+    };
+    let bright = color(10.0);
+    let current = color(2.0);
+    let motion = texture(wgpu::TextureFormat::Rg16Float, &[0; 16], 16);
+    let depth = texture(wgpu::TextureFormat::R32Float, &floats(&[0.5; 4]), 16);
+    let wrong = texture(wgpu::TextureFormat::R32Float, &floats(&[0.75; 4]), 16);
+    [bright, current, motion, depth, wrong]
 }

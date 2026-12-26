@@ -4,8 +4,17 @@
 
 use super::*;
 
+#[cfg(test)]
 pub(in crate::hair) fn self_contacts(rods: &mut [HairRod], radius: f64) -> Vec<StrandResponse> {
-    gather_strand_contacts(rods, radius, true)
+    project_strands(rods, radius, 1)
+}
+
+pub(in crate::hair) fn project_strands(
+    rods: &mut [HairRod],
+    radius: f64,
+    workers: usize,
+) -> Vec<StrandResponse> {
+    gather_strand_contacts_impl(rods, radius, true, false, workers)
 }
 /// Query witnesses must be refreshed before use. A pair owns one clearance
 /// budget; splitting its positional targets does not split that budget.
@@ -36,7 +45,16 @@ pub(in crate::hair) fn refresh_strand_responses(
     radius: f64,
     history: &[StrandResponse],
 ) -> Vec<StrandResponse> {
-    let mut current = gather_strand_contacts(rods, radius, false);
+    refresh_strand_responses_with_workers(rods, radius, history, 1)
+}
+
+pub(in crate::hair) fn refresh_strand_responses_with_workers(
+    rods: &mut [HairRod],
+    radius: f64,
+    history: &[StrandResponse],
+    workers: usize,
+) -> Vec<StrandResponse> {
+    let mut current = gather_strand_contacts_impl(rods, radius, false, true, workers);
     if history.is_empty() {
         return current;
     }
@@ -97,32 +115,31 @@ pub(super) fn feature_strand_normal(
     let tb = normalized_contact_direction(sub(b.x[ib + 1], b.x[ib]));
     let interior_a = s > 0. && s < 1.;
     let interior_b = t > 0. && t < 1.;
-    if interior_a && interior_b {
-        if let (Some(ta), Some(tb)) = (ta, tb) {
-            let perpendicular = cross(ta, tb);
-            if len(perpendicular) > 64. * f64::EPSILON {
-                // Interior closest-point separation is perpendicular to both
-                // segments. Subtracting rounded projected points can corrupt
-                // its direction at tiny gaps or large world offsets; use their original tangents.
-                let normal = unit(perpendicular);
-                let side = normalized_contact_direction(delta)
-                    .map_or(0., |direction| dot(direction, normal));
-                if side > 0. {
-                    return normal;
-                }
-                if side < 0. {
-                    return mul(normal, -1.);
-                }
-                return coincident_strand_normal(a, ia, s, b, ib, t);
+    if interior_a
+        && interior_b
+        && let (Some(ta), Some(tb)) = (ta, tb)
+    {
+        let perpendicular = cross(ta, tb);
+        if len(perpendicular) > 64. * f64::EPSILON {
+            // Interior closest-point separation is perpendicular to both
+            // segments. Subtracting rounded projected points can corrupt
+            // its direction at tiny gaps or large world offsets; use their original tangents.
+            let normal = unit(perpendicular);
+            let side =
+                normalized_contact_direction(delta).map_or(0., |direction| dot(direction, normal));
+            if side > 0. {
+                return normal;
             }
+            if side < 0. {
+                return mul(normal, -1.);
+            }
+            return coincident_strand_normal(a, ia, s, b, ib, t);
         }
     }
     let mut direction = delta;
     for (interior, tangent) in [(interior_a, ta), (interior_b, tb)] {
-        if interior {
-            if let Some(tangent) = tangent {
-                direction = cross(tangent, cross(direction, tangent));
-            }
+        if interior && let Some(tangent) = tangent {
+            direction = cross(tangent, cross(direction, tangent));
         }
     }
     normalized_contact_direction(direction)
@@ -164,18 +181,18 @@ pub(super) fn coincident_strand_normal(
     };
     if let Some(history) = history {
         let direction = transverse(history);
-        if len(direction) > 64. * f64::EPSILON {
-            if let Some(normal) = normalized_contact_direction(direction) {
-                return normal;
-            }
+        if len(direction) > 64. * f64::EPSILON
+            && let Some(normal) = normalized_contact_direction(direction)
+        {
+            return normal;
         }
     }
     for basis in [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]] {
         let direction = transverse(rotate(a.q[ia], basis));
-        if len(direction) > 64. * f64::EPSILON {
-            if let Some(normal) = normalized_contact_direction(direction) {
-                return normal;
-            }
+        if len(direction) > 64. * f64::EPSILON
+            && let Some(normal) = normalized_contact_direction(direction)
+        {
+            return normal;
         }
     }
     // Invalid/collapsed states have no reliable material direction. Keep a
@@ -188,25 +205,23 @@ pub(super) fn coincident_strand_normal(
     }
     [1., 0., 0.]
 }
-pub(super) fn gather_strand_contacts(
-    rods: &mut [HairRod],
-    radius: f64,
-    project_positions: bool,
-) -> Vec<StrandResponse> {
-    gather_strand_contacts_impl(rods, radius, project_positions, !project_positions)
-}
 #[cfg(test)]
 pub(in crate::hair) fn reference_strand_refresh(
     rods: &mut [HairRod],
     radius: f64,
 ) -> Vec<StrandResponse> {
-    gather_strand_contacts_impl(rods, radius, false, false)
+    gather_strand_contacts_impl(rods, radius, false, false, 1)
 }
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub(super) fn gather_strand_contacts_impl(
     rods: &mut [HairRod],
     radius: f64,
     project_positions: bool,
     filter_before_sort: bool,
+    workers: usize,
 ) -> Vec<StrandResponse> {
     let mut responses = Vec::new();
     const CONTACT_TOLERANCE: f64 = 1e-10;
@@ -216,9 +231,18 @@ pub(super) fn gather_strand_contacts_impl(
             .retain(|contact| matches!(contact.source, ContactSource::Mesh(_)));
     }
     // Segment AABBs, not just particles, enter the spatial hash. Adjacent segments are excluded.
-    let cell = 0.008f64.max(radius * 4.);
+    // A refresh cannot move later candidates. Use finer bins to reject
+    // distant pairs before touching the live bounds. Keep the projection
+    // neighbourhood unchanged because corrections can bring pairs together.
+    let cell = if !project_positions && filter_before_sort {
+        0.003f64.max(radius * 4.)
+    } else {
+        0.008f64.max(radius * 4.)
+    };
     let total_segments: usize = rods.iter().map(|rod| rod.x.len().saturating_sub(1)).sum();
-    let mut grid: ContactGrid = HashMap::with_capacity(total_segments.saturating_mul(2));
+    let mut boxes = Vec::with_capacity(total_segments);
+    let mut ids = Vec::with_capacity(total_segments);
+    let mut entries = 0usize;
     let mut oversized = Vec::new();
     for (r, rod) in rods.iter().enumerate() {
         for (i, p) in rod.x.windows(2).enumerate() {
@@ -234,12 +258,29 @@ pub(super) fn gather_strand_contacts_impl(
                 oversized.push((r, i));
                 continue;
             }
+            entries =
+                entries.saturating_add((0..3).map(|k| (max[k] - min[k] + 1) as usize).product());
+            ids.push((r, i));
+            boxes.push((min, max));
+        }
+    }
+    let compact = if (project_positions || filter_before_sort)
+        && oversized.is_empty()
+        && total_segments >= 128
+        && entries <= 1_000_000
+    {
+        CellMasks::plan(&boxes)
+    } else {
+        None
+    };
+    let mut grid = ContactGrid::new();
+    if compact.is_none() {
+        grid.reserve(total_segments.saturating_mul(2));
+        for (&id, &(min, max)) in ids.iter().zip(&boxes) {
             for x in min[0]..=max[0] {
                 for y in min[1]..=max[1] {
                     for z in min[2]..=max[2] {
-                        grid.entry(cell_key([x, y, z]))
-                            .or_default()
-                            .push(((r, i), min));
+                        grid.entry(cell_key([x, y, z])).or_default().push((id, min));
                     }
                 }
             }
@@ -250,7 +291,22 @@ pub(super) fn gather_strand_contacts_impl(
     // allocation/sorting, preserving exactly the same surviving pair order.
     // Sequential projection can move later pairs into range, so it retains
     // the original broad candidate list and checks live bounds below.
-    let mut pairs = if !filter_before_sort {
+    // Only the projection pass needs all candidates. Keep oversized and
+    // very large systems on the general path with its merge and dedup.
+    let mut rows = Vec::new();
+    let mut pairs = if compact.is_some() {
+        Vec::new()
+    } else if project_positions && oversized.is_empty() && u16::try_from(total_segments).is_ok() {
+        let mut offsets = Vec::with_capacity(rods.len() + 1);
+        ids.clear();
+        for (r, rod) in rods.iter().enumerate() {
+            offsets.push(ids.len());
+            ids.extend((0..rod.x.len().saturating_sub(1)).map(|i| (r, i)));
+        }
+        offsets.push(ids.len());
+        rows = projection_rows(&grid, &offsets);
+        Vec::new()
+    } else if !filter_before_sort {
         unique_cell_pairs(&grid)
     } else {
         unique_cell_pairs_filtered(&grid, |((ra, ia), (rb, ib))| {
@@ -308,30 +364,21 @@ pub(super) fn gather_strand_contacts_impl(
         pairs.sort_unstable();
         pairs.dedup();
     }
-    for ((ra, ia), (rb, ib)) in pairs {
+    let dense = rows.iter().enumerate().flat_map(|(a, row)| {
+        let ids = &ids;
+        row.iter().map(move |&b| (ids[a], ids[b as usize]))
+    });
+    let mut resolve = |rods: &mut [HairRod], (ra, ia): SegmentId, (rb, ib): SegmentId| {
         let separation = radius * 2.;
-        let query_separation = separation + CONTACT_TOLERANCE;
-        // Grid cells are broader than a fibre. Reject disjoint current capsule
-        // bounds before the more expensive segment-distance calculation.
-        if !filter_before_sort
-            && (0..3).any(|axis| {
-                let a0 = rods[ra].x[ia][axis];
-                let a1 = rods[ra].x[ia + 1][axis];
-                let b0 = rods[rb].x[ib][axis];
-                let b1 = rods[rb].x[ib + 1][axis];
-                a0.min(a1) - query_separation > b0.max(b1)
-                    || b0.min(b1) - query_separation > a0.max(a1)
-            })
-        {
-            continue;
-        }
         let a = rods[ra].x[ia];
         let b = rods[ra].x[ia + 1];
         let c = rods[rb].x[ib];
         let d = rods[rb].x[ib + 1];
-        let (s, t, p, q) = segment_pair(a, b, c, d);
+        let Some((s, t, p, q)) = segment_pair_within(a, b, c, d, query_separation) else {
+            return false;
+        };
         if len(sub(p, q)) > query_separation {
-            continue;
+            return false;
         }
         // A parallel capsule pair has an interval of closest points. The
         // minimum alone cannot constrain relative velocity at its other end.
@@ -346,6 +393,7 @@ pub(super) fn gather_strand_contacts_impl(
                 (dot(sub(point, origin), direction) / square).clamp(0., 1.)
             }
         };
+        let count = responses.len();
         let witnesses = [
             (s, t),
             (0., project_fraction(a, c, d)),
@@ -442,6 +490,68 @@ pub(super) fn gather_strand_contacts_impl(
                         other_segment: ia,
                     },
                 );
+            }
+        }
+        responses.len() != count
+    };
+    // Projection changes both endpoints and hence the two adjacent
+    // segments as well. Refresh all affected bounds before the next pair.
+    let bounds = |rods: &[HairRod], (r, i): SegmentId| {
+        let a = rods[r].x[i];
+        let b = rods[r].x[i + 1];
+        let low: V = std::array::from_fn(|k| a[k].min(b[k]) - query_separation);
+        let high: V = std::array::from_fn(|k| a[k].max(b[k]));
+        (low, high)
+    };
+    #[expect(
+        clippy::needless_bitwise_bool,
+        reason = "one branch for all six interval comparisons"
+    )]
+    let overlaps = |(lo, hi): (V, V), (other_lo, other_hi): (V, V)| {
+        // A single branch for the six comparisons in the dense inner loop.
+        (0..3).fold(true, |ok, k| {
+            ok & (lo[k] <= other_hi[k]) & (other_lo[k] <= hi[k])
+        })
+    };
+    if let Some(grid) = compact {
+        let mut live: Vec<_> = ids.iter().map(|&id| bounds(rods, id)).collect();
+        let candidates = strand_candidates::Candidates::collect(
+            &ids,
+            &boxes,
+            rods,
+            query_separation,
+            project_positions,
+            workers,
+        );
+        let mut visit = |a: usize, b: usize| {
+            if !overlaps(live[a], live[b]) {
+                return true;
+            }
+            if resolve(rods, ids[a], ids[b]) && project_positions {
+                for index in [a, b] {
+                    for j in index.saturating_sub(1)..=(index + 1).min(ids.len() - 1) {
+                        if ids[j].0 == ids[index].0 {
+                            live[j] = bounds(rods, ids[j]);
+                        }
+                    }
+                }
+                if let Some(list) = &candidates {
+                    return list.contains(a, ids[a], rods) && list.contains(b, ids[b], rods);
+                }
+            }
+            true
+        };
+        if let Some(list) = &candidates {
+            list.visit_ordered(grid, &ids, &boxes, visit);
+        } else {
+            grid().visit(&ids, &boxes, |a, b| {
+                visit(a, b);
+            });
+        }
+    } else {
+        for (a, b) in pairs.into_iter().chain(dense) {
+            if filter_before_sort || overlaps(bounds(rods, a), bounds(rods, b)) {
+                resolve(rods, a, b);
             }
         }
     }

@@ -173,6 +173,11 @@ impl FacePreview {
         self.demo.preview_pose(time);
         self.demo.mesh()
     }
+    /// Eye placement, gaze, pupil and lid closure of the most recent sample.
+    #[must_use]
+    pub fn eye_frame(&self) -> crate::female_generated_eyes::EyeFrame {
+        self.demo.eye_frame()
+    }
     /// Sets a validated face preset for subsequent samples.
     pub fn set_parameters(&mut self, parameters: crate::face_parameters::FaceParameters) {
         self.demo.face_parameters = parameters;

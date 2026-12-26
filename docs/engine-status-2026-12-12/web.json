@@ -1,0 +1,693 @@
+{
+  "wasm_sha256": "b46baa8a87c9cb52f51df8093fef0d06cb1d9259d1e31f6b82732c134f33cf9a",
+  "bindings_sha256": "73e868220503f86be363b81247c8d56f73ed0859a7e9d50fb4cc6c884f764474",
+  "loader_sha256": "96d1ee9642ecf4d88237412a69d635603ede757d152130266dd5f07fc2988df4",
+  "audio_sha256": "384c721bcad2e219efe1aea8ec8346d114fe6e39a6563acb55339b869084658d",
+  "page_sha256": "af275d4ff9d63ec157392196bb215818d8754fbc5535443c322ae00efb9b0f83",
+  "clock_sha256": "b9d29b722233604663b928bdc204c87b7b54185fc3bd14a524e2cec8ec1d10a8",
+  "selected": [
+    "webgpu-dynamics-assembly",
+    "webgpu-character-walk",
+    "webgpu-character-follow",
+    "webgpu-character-follow-gamepad",
+    "webgpu-character-follow-touch",
+    "webgl-dynamics-assembly",
+    "webgl-character-walk",
+    "webgl-character-follow",
+    "webgl-character-follow-gamepad",
+    "webgl-character-follow-touch",
+    "webgpu-recovery-gltf-auto",
+    "webgpu-recovery-gltf-retry",
+    "webgpu-animation-animated-gltf",
+    "webgpu-animation-skin",
+    "webgpu-animation-morph",
+    "webgpu-animation-events",
+    "webgpu-animation-morph-transition",
+    "webgpu-animation-root-motion",
+    "webgpu-animation-root-basis",
+    "webgpu-animation-rigid-root",
+    "webgpu-animation-rigid-fade",
+    "webgpu-animation-rigid-fade-free",
+    "webgpu-animation-retarget-transition",
+    "webgpu-animation-retarget-baked-transition",
+    "webgpu-animation-retarget-root",
+    "webgpu-animation-retarget-rigid",
+    "webgpu-animation-retarget-fade",
+    "webgpu-animation-retarget-fade-free",
+    "webgpu-reference-atelier",
+    "webgl-reference-atelier",
+    "webgpu-reference-sky-relay",
+    "webgl-reference-sky-relay",
+    "webgpu-reference-river-run",
+    "webgl-reference-river-run",
+    "webgpu-effects-shadow",
+    "webgl-effects-shadow",
+    "webgpu-effects-fog",
+    "webgl-effects-fog",
+    "webgpu-touch-river-run",
+    "webgl-touch-river-run"
+  ],
+  "results": {
+    "webgpu-dynamics-assembly": {
+      "fixture": "assembly.vpak",
+      "sha256": "b6525a8f0a8fec9be5c86813aa52c97c09051a0b7e649f50a0166addf3eca930",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "6c2087de60b7f8071782fc9fe65062500d08b6a02fcd6a115d6a6bb2e4080834",
+      "captures": {
+        "frame.png": "3cb270cf2b9c829f3afbf0aaaca991287247336fdeba10435e356020323cf8a3",
+        "scaled.png": "6c30731b64451dcf65aa332218d94cfdbbb79605bb4978e1a015ade69f37c455",
+        "start.png": "6b377fc8d62b02117ac13d560f11407b5e6c7847b849b4d59f28b01e87aafa41"
+      }
+    },
+    "webgpu-character-walk": {
+      "fixture": "walk.vpak",
+      "sha256": "0dd0965229e3454ee78c4fa8464760e94c929adee5571c1115453ab4d4bfd7c4",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "fa156d8a475d5750e453f3c6056c8276e9801230ddc38deaa76b6e1345fb1e29",
+      "captures": {
+        "frame.png": "cf9b17d38c3cd67bbdc7f5f9734932ec314acab42fc827093924159aab40dfaf"
+      }
+    },
+    "webgpu-character-follow": {
+      "fixture": "follow.vpak",
+      "sha256": "2f8b7c7a86b1e478e04243f2a5e2d289fe3129e10c8cdc3db48b5d4271582a72",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "ba1a63e09a213998c51bb057945e118edac4d205002332d8b28bd573aeaf5c60",
+      "captures": {
+        "frame.png": "9c00c2119ab8e80e64feab67d32264561e1146e6271933a8f4af34901546dc22"
+      }
+    },
+    "webgpu-character-follow-gamepad": {
+      "fixture": "follow.vpak",
+      "sha256": "2f8b7c7a86b1e478e04243f2a5e2d289fe3129e10c8cdc3db48b5d4271582a72",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "9e8b01458ef4c7b9c79b56a83f4d43c200d592f6ae532b190d9bcf5d436bb40e",
+      "captures": {
+        "frame.png": "2349d4a3fb47764649369de80e700f5b5609f2cd271db4128af7879b78e70b94"
+      }
+    },
+    "webgpu-character-follow-touch": {
+      "fixture": "follow.vpak",
+      "sha256": "2f8b7c7a86b1e478e04243f2a5e2d289fe3129e10c8cdc3db48b5d4271582a72",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "f57f2dae87b493844e68b0a0135f5d9977f8273731c1853c56b5d3a026e30f2c",
+      "captures": {
+        "frame.png": "5c1138c93322d27162eb95140f9784504fb24a6ee3ca115dd812b0695ed520e7"
+      }
+    },
+    "webgl-dynamics-assembly": {
+      "fixture": "assembly.vpak",
+      "sha256": "b6525a8f0a8fec9be5c86813aa52c97c09051a0b7e649f50a0166addf3eca930",
+      "backend": "webgl",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "1f12d686dde63ad2fab36e40b0d45cf97fd1b06a5a27d8c411c748c7037dc4f4",
+      "captures": {
+        "frame.png": "3cb270cf2b9c829f3afbf0aaaca991287247336fdeba10435e356020323cf8a3",
+        "scaled.png": "6c30731b64451dcf65aa332218d94cfdbbb79605bb4978e1a015ade69f37c455",
+        "start.png": "6b377fc8d62b02117ac13d560f11407b5e6c7847b849b4d59f28b01e87aafa41"
+      }
+    },
+    "webgl-character-walk": {
+      "fixture": "walk.vpak",
+      "sha256": "0dd0965229e3454ee78c4fa8464760e94c929adee5571c1115453ab4d4bfd7c4",
+      "backend": "webgl",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "09304bebdbcee2c16f941f87d639b8739c62e24c6da3c4dddb2bb27333c0d63d",
+      "captures": {
+        "frame.png": "cf9b17d38c3cd67bbdc7f5f9734932ec314acab42fc827093924159aab40dfaf"
+      }
+    },
+    "webgl-character-follow": {
+      "fixture": "follow.vpak",
+      "sha256": "2f8b7c7a86b1e478e04243f2a5e2d289fe3129e10c8cdc3db48b5d4271582a72",
+      "backend": "webgl",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "818251d78313ba7e5985511906352d5c7f4799f100c4352780f2ae032aba789f",
+      "captures": {
+        "frame.png": "9c00c2119ab8e80e64feab67d32264561e1146e6271933a8f4af34901546dc22"
+      }
+    },
+    "webgl-character-follow-gamepad": {
+      "fixture": "follow.vpak",
+      "sha256": "2f8b7c7a86b1e478e04243f2a5e2d289fe3129e10c8cdc3db48b5d4271582a72",
+      "backend": "webgl",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "a7f26bfec3c16fe0a568dfb8c50d471d5c43d074e6cd55f4c334ddedaadcf063",
+      "captures": {
+        "frame.png": "2349d4a3fb47764649369de80e700f5b5609f2cd271db4128af7879b78e70b94"
+      }
+    },
+    "webgl-character-follow-touch": {
+      "fixture": "follow.vpak",
+      "sha256": "2f8b7c7a86b1e478e04243f2a5e2d289fe3129e10c8cdc3db48b5d4271582a72",
+      "backend": "webgl",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "184f63ceb346382120d8cc6c2ef655cfee0002d8c40eab798cbd966584a208a3",
+      "captures": {
+        "frame.png": "5c1138c93322d27162eb95140f9784504fb24a6ee3ca115dd812b0695ed520e7"
+      }
+    },
+    "webgpu-recovery-gltf-auto": {
+      "fixture": "gltf.vpak",
+      "sha256": "425b96ea7460cd7a51997cfe20bba8d714093a86ff8411d9e8e38c451f1454cf",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "9a0d81fad4884ed6063d5c36132c2f8042493f0be065f17d681cf40f9d7ae863",
+      "captures": {
+        "frame.png": "71be9657a8ef24ff457494e38e5a420a0eb93fdf161acdf340dac112267236a3"
+      }
+    },
+    "webgpu-recovery-gltf-retry": {
+      "fixture": "gltf.vpak",
+      "sha256": "425b96ea7460cd7a51997cfe20bba8d714093a86ff8411d9e8e38c451f1454cf",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "4626592c315e4ca1677014334a4a51f68c6dbc1a594113af45ff24233d809af9",
+      "captures": {
+        "frame.png": "6b3bfc81f554203e5e93e3cc7b2b08d55483edfc54820f063297efedc42aa222"
+      }
+    },
+    "webgpu-animation-animated-gltf": {
+      "fixture": "animated-gltf.vpak",
+      "sha256": "f7ebaef78cdc28bb7257235e0391e84e9caad69e5e2bedfbdcd2b8f009c313db",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "53ead76e5404697e337c868797558da3bb72c11a6a0804c77983e700bd35b0b0",
+      "captures": {
+        "frame-initial.png": "731ff7637975a1ac0e406470d3e138a6cf73de2a35006e44d9c6f26ecd393f37",
+        "frame-posed.png": "460924f5f5b0c094198b5692fef57f256b6f1bc3b33e5684ba1a5e11cfc8a763",
+        "frame-recovered.png": "460924f5f5b0c094198b5692fef57f256b6f1bc3b33e5684ba1a5e11cfc8a763"
+      }
+    },
+    "webgpu-animation-skin": {
+      "fixture": "skin.vpak",
+      "sha256": "9e3dfe9ee4093593ce568c71730c83296d6f72de954d2318eede6749a414623b",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "360e44bd1c9be2ebb3f71a0dee828f5a7cc366202ea1a275a52cfa7638a06a1e",
+      "captures": {
+        "frame-initial.png": "731ff7637975a1ac0e406470d3e138a6cf73de2a35006e44d9c6f26ecd393f37",
+        "frame-posed.png": "460924f5f5b0c094198b5692fef57f256b6f1bc3b33e5684ba1a5e11cfc8a763",
+        "frame-recovered.png": "460924f5f5b0c094198b5692fef57f256b6f1bc3b33e5684ba1a5e11cfc8a763"
+      }
+    },
+    "webgpu-animation-morph": {
+      "fixture": "morph.vpak",
+      "sha256": "20f48871072e6b912912403bdb98d44d904a6206ad5aaa54c246628608d25a5e",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "28f23c2c696bdf35670e86b87f5a8c61cce14486db5b02f2a3af486251a43fea",
+      "captures": {
+        "frame-initial.png": "731ff7637975a1ac0e406470d3e138a6cf73de2a35006e44d9c6f26ecd393f37",
+        "frame-posed.png": "85e1ad80fb8292396c470de023ea68c6b8d01981cf154549c10e8b9eeac60362",
+        "frame-recovered.png": "85e1ad80fb8292396c470de023ea68c6b8d01981cf154549c10e8b9eeac60362"
+      }
+    },
+    "webgpu-animation-events": {
+      "fixture": "events.vpak",
+      "sha256": "0da58ca8ed0c9fb173f2b32b684967df104e6551c3496fc4a81bf495c07da8f8",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "fa606aada8af1a353e50bb73d6290e9de38e84c8559e44ae6068411c5464ecb7",
+      "captures": {}
+    },
+    "webgpu-animation-morph-transition": {
+      "fixture": "morph-transition.vpak",
+      "sha256": "d46282bbc71718f733f5d85101a193f4e3e618f78edecaae2fca6d5ecb8da48b",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "a5e8f0bdb1174cbced1b099f0634b7e8288a46a59ffea7619f0c6fc09a16309e",
+      "captures": {
+        "frame-fade-middle.png": "d30b41c3c62c15033462fc9f5af9f09ae01cfdea52e77eb1022bf66f601fb03c",
+        "frame-fade-recovered.png": "d30b41c3c62c15033462fc9f5af9f09ae01cfdea52e77eb1022bf66f601fb03c",
+        "frame-fade-rejected.png": "d30b41c3c62c15033462fc9f5af9f09ae01cfdea52e77eb1022bf66f601fb03c",
+        "frame-fade-start.png": "57694f9cb1594f2cbd9b57d49f80508131b9909d2fb8173ba2243d73db243671",
+        "frame-interrupted-start.png": "d30b41c3c62c15033462fc9f5af9f09ae01cfdea52e77eb1022bf66f601fb03c",
+        "frame-survey.png": "a327c7e6c35fb91ea233512f1c85dac6b5085dcda26c7d1110fdbea74d88a129",
+        "frame-walk.png": "57694f9cb1594f2cbd9b57d49f80508131b9909d2fb8173ba2243d73db243671"
+      }
+    },
+    "webgpu-animation-root-motion": {
+      "fixture": "root-motion.vpak",
+      "sha256": "565d8052ac7b418c139ffe4295108041d851cb897c21b9554680f6f5c4b691a3",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "407adece2fbacef7c7c7e98b8dd9ebc8c9079a0bace24e57b38a9fb2ff20e96d",
+      "captures": {
+        "frame-moving-recovered.png": "05ce827b582bc835eed061d0e5cccf1a301db76a48beed0fbe1706722c4e9903",
+        "frame-moving.png": "05ce827b582bc835eed061d0e5cccf1a301db76a48beed0fbe1706722c4e9903",
+        "frame-turnaround-start.png": "b497ac8f7c073e3ef16a602eaf8787d5a467a4588b3aa4a863c51822aa868e4e",
+        "frame-wall.png": "b497ac8f7c073e3ef16a602eaf8787d5a467a4588b3aa4a863c51822aa868e4e"
+      }
+    },
+    "webgpu-animation-root-basis": {
+      "fixture": "root-basis.vpak",
+      "sha256": "35aed1ed5bfd1177a365b858de18692ea135be36101abcb2f10317816399e242",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "54d132208d3e202923becc7d9ca3b259277ad98b6431c76881b342634385e562",
+      "captures": {
+        "frame-moving-recovered.png": "191845084d430250875f0dfcff43c04b2270c473a416473d2767b5231df0fc1b",
+        "frame-moving.png": "191845084d430250875f0dfcff43c04b2270c473a416473d2767b5231df0fc1b",
+        "frame-turnaround-start.png": "c19c363647801758d649cb60ec40e209c5a6f68d150c47e69196d6025e438f57",
+        "frame-wall.png": "c19c363647801758d649cb60ec40e209c5a6f68d150c47e69196d6025e438f57"
+      }
+    },
+    "webgpu-animation-rigid-root": {
+      "fixture": "rigid-root.vpak",
+      "sha256": "2b7601e0bf0623f63dde8979b62493b3bd1e5e75cebeebe7d80ea1cde7af3c29",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "ae687d8c275d84514b6c28910d8d8ec54623b609e04aefc9b4e2a763bf6a7244",
+      "captures": {
+        "frame-moving-recovered.png": "90193167cfff53e2d346792e7b73ed1b5f2175f251dda7c26662a52846a473f6",
+        "frame-moving.png": "90193167cfff53e2d346792e7b73ed1b5f2175f251dda7c26662a52846a473f6",
+        "frame-paused-fade.png": "580dc69b89ea2268bf29d0f3a17a69887f0350ca5748a78daad38c5bdcfcc2b6",
+        "frame-wall.png": "580dc69b89ea2268bf29d0f3a17a69887f0350ca5748a78daad38c5bdcfcc2b6"
+      }
+    },
+    "webgpu-animation-rigid-fade": {
+      "fixture": "rigid-fade.vpak",
+      "sha256": "f78dc1ec74a4fa485f550a88f1a4fbb537036e0fb4665495cc0ac18c4b5988b9",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "63834dba1f3c345e78d19ba0e38a4c006d0ff219d061cea3870192049aca3254",
+      "captures": {
+        "frame-middle.png": "48607de59f0b7fb11450a5a7a4b7edd6d874c7ace513f9b3dd28fb907946b6a3",
+        "frame-recovered.png": "48607de59f0b7fb11450a5a7a4b7edd6d874c7ace513f9b3dd28fb907946b6a3",
+        "frame-wall.png": "9a7b4c886a41ae751cc1c58d83a69397fb859ccc6a07a268e1f6a3aecaf9071c"
+      }
+    },
+    "webgpu-animation-rigid-fade-free": {
+      "fixture": "rigid-fade-free.vpak",
+      "sha256": "67bdd74de73eb32ca9c2c9e47f53476dd73b3adc8195946d6dffdd9ac64e2e6d",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "886ed1d38085e2e2ab40c25bea3a1b855d88d212600b58ab0bea9513e863f835",
+      "captures": {
+        "frame-complete.png": "f896631cda696d0d7c1c146ddc28823c1946cd3956fb5da9295ebe07e0b7d3f0",
+        "frame-middle.png": "e4c6095f19bd24a71b76120177168a6940bce7eb53f40876a6024d3ca9e9ff2c",
+        "frame-recovered.png": "e4c6095f19bd24a71b76120177168a6940bce7eb53f40876a6024d3ca9e9ff2c"
+      }
+    },
+    "webgpu-animation-retarget-transition": {
+      "fixture": "retarget.vpak",
+      "sha256": "0a929dfd3e468f73111bd329ad1046fa7be8a56a918836bd32106677198f8c9a",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "4ea872e25f639ebf24a6b6684d8be2bf55e8ed189e2a254df9cf38fa4f072ae6",
+      "captures": {
+        "frame-fade-middle.png": "5d6462c4e103de5e8ad7c7c75a925fdd1270b3fe756fab2aea47b9c7813e7a8f",
+        "frame-fade-recovered.png": "5d6462c4e103de5e8ad7c7c75a925fdd1270b3fe756fab2aea47b9c7813e7a8f",
+        "frame-fade-rejected.png": "5d6462c4e103de5e8ad7c7c75a925fdd1270b3fe756fab2aea47b9c7813e7a8f",
+        "frame-fade-start.png": "287a52026db22a0326d6b3f4db4f4db5f446a9c02f0b332f4dbd188d3053ce85",
+        "frame-interrupted-start.png": "5d6462c4e103de5e8ad7c7c75a925fdd1270b3fe756fab2aea47b9c7813e7a8f",
+        "frame-survey.png": "52204ea4cf5d44a3168ca40af437143efef02d412dc3f1f2bb341ef877e64542",
+        "frame-walk.png": "287a52026db22a0326d6b3f4db4f4db5f446a9c02f0b332f4dbd188d3053ce85"
+      }
+    },
+    "webgpu-animation-retarget-baked-transition": {
+      "fixture": "retarget-baked.vpak",
+      "sha256": "e3096861ab47441cb27128380ba30f3f9c64fa49fab2fa3e00e098259597b227",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "0c562d1a7fe3246df4f1397ff673eaae142a93611063744bf522f3c4f066501f",
+      "captures": {
+        "frame-fade-middle.png": "5d6462c4e103de5e8ad7c7c75a925fdd1270b3fe756fab2aea47b9c7813e7a8f",
+        "frame-fade-recovered.png": "5d6462c4e103de5e8ad7c7c75a925fdd1270b3fe756fab2aea47b9c7813e7a8f",
+        "frame-fade-rejected.png": "5d6462c4e103de5e8ad7c7c75a925fdd1270b3fe756fab2aea47b9c7813e7a8f",
+        "frame-fade-start.png": "287a52026db22a0326d6b3f4db4f4db5f446a9c02f0b332f4dbd188d3053ce85",
+        "frame-interrupted-start.png": "5d6462c4e103de5e8ad7c7c75a925fdd1270b3fe756fab2aea47b9c7813e7a8f",
+        "frame-survey.png": "52204ea4cf5d44a3168ca40af437143efef02d412dc3f1f2bb341ef877e64542",
+        "frame-walk.png": "287a52026db22a0326d6b3f4db4f4db5f446a9c02f0b332f4dbd188d3053ce85"
+      }
+    },
+    "webgpu-animation-retarget-root": {
+      "fixture": "retarget-root.vpak",
+      "sha256": "d24896e50e41153802a9c11dbafa0ead07f6c535cdeafa89d7fabae9a5b87169",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "54427ba742f13626bac6e51bfa42b388cfaebe9b6fbd626cd9a00d3cb808761b",
+      "captures": {
+        "frame-moving-recovered.png": "0ffba49ad325f6c7623af97f9e46e5152331e2d45722abeefe4883d50a5905e6",
+        "frame-moving.png": "0ffba49ad325f6c7623af97f9e46e5152331e2d45722abeefe4883d50a5905e6",
+        "frame-turnaround-start.png": "e011c37519e0aaa34ca8e3b5a264cf9fe1acd595c3d85aa851174b7753869d04",
+        "frame-wall.png": "e011c37519e0aaa34ca8e3b5a264cf9fe1acd595c3d85aa851174b7753869d04"
+      }
+    },
+    "webgpu-animation-retarget-rigid": {
+      "fixture": "retarget-rigid.vpak",
+      "sha256": "05dc1560f9856a15d86de754fda4a806afc839c563f5cc79b061ade6a76b56f3",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "519b36dd36edff581323d1e03796367cd4d1b492226dd59ece30cacb3cf2bd0c",
+      "captures": {
+        "frame-moving-recovered.png": "90193167cfff53e2d346792e7b73ed1b5f2175f251dda7c26662a52846a473f6",
+        "frame-moving.png": "90193167cfff53e2d346792e7b73ed1b5f2175f251dda7c26662a52846a473f6",
+        "frame-paused-fade.png": "580dc69b89ea2268bf29d0f3a17a69887f0350ca5748a78daad38c5bdcfcc2b6",
+        "frame-wall.png": "580dc69b89ea2268bf29d0f3a17a69887f0350ca5748a78daad38c5bdcfcc2b6"
+      }
+    },
+    "webgpu-animation-retarget-fade": {
+      "fixture": "retarget-fade.vpak",
+      "sha256": "a8d3e634d76329c18b0936bb71da76254ccdb5083afa09ca4d39c848e949269e",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "8586680703f5c848150a159a25c3db086d85de6391e6ba899e981b5ce0774caf",
+      "captures": {
+        "frame-middle.png": "49a7c313f5d6f160ff46d8c63c6c2f5a9ad7a9c51cf11ae2152c06ec3b1c32d0",
+        "frame-recovered.png": "49a7c313f5d6f160ff46d8c63c6c2f5a9ad7a9c51cf11ae2152c06ec3b1c32d0",
+        "frame-wall.png": "39301c21a627f36c698429b4fc7344f6b33eba3d004ae31463d55fab11a9a1e8"
+      }
+    },
+    "webgpu-animation-retarget-fade-free": {
+      "fixture": "retarget-fade-free.vpak",
+      "sha256": "efbf714f15c3c240db571df7920eec723eae283aeb2ad73576f2d5119f3ad021",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "51bc30382eb5c03b45398ce3ad0a0ffb5c47f0f0958b2070ddd2b57ac8b85447",
+      "captures": {
+        "frame-complete.png": "950e5c9129aad29099b8c2939180d876441ce47347da879adc81af66a7c0b5fb",
+        "frame-middle.png": "4c9cb8be3964437f68eec3ab352effd8113577913f4164be46995b635c49b6d1",
+        "frame-recovered.png": "4c9cb8be3964437f68eec3ab352effd8113577913f4164be46995b635c49b6d1"
+      }
+    },
+    "webgpu-reference-atelier": {
+      "fixture": "game.vpak",
+      "sha256": "c5fc6c6c6543b44bd80f61604be9046fdac4a3494d34cf0a714f7dd0c2f506e8",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "6f95dfaefbd40521c900f2ea55c1c8c4d5c689897f07369566cf5d6fb4215392",
+      "captures": {
+        "frame.png": "dd95214350948e398e8c4fd6641f1665602754242d79783beddf91639524d50e",
+        "scene-0.png": "01ea32fece97f518eb55e6182ef94ba9ab26c24fe27523b22a488e15ea1d76f8",
+        "scene-1.png": "d8493c6530cb8fc004789b399531625e182a3e1a0d03e71f47f264e8a304f83c",
+        "scene-2.png": "01ea32fece97f518eb55e6182ef94ba9ab26c24fe27523b22a488e15ea1d76f8",
+        "scene-3.png": "d8493c6530cb8fc004789b399531625e182a3e1a0d03e71f47f264e8a304f83c",
+        "scene-4.png": "01ea32fece97f518eb55e6182ef94ba9ab26c24fe27523b22a488e15ea1d76f8"
+      }
+    },
+    "webgl-reference-atelier": {
+      "fixture": "game.vpak",
+      "sha256": "c5fc6c6c6543b44bd80f61604be9046fdac4a3494d34cf0a714f7dd0c2f506e8",
+      "backend": "webgl",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "02306847160333f13f697f1242ea16ca29ba2e4dd7e7251dcc88ed2cfd59bd81",
+      "captures": {
+        "frame.png": "dd95214350948e398e8c4fd6641f1665602754242d79783beddf91639524d50e",
+        "scene-0.png": "01ea32fece97f518eb55e6182ef94ba9ab26c24fe27523b22a488e15ea1d76f8",
+        "scene-1.png": "d8493c6530cb8fc004789b399531625e182a3e1a0d03e71f47f264e8a304f83c",
+        "scene-2.png": "01ea32fece97f518eb55e6182ef94ba9ab26c24fe27523b22a488e15ea1d76f8",
+        "scene-3.png": "d8493c6530cb8fc004789b399531625e182a3e1a0d03e71f47f264e8a304f83c",
+        "scene-4.png": "01ea32fece97f518eb55e6182ef94ba9ab26c24fe27523b22a488e15ea1d76f8"
+      }
+    },
+    "webgpu-reference-sky-relay": {
+      "fixture": "game.vpak",
+      "sha256": "95f7f5bf80163525d87e1cdd9717194a1adf714551ee4951f3726b4315b79e89",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "31b1ba84ee233a6f9919f5002f21f6c689e9e0d80cb8d2ba94fdc62ef9eb3d21",
+      "captures": {
+        "frame.png": "2961794173201835fcf58b23ac207145ed0f4eb881334d6c12ffea03c4583f45",
+        "scene-0.png": "3cb94ae37413cebdacc1c02f34002a752ea0b4a36410b77e0f615ecab2a3780f",
+        "scene-1.png": "3de2e92bf0fa4000c83865784f4a431fd3928350f7b0186dc4c77537fe5d0eaa",
+        "scene-2.png": "3cb94ae37413cebdacc1c02f34002a752ea0b4a36410b77e0f615ecab2a3780f",
+        "scene-3.png": "3cb94ae37413cebdacc1c02f34002a752ea0b4a36410b77e0f615ecab2a3780f"
+      }
+    },
+    "webgl-reference-sky-relay": {
+      "fixture": "game.vpak",
+      "sha256": "95f7f5bf80163525d87e1cdd9717194a1adf714551ee4951f3726b4315b79e89",
+      "backend": "webgl",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "e78f52c49b1ed22fe43d9230657b28dd02fe427e3e78c4bc01814506c8bb5d88",
+      "captures": {
+        "frame.png": "2961794173201835fcf58b23ac207145ed0f4eb881334d6c12ffea03c4583f45",
+        "scene-0.png": "3cb94ae37413cebdacc1c02f34002a752ea0b4a36410b77e0f615ecab2a3780f",
+        "scene-1.png": "3de2e92bf0fa4000c83865784f4a431fd3928350f7b0186dc4c77537fe5d0eaa",
+        "scene-2.png": "3cb94ae37413cebdacc1c02f34002a752ea0b4a36410b77e0f615ecab2a3780f",
+        "scene-3.png": "3cb94ae37413cebdacc1c02f34002a752ea0b4a36410b77e0f615ecab2a3780f"
+      }
+    },
+    "webgpu-reference-river-run": {
+      "fixture": "game.vpak",
+      "sha256": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "c3756e27e8f0866a0079144faed5bc101622568fe466e9e5af6809b326a2eea0",
+      "captures": {
+        "frame.png": "4e322edac3fc474dd001d1db5d2d8b08c2cb113715a9de6442bbaac3c649023a",
+        "scene-0.png": "b8b909412a14442054d8c0dc2cd3b4045258c12509b0ee4b9288ce66736524d3",
+        "scene-1.png": "63f87edb9e03973b11fb5c583413d6269e449e8c80b93480484b1f36d1421907",
+        "scene-2.png": "b8b909412a14442054d8c0dc2cd3b4045258c12509b0ee4b9288ce66736524d3",
+        "scene-3.png": "b8b909412a14442054d8c0dc2cd3b4045258c12509b0ee4b9288ce66736524d3"
+      }
+    },
+    "webgl-reference-river-run": {
+      "fixture": "game.vpak",
+      "sha256": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+      "backend": "webgl",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "d59ec4739e7ad7ce741dd1b18c0dc3ffada716723b8975c7eb29327e63110a81",
+      "captures": {
+        "frame.png": "938a9273be73e59e259b01af70361ba032825d3bbe3c83b7f766483c9c884955",
+        "scene-0.png": "3776adf113ec0281a3a06f1689e630094ffc549165f699854c6c4d18fccf73f9",
+        "scene-1.png": "63f87edb9e03973b11fb5c583413d6269e449e8c80b93480484b1f36d1421907",
+        "scene-2.png": "3776adf113ec0281a3a06f1689e630094ffc549165f699854c6c4d18fccf73f9",
+        "scene-3.png": "3776adf113ec0281a3a06f1689e630094ffc549165f699854c6c4d18fccf73f9"
+      }
+    },
+    "webgpu-effects-shadow": {
+      "fixture": "shadow.vpak",
+      "sha256": "b27104fd0e632a397fbcb94a3e5a49d748e44a3aac8bbf1ced6417c0ccdb8d9c",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "5d643bcc9d38ebf11d3d117215cb17dd96a9606df6efbf2c54cc75704708b975",
+      "captures": {
+        "direct.png": "b9aed479e60a22de3a1c0873431c1ba76c0ed35fbe2484c36550b973b1092f8a",
+        "frame.png": "d6b292073a13cc0fe5f2dc367f28ed4d67ae8a59891f0960458b5da3ad363366",
+        "uncast.png": "b9aed479e60a22de3a1c0873431c1ba76c0ed35fbe2484c36550b973b1092f8a"
+      }
+    },
+    "webgl-effects-shadow": {
+      "fixture": "shadow.vpak",
+      "sha256": "b27104fd0e632a397fbcb94a3e5a49d748e44a3aac8bbf1ced6417c0ccdb8d9c",
+      "backend": "webgl",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "5bce5f66a95112a2dee686e707925efbedfc420edaa156aa750dc7109bc7fa1d",
+      "captures": {
+        "direct.png": "b9aed479e60a22de3a1c0873431c1ba76c0ed35fbe2484c36550b973b1092f8a",
+        "frame.png": "d6b292073a13cc0fe5f2dc367f28ed4d67ae8a59891f0960458b5da3ad363366",
+        "uncast.png": "b9aed479e60a22de3a1c0873431c1ba76c0ed35fbe2484c36550b973b1092f8a"
+      }
+    },
+    "webgpu-effects-fog": {
+      "fixture": "fog.vpak",
+      "sha256": "461a803724f93c09a5891b423ec35b0ad36a4249b4c379c25a289fcf66718ec0",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "9ebf1464c9d18bb19912775bef1d89a372ddba61125d91f98589c8adabb572e4",
+      "captures": {
+        "absorb.png": "0dd264f023ac35a9c60b78c2af8a6153d0fdf3c1efaa2ddcd2a3e32e05d9a714",
+        "frame.png": "b8b909412a14442054d8c0dc2cd3b4045258c12509b0ee4b9288ce66736524d3",
+        "outside.png": "69a93b3582da8c100690c66dbed13277a2c89395e16b813f0d09bc9d3f1c7963",
+        "vacuum.png": "69a93b3582da8c100690c66dbed13277a2c89395e16b813f0d09bc9d3f1c7963"
+      }
+    },
+    "webgl-effects-fog": {
+      "fixture": "fog.vpak",
+      "sha256": "461a803724f93c09a5891b423ec35b0ad36a4249b4c379c25a289fcf66718ec0",
+      "backend": "webgl",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "e18b0c0baf73244ea0548c6af34865836cdccb7ea790c1a1e3acf77ac11d8043",
+      "captures": {
+        "absorb.png": "8e7a166a301f8280cb95f7d6f41d427714eb08bd0b1bd356892d6ee14e17c0d4",
+        "frame.png": "3776adf113ec0281a3a06f1689e630094ffc549165f699854c6c4d18fccf73f9",
+        "outside.png": "69a93b3582da8c100690c66dbed13277a2c89395e16b813f0d09bc9d3f1c7963",
+        "vacuum.png": "69a93b3582da8c100690c66dbed13277a2c89395e16b813f0d09bc9d3f1c7963"
+      }
+    },
+    "webgpu-touch-river-run": {
+      "fixture": "game.vpak",
+      "sha256": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+      "backend": "webgpu",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "7e737eb604b74d55a537d7893ab1518dc3d3f017f3ebad52cfdda40e93b13393",
+      "captures": {
+        "frame.png": "ec10c527395bbb64921b39c40bdb568580c50301a0f112b65a864fcb894bfd5b",
+        "keyboard.png": "7fe5bb03a9f3849b8899e163e3d7f6b28d15120efea5476f874844ea75937571",
+        "landscape.png": "d9600632e6c6e7c4572a65b5c544025bc72a90acce82efc9a7a44ff705b94c59",
+        "rest.png": "6533f358c57567b62de2c502bcf6652922e43bb1775625f33d91b5ca6d8986df",
+        "touch.png": "ec10c527395bbb64921b39c40bdb568580c50301a0f112b65a864fcb894bfd5b"
+      }
+    },
+    "webgl-touch-river-run": {
+      "fixture": "game.vpak",
+      "sha256": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+      "backend": "webgl",
+      "browser": "HeadlessChrome/149.0.7827.55",
+      "passed": true,
+      "state_sha256": "19178b53a0034a0dcfbe5620d77ab6c174d88ea4554fcd89ec8e7d77cbe876ae",
+      "captures": {
+        "frame.png": "851da499ac787633b3a31673f29bd714b9158e4c4a9f035f23e862c6ede6e68d",
+        "keyboard.png": "af00761fcdd5984b2ad0b267eb1011924debc7d3b7b067347a0403c093cf1ca0",
+        "landscape.png": "e491ff91cafa83c00fb72c9c915ca5ed5633996517d62c2765decbe245152e66",
+        "rest.png": "a00c06796363c7635e2cc0cf5a935131848bbda28c5474a0c8ef089072dbbdc0",
+        "touch.png": "851da499ac787633b3a31673f29bd714b9158e4c4a9f035f23e862c6ede6e68d"
+      }
+    }
+  },
+  "character_pairs": {
+    "dynamics-assembly": {
+      "same_fixture": true,
+      "backends": [
+        "BrowserWebGpu",
+        "Gl"
+      ],
+      "same_state": true,
+      "same_png": true
+    },
+    "character-walk": {
+      "same_fixture": true,
+      "backends": [
+        "BrowserWebGpu",
+        "Gl"
+      ],
+      "same_state": true,
+      "same_png": true
+    },
+    "character-follow": {
+      "same_fixture": true,
+      "backends": [
+        "BrowserWebGpu",
+        "Gl"
+      ],
+      "same_state": true,
+      "same_png": true
+    },
+    "character-follow-gamepad": {
+      "same_fixture": true,
+      "backends": [
+        "BrowserWebGpu",
+        "Gl"
+      ],
+      "same_state": true,
+      "same_png": true
+    },
+    "character-follow-touch": {
+      "same_fixture": true,
+      "backends": [
+        "BrowserWebGpu",
+        "Gl"
+      ],
+      "same_state": true,
+      "same_png": true
+    }
+  },
+  "motion_pairs": {
+    "retarget-rigid": {
+      "max_position_m": 0,
+      "max_angle_rad": 0,
+      "events": []
+    },
+    "retarget-fade": {
+      "max_position_m": 2.689741202440919e-06,
+      "max_angle_rad": 3.887416704246914e-05,
+      "events": [
+        {
+          "owner": "player",
+          "clip": "alternate",
+          "name": "before-wall",
+          "phase": 0.07,
+          "tick": 17
+        }
+      ]
+    },
+    "retarget-fade-free": {
+      "max_position_m": 6.084488474807699e-06,
+      "max_angle_rad": 0,
+      "events": [
+        {
+          "owner": "player",
+          "clip": "alternate",
+          "name": "before-wall",
+          "phase": 0.07,
+          "tick": 17
+        },
+        {
+          "owner": "player",
+          "clip": "alternate",
+          "name": "beyond-wall",
+          "phase": 0.7,
+          "tick": 54
+        },
+        {
+          "owner": "player",
+          "clip": "alternate",
+          "name": "before-wall",
+          "phase": 0.07,
+          "tick": 77
+        },
+        {
+          "owner": "player",
+          "clip": "alternate",
+          "name": "beyond-wall",
+          "phase": 0.7,
+          "tick": 114
+        }
+      ]
+    }
+  },
+  "touch_continuation": {
+    "runs": 3,
+    "samples": 9,
+    "desktop": true
+  },
+  "exact_pixels": true,
+  "passed": true
+}

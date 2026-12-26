@@ -445,3 +445,68 @@ fn phase_condition_reads_current_leaf_phase() {
     // Phase reaches 0.85 after step 9; the edge fires on the next tick.
     assert_eq!(switched_at, Some(10));
 }
+
+#[test]
+fn clip_clock_restores_interrupted_fades_and_fails_atomically() {
+    let rig = rig();
+    let clips = [
+        clip(&rig, "idle", 1.0, 0.5),
+        clip(&rig, "walk", 0.8, 1.5),
+        clip(&rig, "run", 0.5, 3.0),
+    ];
+    let built = build(
+        &rig,
+        &clips,
+        0.3,
+        FadeCurve::SmoothStep,
+        PhaseSync::Preserve,
+    );
+    let mut live = GraphPlayer::new(built.graph.clone()).unwrap();
+    live.advance(0.29).unwrap();
+    live.set_param(built.go, ParamValue::Bool(true)).unwrap();
+    for (tick, speed) in [0., 4., 4., 0., 0., 4., 4.].into_iter().enumerate() {
+        live.set_param(built.speed, ParamValue::Float(speed))
+            .unwrap();
+        let frame = live.advance(0.07).unwrap();
+        let saved = live.clip_machine_clock().unwrap();
+        let encoded = serde_json::to_value(&saved).unwrap();
+        let mut restored = GraphPlayer::new(built.graph.clone()).unwrap();
+        restored
+            .set_param(built.speed, ParamValue::Float(speed))
+            .unwrap();
+        let pose = restored.restore_clip_machine_clock(&saved).unwrap();
+        assert_eq!(pose.local(), frame.pose.local(), "pose at {tick}");
+        assert_eq!(
+            live.machine_status(built.machine),
+            restored.machine_status(built.machine)
+        );
+        for (field, invalid) in [
+            ("/clocks/0", serde_json::json!(f64::NAN.to_bits())),
+            ("/clocks/1", serde_json::json!(2.0_f64.to_bits())),
+            ("/current", serde_json::json!(3)),
+            ("/fade/source", serde_json::json!(3)),
+            ("/fade/duration", serde_json::json!(2.0_f64.to_bits())),
+            ("/fade/elapsed", serde_json::json!(1.0_f64.to_bits())),
+        ] {
+            let mut bad = encoded.clone();
+            *bad.pointer_mut(field).unwrap() = invalid;
+            let clock = serde_json::from_value(bad).unwrap();
+            assert!(restored.restore_clip_machine_clock(&clock).is_err());
+            assert_eq!(restored.clip_machine_clock().unwrap(), saved);
+        }
+        let mut other = live.clone();
+        for n in 0..45 {
+            if n == 1 {
+                for p in [&mut other, &mut restored] {
+                    p.set_param(built.graph.param("stop").unwrap(), ParamValue::Bool(true))
+                        .unwrap();
+                }
+            }
+            let a = other.advance(1. / 60.).unwrap();
+            let b = restored.advance(1. / 60.).unwrap();
+            assert_eq!(a.pose.local(), b.pose.local());
+            assert_eq!(a.root_motion, b.root_motion);
+            assert_eq!(a.skin_matrices, b.skin_matrices);
+        }
+    }
+}

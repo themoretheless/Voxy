@@ -1,0 +1,173 @@
+{
+  "reason": "These 9 of 12 planned bodycam-quality runs silently fell back to the 120 Hz main/default display instead of the requested M27P6 160 Hz secondary display; they are excluded from all 160 Hz evidence and interval claims.",
+  "requested_window_monitor": "refresh:160",
+  "valid_runs": [
+    "pair01-bodycam",
+    "pair01-bodycam-75",
+    "pair01-bodycam-50"
+  ],
+  "excluded_runs": [
+    {
+      "label": "pair01-bodycam-balanced",
+      "arm": "bodycam-balanced",
+      "display": {
+        "monitor": "Monitor #41055",
+        "refresh_hz": 120.0,
+        "window_position": [
+          0,
+          78
+        ],
+        "window_size": [
+          3840,
+          2160
+        ]
+      },
+      "requested_window_monitor": "refresh:160",
+      "validation": "EXCLUDED: landed on 120Hz Monitor #41055 (main/default display), not requested M27P6 160Hz"
+    },
+    {
+      "label": "pair02-bodycam-balanced",
+      "arm": "bodycam-balanced",
+      "display": {
+        "monitor": "Monitor #41055",
+        "refresh_hz": 120.0,
+        "window_position": [
+          1096,
+          438
+        ],
+        "window_size": [
+          1920,
+          1080
+        ]
+      },
+      "requested_window_monitor": "refresh:160",
+      "validation": "EXCLUDED: landed on 120Hz Monitor #41055 (main/default display), not requested M27P6 160Hz"
+    },
+    {
+      "label": "pair02-bodycam-50",
+      "arm": "bodycam-50",
+      "display": {
+        "monitor": "Monitor #41055",
+        "refresh_hz": 120.0,
+        "window_position": [
+          1096,
+          438
+        ],
+        "window_size": [
+          1920,
+          1080
+        ]
+      },
+      "requested_window_monitor": "refresh:160",
+      "validation": "EXCLUDED: landed on 120Hz Monitor #41055 (main/default display), not requested M27P6 160Hz"
+    },
+    {
+      "label": "pair02-bodycam-75",
+      "arm": "bodycam-75",
+      "display": {
+        "monitor": "Monitor #41055",
+        "refresh_hz": 120.0,
+        "window_position": [
+          1096,
+          438
+        ],
+        "window_size": [
+          1920,
+          1080
+        ]
+      },
+      "requested_window_monitor": "refresh:160",
+      "validation": "EXCLUDED: landed on 120Hz Monitor #41055 (main/default display), not requested M27P6 160Hz"
+    },
+    {
+      "label": "pair02-bodycam",
+      "arm": "bodycam",
+      "display": {
+        "monitor": "Monitor #41055",
+        "refresh_hz": 120.0,
+        "window_position": [
+          1096,
+          438
+        ],
+        "window_size": [
+          1920,
+          1080
+        ]
+      },
+      "requested_window_monitor": "refresh:160",
+      "validation": "EXCLUDED: landed on 120Hz Monitor #41055 (main/default display), not requested M27P6 160Hz"
+    },
+    {
+      "label": "pair03-bodycam",
+      "arm": "bodycam",
+      "display": {
+        "monitor": "Monitor #41055",
+        "refresh_hz": 120.0,
+        "window_position": [
+          1096,
+          438
+        ],
+        "window_size": [
+          1920,
+          1080
+        ]
+      },
+      "requested_window_monitor": "refresh:160",
+      "validation": "EXCLUDED: landed on 120Hz Monitor #41055 (main/default display), not requested M27P6 160Hz"
+    },
+    {
+      "label": "pair03-bodycam-75",
+      "arm": "bodycam-75",
+      "display": {
+        "monitor": "Monitor #41055",
+        "refresh_hz": 120.0,
+        "window_position": [
+          1096,
+          438
+        ],
+        "window_size": [
+          1920,
+          1080
+        ]
+      },
+      "requested_window_monitor": "refresh:160",
+      "validation": "EXCLUDED: landed on 120Hz Monitor #41055 (main/default display), not requested M27P6 160Hz"
+    },
+    {
+      "label": "pair03-bodycam-50",
+      "arm": "bodycam-50",
+      "display": {
+        "monitor": "Monitor #41055",
+        "refresh_hz": 120.0,
+        "window_position": [
+          1096,
+          438
+        ],
+        "window_size": [
+          1920,
+          1080
+        ]
+      },
+      "requested_window_monitor": "refresh:160",
+      "validation": "EXCLUDED: landed on 120Hz Monitor #41055 (main/default display), not requested M27P6 160Hz"
+    },
+    {
+      "label": "pair03-bodycam-balanced",
+      "arm": "bodycam-balanced",
+      "display": {
+        "monitor": "Monitor #41055",
+        "refresh_hz": 120.0,
+        "window_position": [
+          1096,
+          438
+        ],
+        "window_size": [
+          1920,
+          1080
+        ]
+      },
+      "requested_window_monitor": "refresh:160",
+      "validation": "EXCLUDED: landed on 120Hz Monitor #41055 (main/default display), not requested M27P6 160Hz"
+    }
+  ]
+}

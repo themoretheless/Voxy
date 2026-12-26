@@ -1,7 +1,10 @@
 //! Float readback of low-light precision and HDR exposure overflow.
 use voxy_render::TextureBlit;
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn verify(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -148,7 +151,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     })
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn resolve_half(
     device: &wgpu::Device,
     queue: &wgpu::Queue,

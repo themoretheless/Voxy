@@ -1,0 +1,376 @@
+{
+ "schema": "voxy.hair.gpu-resident.v2",
+ "capture": "target/release/examples/female_render --secondary-motion [--gpu-hair-render] --snapshot <png> [--hair-preset <json>]",
+ "parity": {
+  "canonical": {
+   "changed_px_any": 1,
+   "changed_px_gt3": 0,
+   "changed_px_gt8": 0,
+   "max_abs_diff": 2,
+   "mean_abs_diff_mask": 0.0,
+   "mean_luma_cpu": 139.87,
+   "mean_luma_gpu": 139.87,
+   "mask_px": 62854
+  },
+  "canonical-ao1": {
+   "changed_px_any": 2,
+   "changed_px_gt3": 0,
+   "changed_px_gt8": 0,
+   "max_abs_diff": 1,
+   "mean_abs_diff_mask": 0.0,
+   "mean_luma_cpu": 141.54,
+   "mean_luma_gpu": 141.54,
+   "mask_px": 62854
+  },
+  "canonical-ao0": {
+   "changed_px_any": 2,
+   "changed_px_gt3": 0,
+   "changed_px_gt8": 0,
+   "max_abs_diff": 1,
+   "mean_abs_diff_mask": 0.0,
+   "mean_luma_cpu": 142.3,
+   "mean_luma_gpu": 142.3,
+   "mask_px": 62854
+  },
+  "canonical-ss0": {
+   "changed_px_any": 4,
+   "changed_px_gt3": 0,
+   "changed_px_gt8": 0,
+   "max_abs_diff": 1,
+   "mean_abs_diff_mask": 0.0,
+   "mean_luma_cpu": 141.54,
+   "mean_luma_gpu": 141.54,
+   "mask_px": 62854
+  },
+  "braid": {
+   "changed_px_any": 2510,
+   "changed_px_gt3": 709,
+   "changed_px_gt8": 118,
+   "max_abs_diff": 35,
+   "mean_abs_diff_mask": 0.095,
+   "mean_luma_cpu": 142.71,
+   "mean_luma_gpu": 142.71,
+   "mask_px": 61269
+  },
+  "loose-tendrils": {
+   "changed_px_any": 6456,
+   "changed_px_gt3": 4114,
+   "changed_px_gt8": 1515,
+   "max_abs_diff": 56,
+   "mean_abs_diff_mask": 0.529,
+   "mean_luma_cpu": 138.52,
+   "mean_luma_gpu": 138.54,
+   "mask_px": 62683
+  },
+  "wolf-cut": {
+   "changed_px_any": 5882,
+   "changed_px_gt3": 4008,
+   "changed_px_gt8": 1552,
+   "max_abs_diff": 43,
+   "mean_abs_diff_mask": 0.495,
+   "mean_luma_cpu": 139.96,
+   "mean_luma_gpu": 139.93,
+   "mask_px": 63525
+  },
+  "bubble-ponytail": {
+   "changed_px_any": 1874,
+   "changed_px_gt3": 901,
+   "changed_px_gt8": 279,
+   "max_abs_diff": 43,
+   "mean_abs_diff_mask": 0.124,
+   "mean_luma_cpu": 144.07,
+   "mean_luma_gpu": 144.06,
+   "mask_px": 60784
+  },
+  "ombre": {
+   "changed_px_any": 18649,
+   "changed_px_gt3": 14592,
+   "changed_px_gt8": 8355,
+   "max_abs_diff": 85,
+   "mean_abs_diff_mask": 2.772,
+   "mean_luma_cpu": 124.59,
+   "mean_luma_gpu": 124.48,
+   "mask_px": 63104
+  },
+  "salt-and-pepper": {
+   "changed_px_any": 7779,
+   "changed_px_gt3": 4782,
+   "changed_px_gt8": 1458,
+   "max_abs_diff": 36,
+   "mean_abs_diff_mask": 0.551,
+   "mean_luma_cpu": 138.01,
+   "mean_luma_gpu": 138.05,
+   "mask_px": 63432
+  },
+  "bob-with-bangs": {
+   "changed_px_any": 4726,
+   "changed_px_gt3": 2415,
+   "changed_px_gt8": 799,
+   "max_abs_diff": 63,
+   "mean_abs_diff_mask": 0.331,
+   "mean_luma_cpu": 139.76,
+   "mean_luma_gpu": 139.75,
+   "mask_px": 62779
+  },
+  "high-ponytail": {
+   "changed_px_any": 5,
+   "changed_px_gt3": 0,
+   "changed_px_gt8": 0,
+   "max_abs_diff": 1,
+   "mean_abs_diff_mask": 0.0,
+   "mean_luma_cpu": 140.59,
+   "mean_luma_gpu": 140.59,
+   "mask_px": 62794
+  }
+ },
+ "gradient": {
+  "ombre": {
+   "cpu": {
+    "affected_px": 18726,
+    "mean_luma_on": 71.55,
+    "mean_luma_off": 55.52,
+    "delta_pct": 28.9,
+    "changed_px_gt8": 15337,
+    "max_abs_diff": 107,
+    "mean_r_over_b_on": 1.596,
+    "mean_r_over_b_off": 1.513
+   },
+   "gpu": {
+    "affected_px": 18721,
+    "mean_luma_on": 71.22,
+    "mean_luma_off": 55.63,
+    "delta_pct": 28.0,
+    "changed_px_gt8": 15277,
+    "max_abs_diff": 103,
+    "mean_r_over_b_on": 1.598,
+    "mean_r_over_b_off": 1.512
+   }
+  },
+  "salt-and-pepper": {
+   "cpu": {
+    "affected_px": 7851,
+    "mean_luma_on": 76.04,
+    "mean_luma_off": 68.33,
+    "delta_pct": 11.3,
+    "changed_px_gt8": 4585,
+    "max_abs_diff": 47,
+    "mean_r_over_b_on": 1.176,
+    "mean_r_over_b_off": 1.274
+   },
+   "gpu": {
+    "affected_px": 7845,
+    "mean_luma_on": 76.36,
+    "mean_luma_off": 68.43,
+    "delta_pct": 11.6,
+    "changed_px_gt8": 4599,
+    "max_abs_diff": 46,
+    "mean_r_over_b_on": 1.178,
+    "mean_r_over_b_off": 1.274
+   }
+  }
+ },
+ "ao": {
+  "canonical": {
+   "cpu": {
+    "affected_px": 4337,
+    "mean_luma_on": 63.74,
+    "mean_luma_off": 74.83,
+    "delta_pct": -14.8,
+    "changed_px_gt8": 3662,
+    "max_abs_diff": 68,
+    "mean_r_over_b_on": 1.635,
+    "mean_r_over_b_off": 1.618
+   },
+   "gpu": {
+    "affected_px": 4335,
+    "mean_luma_on": 63.71,
+    "mean_luma_off": 74.8,
+    "delta_pct": -14.8,
+    "changed_px_gt8": 3662,
+    "max_abs_diff": 68,
+    "mean_r_over_b_on": 1.635,
+    "mean_r_over_b_off": 1.618
+   }
+  }
+ },
+ "self_shadow": {
+  "canonical": {
+   "cpu": {
+    "affected_px": 4338,
+    "mean_luma_on": 39.6,
+    "mean_luma_off": 63.75,
+    "delta_pct": -37.9,
+    "changed_px_gt8": 4332,
+    "max_abs_diff": 76,
+    "mean_r_over_b_on": 1.733,
+    "mean_r_over_b_off": 1.635
+   },
+   "gpu": {
+    "affected_px": 4340,
+    "mean_luma_on": 39.64,
+    "mean_luma_off": 63.78,
+    "delta_pct": -37.9,
+    "changed_px_gt8": 4332,
+    "max_abs_diff": 76,
+    "mean_r_over_b_on": 1.733,
+    "mean_r_over_b_off": 1.635
+   }
+  }
+ },
+ "chunks": {
+  "canonical": {
+   "vertices": 2363760,
+   "chunks": 2,
+   "chunk_bytes": [
+    100661316,
+    25248500
+   ],
+   "frame_upload_bytes": 630336,
+   "exposure_upload_bytes": 2363760
+  },
+  "canonical-ao1": {
+   "vertices": 2363760,
+   "chunks": 2,
+   "chunk_bytes": [
+    100661316,
+    25248500
+   ],
+   "frame_upload_bytes": 630336,
+   "exposure_upload_bytes": 2363760
+  },
+  "canonical-ao0": {
+   "vertices": 2363760,
+   "chunks": 2,
+   "chunk_bytes": [
+    100661316,
+    25248500
+   ],
+   "frame_upload_bytes": 630336,
+   "exposure_upload_bytes": 2363760
+  },
+  "canonical-ss0": {
+   "vertices": 2363760,
+   "chunks": 2,
+   "chunk_bytes": [
+    100661316,
+    25248500
+   ],
+   "frame_upload_bytes": 630336,
+   "exposure_upload_bytes": 2363760
+  },
+  "braid": {
+   "vertices": 2273040,
+   "chunks": 2,
+   "chunk_bytes": [
+    100661316,
+    20416148
+   ],
+   "frame_upload_bytes": 606144,
+   "exposure_upload_bytes": 2273040
+  },
+  "loose-tendrils": {
+   "vertices": 2232720,
+   "chunks": 2,
+   "chunk_bytes": [
+    100661316,
+    18268436
+   ],
+   "frame_upload_bytes": 595392,
+   "exposure_upload_bytes": 2232720
+  },
+  "wolf-cut": {
+   "vertices": 2338560,
+   "chunks": 2,
+   "chunk_bytes": [
+    100661316,
+    23906180
+   ],
+   "frame_upload_bytes": 623616,
+   "exposure_upload_bytes": 2338560
+  },
+  "bubble-ponytail": {
+   "vertices": 1869840,
+   "chunks": 1,
+   "chunk_bytes": [
+    99600244
+   ],
+   "frame_upload_bytes": 498624,
+   "exposure_upload_bytes": 1869840
+  },
+  "ombre": {
+   "vertices": 2414160,
+   "chunks": 2,
+   "chunk_bytes": [
+    100661316,
+    27933140
+   ],
+   "frame_upload_bytes": 643776,
+   "exposure_upload_bytes": 2414160
+  },
+  "salt-and-pepper": {
+   "vertices": 2257920,
+   "chunks": 2,
+   "chunk_bytes": [
+    100661316,
+    19610756
+   ],
+   "frame_upload_bytes": 602112,
+   "exposure_upload_bytes": 2257920
+  },
+  "bob-with-bangs": {
+   "vertices": 2530080,
+   "chunks": 2,
+   "chunk_bytes": [
+    100661316,
+    34107812
+   ],
+   "frame_upload_bytes": 674688,
+   "exposure_upload_bytes": 2530080
+  },
+  "high-ponytail": {
+   "vertices": 2545200,
+   "chunks": 2,
+   "chunk_bytes": [
+    100661316,
+    34913204
+   ],
+   "frame_upload_bytes": 678720,
+   "exposure_upload_bytes": 2545200
+  }
+ },
+ "ao_self_shadow_combined": {
+  "cpu": {
+   "affected_px": 4337,
+   "mean_luma_on": 39.58,
+   "mean_luma_off": 74.83,
+   "delta_pct": -47.1,
+   "changed_px_gt8": 4335,
+   "max_abs_diff": 96,
+   "mean_r_over_b_on": 1.734,
+   "mean_r_over_b_off": 1.618
+  },
+  "gpu": {
+   "affected_px": 4335,
+   "mean_luma_on": 39.54,
+   "mean_luma_off": 74.8,
+   "delta_pct": -47.1,
+   "changed_px_gt8": 4335,
+   "max_abs_diff": 96,
+   "mean_r_over_b_on": 1.734,
+   "mean_r_over_b_off": 1.618
+  }
+ },
+ "alpha": {
+  "artifacts": "alpha/canonical-ao{1,0}-{cpu,gpu}.png (+ logs, --debug-exposure)",
+  "hair_mask_px": 4335,
+  "ao0_mean_alpha_cpu": 1.0,
+  "ao0_mean_alpha_gpu": 1.0,
+  "ao1_mean_alpha_cpu": 0.7263,
+  "ao1_mean_alpha_gpu": 0.7263,
+  "ao_alpha_reduction_pct_cpu": 27.37,
+  "ao_alpha_reduction_pct_gpu": 27.37,
+  "cpu_gpu_alpha_max_abs_diff": 0.0,
+  "cpu_gpu_alpha_mean_abs_diff": 0.0,
+  "note": "AO-only (self_shadow_strength=0 in both ao1/ao0 presets). alpha mean 1.0 -> 0.7263 = -27.37% (CPU==GPU exactly). Rendered mean luma on the AO-affected pixels is -14.82% CPU / -14.83% GPU (see ao.canonical), not -47%. The -47% figure belongs to AO+self-shadow combined (see ao_self_shadow_combined)."
+ }
+}

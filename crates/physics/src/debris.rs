@@ -205,6 +205,10 @@ pub fn step_debris(
 ///
 /// # Errors
 /// Nonfinite or negative `dt`, invalid ground/obstacle bounds, or numerical overflow.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub fn step_debris_with_obstacles(
     bodies: &mut [DebrisBody],
     dt: f64,
@@ -414,6 +418,10 @@ pub fn step_debris_with_obstacles(
 ///
 /// # Errors
 /// Rejects invalid [`CrumbleSettings`] or nonfinite `impact_energy_j`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub fn crumble_debris_on_impact(
     bodies: &mut Vec<DebrisBody>,
     impact_energy_j: f64,
@@ -453,7 +461,7 @@ pub fn crumble_debris_on_impact(
         }
         let world_hull = body.world_hull();
         let mut world_piece = body.piece.clone();
-        world_piece.hull = world_hull.clone();
+        world_piece.hull.clone_from(&world_hull);
         world_piece.center_m = body.position_m;
         world_piece.velocity_m_s = body.velocity_m_s;
         let single_release = DebrisRelease {
@@ -566,6 +574,10 @@ pub fn crumble_debris_on_impact(
 ///
 /// # Errors
 /// Rejects invalid [`CrumbleSettings`] or nonfinite `impact_energy_j`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub fn crumble_debris_multi_fragment(
     bodies: &mut Vec<DebrisBody>,
     impact_energy_j: f64,
@@ -606,7 +618,7 @@ pub fn crumble_debris_multi_fragment(
         }
         let world_hull = body.world_hull();
         let mut world_piece = body.piece.clone();
-        world_piece.hull = world_hull.clone();
+        world_piece.hull.clone_from(&world_hull);
         world_piece.center_m = body.position_m;
         world_piece.velocity_m_s = body.velocity_m_s;
         let single_release = DebrisRelease {
@@ -820,6 +832,10 @@ pub struct DebrisAbrasionReport {
 ///
 /// # Errors
 /// Rejects invalid settings, negative load/sliding distance, or degenerate hull geometry.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub fn abrade_debris_hull(
     bodies: &mut [DebrisBody],
     ground: &DebrisGround,
@@ -985,6 +1001,10 @@ impl Default for DebrisWorldContact {
 /// Units follow the collision world (voxel units for `physics_voxel`).
 /// # Errors
 /// Invalid step, a body initially overlapping the world, or backend failures.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub fn step_debris_in_world(
     bodies: &mut [DebrisBody],
     dt: f64,
@@ -1375,6 +1395,39 @@ fn rotate(r: Mat3, theta: Vec3) -> Mat3 {
     cols[2] = cross(cols[0], cols[1]);
     out = transpose(cols);
     out
+}
+
+/// Evaluates the inverse-CDF quantile of the Rosin–Rammler / Weibull brittle fragment mass
+/// distribution $m(u) = m_0 \left[-\ln(1 - u)\right]^{1/k}$ for $u \in [0, 1)$.
+#[must_use]
+pub fn weibull_fragment_mass_quantile(u_01: f64, scale_mass_kg: f64, shape_k: f64) -> Option<f64> {
+    if !u_01.is_finite()
+        || !scale_mass_kg.is_finite()
+        || !shape_k.is_finite()
+        || !(0.0..1.0).contains(&u_01)
+        || scale_mass_kg <= 0.0
+        || shape_k <= 0.0
+    {
+        return None;
+    }
+    if u_01 == 0.0 {
+        return Some(0.0);
+    }
+    let m = scale_mass_kg * (-(1.0 - u_01).ln()).powf(1.0 / shape_k);
+    m.is_finite().then_some(m)
+}
+
+#[cfg(test)]
+mod weibull_quantile_tests {
+    use super::*;
+
+    #[test]
+    fn weibull_fragment_mass_quantile_is_monotonic_in_u() {
+        let q1 = weibull_fragment_mass_quantile(0.2, 1.5, 2.0).unwrap();
+        let q2 = weibull_fragment_mass_quantile(0.8, 1.5, 2.0).unwrap();
+        assert!(q2 > q1 && q1 > 0.0);
+        assert!(weibull_fragment_mass_quantile(1.0, 1.5, 2.0).is_none());
+    }
 }
 
 #[cfg(test)]

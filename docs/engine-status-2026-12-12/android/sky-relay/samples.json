@@ -1,0 +1,1682 @@
+[
+  {
+    "active_objects": 29,
+    "scene": "main.scene.json",
+    "scene_blake3": "0342928c7a4f78aa17bd608ebef786d252d43e0d9919e9c91bfe642ef805c7b0",
+    "step": 0,
+    "tick": 0,
+    "watch": {
+      "arena-scout": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          1.0,
+          0.5099999904632568,
+          3.0
+        ]
+      },
+      "goal-2": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-3": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          -2.75,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-beacon": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.9020000100135803,
+          0.0
+        ]
+      },
+      "hero": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.5099999904632568,
+          4.0
+        ]
+      },
+      "moving-shuttle": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          4.599999904632568,
+          0.4699999988079071,
+          2.0
+        ]
+      },
+      "relay-ready": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "victory-trophy": null
+    }
+  },
+  {
+    "active_objects": 29,
+    "scene": "main.scene.json",
+    "scene_blake3": "3f31f42da0b03501a97c41cc25084098b9b8028a33d44b3b5e26875e7b309b59",
+    "step": 1,
+    "tick": 1,
+    "watch": {
+      "arena-scout": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          1.0750000476837158,
+          0.5061110854148865,
+          3.0
+        ]
+      },
+      "goal-2": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-3": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          -2.75,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-beacon": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.9020000100135803,
+          0.0
+        ]
+      },
+      "hero": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.5061110854148865,
+          3.924999952316284
+        ]
+      },
+      "moving-shuttle": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          4.599999904632568,
+          0.4699999988079071,
+          1.9946666955947876
+        ]
+      },
+      "relay-ready": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "victory-trophy": null
+    }
+  },
+  {
+    "active_objects": 29,
+    "scene": "main.scene.json",
+    "scene_blake3": "68553c6f64627c8ed1e88ff8f44052be8bd818c1dc2e83c461dce3eac42fd81d",
+    "step": 18,
+    "tick": 18,
+    "watch": {
+      "arena-scout": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          2.299999952316284,
+          0.5,
+          3.0
+        ]
+      },
+      "goal-2": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-3": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          -2.75,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-beacon": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.9020000100135803,
+          0.0
+        ]
+      },
+      "hero": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.4461110830307007,
+          2.6500000953674316
+        ]
+      },
+      "moving-shuttle": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          4.599999904632568,
+          0.4699999988079071,
+          1.9040005207061768
+        ]
+      },
+      "relay-ready": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "victory-trophy": null
+    }
+  },
+  {
+    "active_objects": 29,
+    "scene": "main.scene.json",
+    "scene_blake3": "e23de6b46be83711b448474dfe8cc8671803d8f714cdc5e498c6de50e4f8a393",
+    "step": 37,
+    "tick": 37,
+    "watch": {
+      "arena-scout": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.5,
+          3.0
+        ]
+      },
+      "goal-2": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-3": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          -2.75,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-beacon": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.9020000100135803,
+          0.0
+        ]
+      },
+      "hero": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.6466666460037231,
+          1.225000023841858
+        ]
+      },
+      "moving-shuttle": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          4.599999904632568,
+          0.4699999988079071,
+          1.8026677370071411
+        ]
+      },
+      "relay-ready": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "victory-trophy": null
+    }
+  },
+  {
+    "active_objects": 29,
+    "scene": "main.scene.json",
+    "scene_blake3": "701d18595b127946a7cf8d8364fbbfe6ac230d0213d8e19791e78842aa542d44",
+    "step": 53,
+    "tick": 53,
+    "watch": {
+      "arena-scout": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.5,
+          3.0
+        ]
+      },
+      "goal-2": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-3": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          -2.75,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-beacon": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.9020000100135803,
+          0.0
+        ]
+      },
+      "hero": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.7266666889190674,
+          0.02499999850988388
+        ]
+      },
+      "moving-shuttle": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          4.599999904632568,
+          0.4699999988079071,
+          1.7173348665237427
+        ]
+      },
+      "relay-ready": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "victory-trophy": null
+    }
+  },
+  {
+    "active_objects": 29,
+    "scene": "main.scene.json",
+    "scene_blake3": "15e5809a0cc743ca5d6bddea9a7223d4ea86703c3c268418d1193a6e6e3b8e81",
+    "step": 82,
+    "tick": 82,
+    "watch": {
+      "arena-scout": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.5,
+          3.0
+        ]
+      },
+      "goal-2": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-3": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          -2.75,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-beacon": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.9020000100135803,
+          0.0
+        ]
+      },
+      "hero": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          1.5379571914672852,
+          0.5,
+          -1.512957215309143
+        ]
+      },
+      "moving-shuttle": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          4.599999904632568,
+          0.4699999988079071,
+          1.562669038772583
+        ]
+      },
+      "relay-ready": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "victory-trophy": null
+    }
+  },
+  {
+    "active_objects": 29,
+    "scene": "main.scene.json",
+    "scene_blake3": "9f8b7edf55c33cd485c7d6b2ac4f8a2f146ce08f911e432d9986e15804651cc6",
+    "step": 109,
+    "tick": 109,
+    "watch": {
+      "arena-scout": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.5,
+          3.0
+        ]
+      },
+      "goal-2": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-3": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          -2.75,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-beacon": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.9020000100135803,
+          0.0
+        ]
+      },
+      "hero": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          2.969848394393921,
+          0.5,
+          -2.9448485374450684
+        ]
+      },
+      "moving-shuttle": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          4.599999904632568,
+          0.4699999988079071,
+          1.4186698198318481
+        ]
+      },
+      "relay-ready": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "victory-trophy": null
+    }
+  },
+  {
+    "active_objects": 29,
+    "scene": "main.scene.json",
+    "scene_blake3": "044165134f9164671d2312b58d5ac8030b75227a5d508c5d226d0401d82f6cd8",
+    "step": 146,
+    "tick": 146,
+    "watch": {
+      "arena-scout": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.5,
+          3.0
+        ]
+      },
+      "goal-2": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-3": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          -2.75,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-beacon": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.9020000100135803,
+          0.0
+        ]
+      },
+      "hero": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.19484847784042358,
+          0.5,
+          -2.9448485374450684
+        ]
+      },
+      "moving-shuttle": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          4.599999904632568,
+          0.4699999988079071,
+          1.2213375568389893
+        ]
+      },
+      "relay-ready": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "victory-trophy": null
+    }
+  },
+  {
+    "active_objects": 28,
+    "scene": "main.scene.json",
+    "scene_blake3": "c1337ac69667f8df4e6fef57d4015baf0197c10e3eeb4e47ce6ac604a924d58f",
+    "step": 185,
+    "tick": 185,
+    "watch": {
+      "arena-scout": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.5,
+          3.0
+        ]
+      },
+      "goal-2": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-3": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          -2.75,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-beacon": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.9020000100135803,
+          0.0
+        ]
+      },
+      "hero": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          -2.730151414871216,
+          0.5,
+          -2.9448485374450684
+        ]
+      },
+      "moving-shuttle": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          4.599999904632568,
+          0.4699999988079071,
+          1.0133386850357056
+        ]
+      },
+      "relay-ready": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "victory-trophy": null
+    }
+  },
+  {
+    "active_objects": 28,
+    "scene": "main.scene.json",
+    "scene_blake3": "6225198695cf10049f3c29e5ad2e4dc3acedc7cfa4c2806c46cf14d99ffdc3c2",
+    "step": 195,
+    "tick": 195,
+    "watch": {
+      "arena-scout": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.5,
+          3.0
+        ]
+      },
+      "goal-2": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-3": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          -2.75,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-beacon": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.9020000100135803,
+          0.0
+        ]
+      },
+      "hero": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          -2.730151414871216,
+          0.5,
+          -2.9448485374450684
+        ]
+      },
+      "moving-shuttle": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          4.599999904632568,
+          0.4699999988079071,
+          0.9600056409835815
+        ]
+      },
+      "relay-ready": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "victory-trophy": null
+    }
+  },
+  {
+    "active_objects": 7,
+    "scene": "victory.scene.json",
+    "scene_blake3": "c1c2ba14206db8a73cfbd2ccce5c8b1b48e6b62880e2e830fcfdd1acf2edd650",
+    "step": 196,
+    "tick": 196,
+    "watch": {
+      "arena-scout": null,
+      "goal-2": null,
+      "goal-3": null,
+      "goal-beacon": null,
+      "hero": null,
+      "moving-shuttle": null,
+      "relay-ready": null,
+      "victory-trophy": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2100000381469727,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 7,
+    "scene": "victory.scene.json",
+    "scene_blake3": "013647bf1755dd29cb55058c8b18f63c2fb371acea65fa690d3d1263a66b9935",
+    "step": 200,
+    "tick": 200,
+    "watch": {
+      "arena-scout": null,
+      "goal-2": null,
+      "goal-3": null,
+      "goal-beacon": null,
+      "hero": null,
+      "moving-shuttle": null,
+      "relay-ready": null,
+      "victory-trophy": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.10646452009677887,
+          0.0,
+          0.9943165183067322
+        ],
+        "translation": [
+          0.0,
+          1.2100000381469727,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 29,
+    "scene": "main.scene.json",
+    "scene_blake3": "0342928c7a4f78aa17bd608ebef786d252d43e0d9919e9c91bfe642ef805c7b0",
+    "step": 201,
+    "tick": 201,
+    "watch": {
+      "arena-scout": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          1.0,
+          0.5099999904632568,
+          3.0
+        ]
+      },
+      "goal-2": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-3": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          -2.75,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-beacon": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.9020000100135803,
+          0.0
+        ]
+      },
+      "hero": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.5099999904632568,
+          4.0
+        ]
+      },
+      "moving-shuttle": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          4.599999904632568,
+          0.4699999988079071,
+          2.0
+        ]
+      },
+      "relay-ready": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "victory-trophy": null
+    }
+  },
+  {
+    "active_objects": 29,
+    "scene": "main.scene.json",
+    "scene_blake3": "4c5040d32a6b1d8beaf3f51c81fde7d53c9eda84cbc3aa6e8b445328869a749b",
+    "step": 205,
+    "tick": 205,
+    "watch": {
+      "arena-scout": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          1.2999999523162842,
+          0.5,
+          3.0
+        ]
+      },
+      "goal-2": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-3": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          -2.75,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-beacon": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.9020000100135803,
+          0.0
+        ]
+      },
+      "hero": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.5,
+          3.700000047683716
+        ]
+      },
+      "moving-shuttle": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          4.599999904632568,
+          0.4699999988079071,
+          1.9786667823791504
+        ]
+      },
+      "relay-ready": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "victory-trophy": null
+    }
+  },
+  {
+    "active_objects": 29,
+    "scene": "main.scene.json",
+    "scene_blake3": "0342928c7a4f78aa17bd608ebef786d252d43e0d9919e9c91bfe642ef805c7b0",
+    "step": 206,
+    "tick": 206,
+    "watch": {
+      "arena-scout": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          1.0,
+          0.5099999904632568,
+          3.0
+        ]
+      },
+      "goal-2": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-3": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          -2.75,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-beacon": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.9020000100135803,
+          0.0
+        ]
+      },
+      "hero": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.5099999904632568,
+          4.0
+        ]
+      },
+      "moving-shuttle": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          4.599999904632568,
+          0.4699999988079071,
+          2.0
+        ]
+      },
+      "relay-ready": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "victory-trophy": null
+    }
+  },
+  {
+    "active_objects": 29,
+    "scene": "main.scene.json",
+    "scene_blake3": "d46a5c09f1671b977b386c8ebbbb41663e0b850bf96261e3b7ac9bb06a2d558d",
+    "step": 214,
+    "tick": 214,
+    "watch": {
+      "arena-scout": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          1.5750000476837158,
+          0.5,
+          3.0
+        ]
+      },
+      "goal-2": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-3": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          -2.75,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-beacon": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.9020000100135803,
+          0.0
+        ]
+      },
+      "hero": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.5,
+          3.4000000953674316
+        ]
+      },
+      "moving-shuttle": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          4.599999904632568,
+          0.4699999988079071,
+          1.9573335647583008
+        ]
+      },
+      "relay-ready": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "victory-trophy": null
+    }
+  },
+  {
+    "active_objects": 29,
+    "scene": "main.scene.json",
+    "scene_blake3": "5638ed7bca0b352f7919944e949edf295bb8e23dbab1479cad5677cc3bcf9f20",
+    "step": 222,
+    "tick": 222,
+    "watch": {
+      "arena-scout": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          2.1500000953674316,
+          0.5,
+          3.0
+        ]
+      },
+      "goal-2": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          3.0,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-3": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          -2.75,
+          0.9020000100135803,
+          -3.0
+        ]
+      },
+      "goal-beacon": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.9020000100135803,
+          0.0
+        ]
+      },
+      "hero": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.5,
+          3.4000000953674316
+        ]
+      },
+      "moving-shuttle": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          4.599999904632568,
+          0.4699999988079071,
+          1.9146671295166016
+        ]
+      },
+      "relay-ready": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "victory-trophy": null
+    }
+  }
+]

@@ -46,6 +46,10 @@ fn clip(rig: &Skeleton, seed: f32, duration: f32) -> AnimationClip {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "Linux adapter checks run via tools/test_linux_gpu.py"
+)]
 fn wgpu_pose_eval_matches_the_cpu_reference_for_a_crowd() {
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default()))

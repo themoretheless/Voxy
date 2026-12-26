@@ -1,0 +1,39 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/v2_math",
+    "crates/v2_reflect_derive",
+    "crates/v2_ecs",
+    "crates/v2_assets",
+    "crates/v2_audio",
+    "crates/v2_world",
+    "crates/v2_physics",
+    "crates/v2_ui",
+    "crates/v2_render",
+    "crates/v2_runtime",
+    "crates/v2_editor",
+    "crates/v2_arch_guard",
+    "examples/sandbox/game",
+    "examples/sandbox/player",
+    "examples/sandbox/editor",
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+version = "0.1.0"
+
+[workspace.dependencies]
+wgpu = "30.0.1"
+winit = "0.30.13"
+pollster = "1.0.1"
+cpal = "0.15.3"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev.package."*"]
+opt-level = 2

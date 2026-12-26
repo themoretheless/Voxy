@@ -1,0 +1,169 @@
+{
+  "results": {
+    "fall": {
+      "pairs": 420,
+      "median_ms": [
+        0.24152755989583335,
+        0.09530392968749998
+      ],
+      "p99_ms": [
+        0.8817256979166666,
+        0.346447265625
+      ],
+      "delta_percent": -60.54,
+      "tail_percent": -60.71,
+      "wins": 414
+    },
+    "scatter": {
+      "pairs": 420,
+      "median_ms": [
+        0.6552865,
+        0.2543801875
+      ],
+      "p99_ms": [
+        7.048661375,
+        4.091734375000001
+      ],
+      "delta_percent": -61.18,
+      "tail_percent": -41.95,
+      "wins": 394
+    },
+    "compound": {
+      "pairs": 420,
+      "median_ms": [
+        0.33329165625,
+        0.12951237499999999
+      ],
+      "p99_ms": [
+        2.70203515625,
+        2.2995768125
+      ],
+      "delta_percent": -61.14,
+      "tail_percent": -14.89,
+      "wins": 388
+    },
+    "bounce": {
+      "pairs": 420,
+      "median_ms": [
+        0.0509375,
+        0.030644093749999997
+      ],
+      "p99_ms": [
+        0.9340112916666667,
+        0.7291345520833334
+      ],
+      "delta_percent": -39.84,
+      "tail_percent": -21.94,
+      "wins": 361
+    },
+    "slide": {
+      "pairs": 420,
+      "median_ms": [
+        0.6146068124999999,
+        0.48064843749999997
+      ],
+      "p99_ms": [
+        10.024901,
+        10.192885375
+      ],
+      "delta_percent": -21.8,
+      "tail_percent": 1.68,
+      "wins": 337
+    },
+    "stack": {
+      "pairs": 420,
+      "median_ms": [
+        0.16888150000000002,
+        0.058246531250000004
+      ],
+      "p99_ms": [
+        1.5686458333333333,
+        1.1869192708333334
+      ],
+      "delta_percent": -65.51,
+      "tail_percent": -24.33,
+      "wins": 393
+    }
+  },
+  "traces": {
+    "fall": {
+      "bytes": 20800,
+      "sha256": "df98c1084a2e26d1a87ef583f0c7071bda6f7f7e88377942bc28fa0204eb197b"
+    },
+    "bounce": {
+      "bytes": 6720,
+      "sha256": "60f97c01cd0efe2e8fb2823751824ec3c15519ad7b81e1728cfd5d22da451940"
+    },
+    "scatter": {
+      "bytes": 229376,
+      "sha256": "b4615b72c9f378ab2d269dfb9c516a339deecd2927f57f05e74b8f38bbe0e72e"
+    },
+    "compound": {
+      "bytes": 57344,
+      "sha256": "ecca9430b00d53576bbaf93f3615438d43b10072660195157a9e0974c7ea4370"
+    },
+    "slide": {
+      "bytes": 114688,
+      "sha256": "2e6aa8a5246674b4fc43a7f6949104ffc42dd5fdfb92c55281908976907812cf"
+    },
+    "stack": {
+      "bytes": 21504,
+      "sha256": "48519fb40ee963ea704f4f0debb8c7f921e5973b9df0e4043d48ae3544f3d4b6"
+    }
+  },
+  "before": {
+    "capsule_3d.rs": "394c0fa0b2454ddb04a3c3c3b9bdc375747550b217e6d2940ef721b7d51c8b5c",
+    "lib.rs": "5078a00a123c55e835a69814127cccd4f8d11013856907ab0ac6e993b75c4e00",
+    "linear_3d/broad_phase.rs": "2ad12593c828fadae9be8639b5c0d23fe94ab1d113528aa866061dac93fe0302",
+    "linear_3d/contacts.rs": "8db0a1cf6484feddcece2c6e76195aae64c6811ce2d9dfea1b91dd0bc1ba01b9",
+    "linear_3d/input.rs": "3496eb8c5ec120d864a9133422b30da3671f97a11502b055dd931879e1342d7c",
+    "linear_3d/joints/assembly.rs": "f418ad1b454280b4943f2ae4717338a9ff0d4990556a6ef029cc685a5f5d5223",
+    "linear_3d/joints/tests.rs": "0f166f8874225d32abc232f781a26a0cdd4c5b16c9c936d479fe7eca2ee1bc62",
+    "linear_3d/joints.rs": "fefb69455717ce1ae72e034480cadb042ebc934392d1c27d3dee67b44e5756bb",
+    "linear_3d/planar.rs": "7fd823c33261549a65b715ca67f18ff5613e49c96a78ac399091f4e2dcb40102",
+    "linear_3d/rounded.rs": "8595684cf18da2f549a0d849f9b956020bcd33380dccdf27a6e9525988ed3019",
+    "linear_3d/tests.rs": "7a7606bbef1d73e4b2cc26d0017d330c2ca3885e2c1f7e7c34800ac8d34774c3",
+    "linear_3d/triangle.rs": "a85597e8f53574047913b34dc86900d9699d1e43a6a528a1a3277b7df7f75f8b",
+    "linear_3d.rs": "9a5369ade801e18c8068265489c8492ef4237483c3df9b09547d123d973adc84",
+    "math.rs": "467d217011e9b8da4f6da27e556d9186735296e006c9248baaf2bbe1e2e9b335",
+    "rigid_2d.rs": "f182cc4c364a72f21c3de520b4256437225fc6751db811ea6ec825239dc826a2",
+    "rigid_3d.rs": "dd9f1ba96be86806169e051e1eceedc0897ecdcbc7375569b3454718e02e4b91",
+    "sphere_3d.rs": "b13844d046751f695bfab7e30a928bc7297335b24037da6fd0cb336257022f40",
+    "triangle_3d.rs": "0eaf63aa81a761100d1185a2f8f3a7fae06d78074bd17246752333494dbd2cfc"
+  },
+  "after": {
+    "capsule_3d.rs": "394c0fa0b2454ddb04a3c3c3b9bdc375747550b217e6d2940ef721b7d51c8b5c",
+    "lib.rs": "5078a00a123c55e835a69814127cccd4f8d11013856907ab0ac6e993b75c4e00",
+    "linear_3d/broad_phase.rs": "a7dd680518e0de720906430a3a4b827c4d22a4678864b16d00a09109a1a5ace9",
+    "linear_3d/contacts.rs": "932a219c0c594372811ab51f26a1fc7083a4296d767e04eba678aa8efb86b018",
+    "linear_3d/input.rs": "3496eb8c5ec120d864a9133422b30da3671f97a11502b055dd931879e1342d7c",
+    "linear_3d/joints/assembly.rs": "f418ad1b454280b4943f2ae4717338a9ff0d4990556a6ef029cc685a5f5d5223",
+    "linear_3d/joints/tests.rs": "0f166f8874225d32abc232f781a26a0cdd4c5b16c9c936d479fe7eca2ee1bc62",
+    "linear_3d/joints.rs": "fefb69455717ce1ae72e034480cadb042ebc934392d1c27d3dee67b44e5756bb",
+    "linear_3d/planar.rs": "7fd823c33261549a65b715ca67f18ff5613e49c96a78ac399091f4e2dcb40102",
+    "linear_3d/rounded.rs": "8595684cf18da2f549a0d849f9b956020bcd33380dccdf27a6e9525988ed3019",
+    "linear_3d/tests.rs": "7a7606bbef1d73e4b2cc26d0017d330c2ca3885e2c1f7e7c34800ac8d34774c3",
+    "linear_3d/triangle.rs": "a85597e8f53574047913b34dc86900d9699d1e43a6a528a1a3277b7df7f75f8b",
+    "linear_3d.rs": "9a5369ade801e18c8068265489c8492ef4237483c3df9b09547d123d973adc84",
+    "math.rs": "467d217011e9b8da4f6da27e556d9186735296e006c9248baaf2bbe1e2e9b335",
+    "rigid_2d.rs": "f182cc4c364a72f21c3de520b4256437225fc6751db811ea6ec825239dc826a2",
+    "rigid_3d.rs": "dd9f1ba96be86806169e051e1eceedc0897ecdcbc7375569b3454718e02e4b91",
+    "sphere_3d.rs": "b13844d046751f695bfab7e30a928bc7297335b24037da6fd0cb336257022f40",
+    "triangle_3d.rs": "0eaf63aa81a761100d1185a2f8f3a7fae06d78074bd17246752333494dbd2cfc"
+  },
+  "bench": "f27f8d57c43baea21c96b32078f5a5fa065e1df293f493645870d7d2d86127e0",
+  "flags": [
+    "--edition=2024",
+    "-C",
+    "opt-level=3",
+    "-C",
+    "codegen-units=1"
+  ],
+  "rustc": "rustc 1.98.0-nightly (d1fc603d1 2026-05-26)\nbinary: rustc\ncommit-hash: d1fc603d1788cc3c0eebdb94a45a61c4f33b1674\ncommit-date: 2026-05-26\nhost: aarch64-apple-darwin\nrelease: 1.98.0-nightly\nLLVM version: 22.1.6\n",
+  "machine": "Apple M4 Max",
+  "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "warmup_pairs": 2,
+  "executable": "44d05f58f51238a29a68af63f148066588508f46fa01093f0141b21b63968b7b",
+  "swap": false,
+  "scale": 4
+}

@@ -1,12 +1,17 @@
 //! Bounded support queries over the same affine boxes used by character physics.
+mod queries;
+pub use queries::{AngularBoxHit, BoxSweepHit, RayHit, RayQuery, SceneQueries};
+#[path = "support_checkpoint.rs"]
+mod checkpoint;
 use super::{
     BoxCollider, PhysicsError, StaticWorld, static_world, validate_extents,
     validate_static_collider,
 };
+pub use checkpoint::SupportAnchorCheckpoint;
 use glam::{DMat3, DVec3};
 use voxy_scene::{NodeId, SceneGraph, SceneId};
-const MAX_COLLIDERS: usize = 4096;
-const MAX_QUERIES: usize = 65536;
+pub(crate) const MAX_COLLIDERS: usize = 4096;
+pub(crate) const MAX_QUERIES: usize = 65536;
 
 /// Budget shared by all probes and anchor resolutions in a staged tick.
 #[derive(Clone, Copy, Debug)]
@@ -73,6 +78,7 @@ pub struct SupportContact {
 #[derive(Clone, Debug)]
 struct Surface {
     owner: NodeId,
+    layers: crate::CollisionLayers,
     center: DVec3,
     edges: DMat3,
     inverse: DMat3,
@@ -90,6 +96,7 @@ fn normal_direction(vector: DVec3) -> Result<DVec3, PhysicsError> {
 pub struct SupportWorld {
     scene: SceneId,
     surfaces: Vec<Surface>,
+    character_layers: std::collections::BTreeMap<NodeId, crate::CollisionLayers>,
 }
 impl SupportWorld {
     /// Immutable geometry snapshot. Rebuild once after platform transform updates.
@@ -102,7 +109,9 @@ impl SupportWorld {
         for (owner, collider) in scene.active_components::<BoxCollider>() {
             validate_static_collider(scene, owner, *collider)?;
         }
-        Self::from_static_world(&static_world(scene)?)
+        let mut world = Self::from_static_world(&static_world(scene)?)?;
+        world.bind_character_layers(scene);
+        Ok(world)
     }
     pub(crate) fn from_static_world(world: &StaticWorld) -> Result<Self, PhysicsError> {
         if world.0.len() > MAX_COLLIDERS {
@@ -127,6 +136,7 @@ impl SupportWorld {
             ];
             surfaces.push(Surface {
                 owner: obstacle.owner,
+                layers: obstacle.layers,
                 center: obstacle.shape.center,
                 edges,
                 inverse,
@@ -138,14 +148,64 @@ impl SupportWorld {
         Ok(Self {
             scene: world.1,
             surfaces,
+            character_layers: Default::default(),
         })
     }
+    pub(crate) fn bind_character_layers(&mut self, scene: &SceneGraph) {
+        self.character_layers = scene
+            .active_components::<crate::CollisionLayers>()
+            .map(|(owner, layers)| (owner, *layers))
+            .collect();
+    }
+
+    /// Selects supports accepted by the character's collision layers.
+    /// # Errors
+    /// Rejects a snapshot scan that exceeds the remaining query budget.
+    pub fn for_character(
+        &self,
+        owner: NodeId,
+        budget: &mut SupportQueryBudget,
+    ) -> Result<std::borrow::Cow<'_, Self>, PhysicsError> {
+        if self.character_layers.is_empty() {
+            return Ok(std::borrow::Cow::Borrowed(self));
+        }
+        budget.charge_work(self.surfaces.len())?;
+        let layers = self
+            .character_layers
+            .get(&owner)
+            .copied()
+            .unwrap_or_default();
+        let Some(excluded) = self
+            .surfaces
+            .iter()
+            .position(|surface| !layers.interacts(surface.layers))
+        else {
+            return Ok(std::borrow::Cow::Borrowed(self));
+        };
+        let mut surfaces = self.surfaces[..excluded].to_vec();
+        surfaces.extend(
+            self.surfaces[excluded + 1..]
+                .iter()
+                .filter(|surface| layers.interacts(surface.layers))
+                .cloned(),
+        );
+        Ok(std::borrow::Cow::Owned(Self {
+            scene: self.scene,
+            surfaces,
+            character_layers: Default::default(),
+        }))
+    }
+
     /// Finds the nearest physical surface. An unwalkable nearest hit blocks
     /// support below it; rays never look through an occluding steep surface.
     /// Strictly interior origins have no support. Equal-distance ties use `NodeId` order.
     /// # Errors
     /// Rejects invalid probes, exhausted aggregate budgets or unstable arithmetic.
     /// Budget failure never returns a previously found partial hit.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn probe(
         &self,
         probe: SupportProbe,
@@ -293,6 +353,48 @@ impl SupportWorld {
             normal,
             distance: 0.,
         }))
+    }
+}
+
+/// Computes the character acceleration and traction multiplier in `[0.0, 1.0]` on an inclined
+/// or slippery surface from the cosine of the slope angle (`normal_up_dot` = $\mathbf{n} \cdot \mathbf{u}$),
+/// the minimum walkable cosine `min_walkable_up_dot`, and surface `friction_coeff`.
+#[must_use]
+pub fn slope_traction_acceleration_scale(
+    normal_up_dot: f32,
+    min_walkable_up_dot: f32,
+    friction_coeff: f32,
+) -> f32 {
+    if !normal_up_dot.is_finite()
+        || !min_walkable_up_dot.is_finite()
+        || !friction_coeff.is_finite()
+        || friction_coeff <= 0.0
+    {
+        return 0.0;
+    }
+    let min_dot = min_walkable_up_dot.clamp(0.0, 0.9999);
+    let cos_theta = normal_up_dot.clamp(-1.0, 1.0);
+    if cos_theta < min_dot {
+        return 0.0;
+    }
+    let slope_t = ((cos_theta - min_dot) / (1.0 - min_dot)).clamp(0.0, 1.0);
+    let smooth_slope = slope_t * slope_t * (3.0 - 2.0 * slope_t);
+    let mu = friction_coeff.clamp(0.0, 2.0);
+    let grip = (mu / (1.0 + mu)) * 2.0;
+    (smooth_slope * grip.clamp(0.0, 1.0)).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod traction_tests {
+    use super::*;
+
+    #[test]
+    fn slope_traction_acceleration_scale_drops_on_steep_or_icy_slopes() {
+        assert!((slope_traction_acceleration_scale(1.0, 0.7, 1.0) - 1.0).abs() < 1e-6);
+        assert_eq!(slope_traction_acceleration_scale(0.5, 0.7, 1.0), 0.0);
+        let ice = slope_traction_acceleration_scale(0.9, 0.7, 0.1);
+        let dry = slope_traction_acceleration_scale(0.9, 0.7, 1.0);
+        assert!(ice > 0.0 && ice < dry);
     }
 }
 #[cfg(test)]

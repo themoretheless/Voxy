@@ -141,6 +141,10 @@ mod gpu_tests {
     use super::*;
     #[test]
     #[ignore = "requires a physical GPU adapter"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn accepted_liquid_mesh_is_visible_on_gpu_and_empty_state_clears() {
         let instance = voxy_render::GraphicsOptions::default().create_instance();
         let adapter =
@@ -152,7 +156,8 @@ mod gpu_tests {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mut renderer =
             voxy_render::SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-        pollster::block_on(renderer.reload_shader(&device, include_str!("material.wgsl"))).unwrap();
+        pollster::block_on(renderer.reload_shader(&device, voxy_render::LAMBERT_SCENE_SHADER))
+            .unwrap();
         let texture = renderer
             .upload_texture(&device, &queue, 1, 1, &[255; 4])
             .unwrap();

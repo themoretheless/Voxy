@@ -11,6 +11,7 @@ use std::sync::Arc;
 use glam::{Mat4, Vec2, Vec3};
 
 use crate::events::ClipEvents;
+mod clip_clock;
 use crate::state_machine::{
     ActiveFade, CompiledState, MachineState, MachineStatus, PhaseSync, StateId, StateMachine,
     StateMachineDesc,
@@ -19,6 +20,7 @@ use crate::{
     AnimationClip, AnimationError, AnimationPhaseInterval, BlendSpace1D, BlendSpace2D, BoneMask,
     FabrikSettings, IkChain, LookAtChain, Playback, Pose, Skeleton, TwoBoneChain, rigs_match,
 };
+pub use clip_clock::ClipMachineClock;
 
 /// Default per-clip event budget per tick.
 pub const DEFAULT_EVENT_BUDGET: usize = 16;
@@ -263,6 +265,10 @@ impl AnimGraph {
     /// # Errors
     /// Rejects a missing root, dangling node/param ids, a non-float input,
     /// clips/spaces/masks/poses for another rig, invalid machines, or a cycle.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn compile(desc: GraphDesc, skeleton: &Skeleton) -> Result<Self, AnimationError> {
         let root = desc
             .root
@@ -718,7 +724,6 @@ impl GraphPlayer {
     /// Top-down pass: decides machine transitions, then assigns each active
     /// node its tick. Fading source subtrees receive only the remaining fade
     /// time, as in [`Animator`](crate::Animator).
-    #[allow(clippy::type_complexity)]
     fn activate(
         &self,
         staged: &mut Staged,
@@ -894,6 +899,10 @@ impl GraphPlayer {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn evaluate_plain(
         &self,
         node: &GraphNode,

@@ -69,46 +69,35 @@ impl ComputeProgram {
         {
             return Err(ComputeError::Unsupported);
         }
+        let expanded = crate::resolve_wgsl_includes(source, &[])?;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("user compute shader"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+            source: wgpu::ShaderSource::Wgsl(expanded),
         });
         if let Some(error) = scope.pop().await {
             return Err(ComputeError::Validation(error.to_string()));
         }
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let mut entries = vec![wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only: false },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        }];
+        let mut layout_builder = crate::BindGroupLayoutBuilder::with_capacity(
+            Some("compute storage ABI"),
+            if scene_inputs { 3 } else { 1 },
+        )
+        .storage_buffer(0, wgpu::ShaderStages::COMPUTE, false);
         if scene_inputs {
-            for (binding, sample_type) in [
-                (1, wgpu::TextureSampleType::Float { filterable: false }),
-                (2, wgpu::TextureSampleType::Depth),
-            ] {
-                entries.push(wgpu::BindGroupLayoutEntry {
-                    binding,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                });
-            }
+            layout_builder = layout_builder
+                .texture_2d(
+                    1,
+                    wgpu::ShaderStages::COMPUTE,
+                    wgpu::TextureSampleType::Float { filterable: false },
+                )
+                .texture_2d(
+                    2,
+                    wgpu::ShaderStages::COMPUTE,
+                    wgpu::TextureSampleType::Depth,
+                );
         }
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("compute storage ABI"),
-            entries: &entries,
-        });
+        let layout = layout_builder.build(device);
         let mut layouts = vec![Some(&layout)];
         if let Some(additional) = additional_layout {
             layouts.push(Some(additional));
@@ -248,25 +237,15 @@ impl ComputeProgram {
         let storage = self
             .memory_budget
             .allocate_storage("compute job storage", data)?;
-        let mut entries = vec![wgpu::BindGroupEntry {
-            binding: 0,
-            resource: storage.as_entire_binding(),
-        }];
+        let mut group_builder = crate::BindGroupBuilder::with_capacity(
+            Some("compute job"),
+            if scene.is_some() { 3 } else { 1 },
+        )
+        .buffer(0, &storage);
         if let Some((color, depth)) = scene {
-            entries.push(wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(color),
-            });
-            entries.push(wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::TextureView(depth),
-            });
+            group_builder = group_builder.texture_view(1, color).texture_view(2, depth);
         }
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("compute job"),
-            layout: &self.layout,
-            entries: &entries,
-        });
+        let bind_group = group_builder.build(device, &self.layout);
         Ok(ComputeJob {
             device: self.device.clone(),
             readback_pool: self.readback_pool.clone(),
@@ -307,14 +286,10 @@ impl ComputeJob {
         if program.scene_inputs || program.additional_layout.is_some() {
             return Err(ComputeError::InvalidBuffer);
         }
-        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("resident compute pipeline switch"),
-            layout: &program.layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: self.storage.as_entire_binding(),
-            }],
-        });
+        let bind_group =
+            crate::BindGroupBuilder::with_capacity(Some("resident compute pipeline switch"), 1)
+                .buffer(0, &self.storage)
+                .build(&self.device, &program.layout);
         self.pipeline = program.pipeline.clone();
         self.bind_group = bind_group;
         self.max_workgroups = program.max_workgroups;
@@ -622,6 +597,17 @@ impl PendingComputeReadback {
     /// # Errors
     /// Returns mapping errors or `Consumed` when the result was already taken.
     pub fn try_read(&mut self) -> Result<Option<Vec<u8>>, ComputeError> {
+        self.try_read_with(<[u8]>::to_vec)
+    }
+
+    /// Decode the completed mapping before returning its storage to the pool.
+    ///
+    /// # Errors
+    /// Returns mapping errors or `Consumed` when the result was already taken.
+    pub fn try_read_with<T>(
+        &mut self,
+        decode: impl FnOnce(&[u8]) -> T,
+    ) -> Result<Option<T>, ComputeError> {
         if self.consumed {
             return Err(ComputeError::Consumed);
         }
@@ -635,7 +621,7 @@ impl PendingComputeReadback {
             self.buffer.take();
             return Err(ComputeError::Mapping(error));
         }
-        let lease = self.buffer.as_ref().ok_or(ComputeError::Consumed)?;
+        let lease = self.buffer.take().ok_or(ComputeError::Consumed)?;
         let view = lease
             .buffer()
             .slice(..)
@@ -644,11 +630,10 @@ impl PendingComputeReadback {
                 lease.failed();
                 ComputeError::Mapping(error.to_string())
             })?;
-        let data = view.to_vec();
+        let data = decode(&view);
         drop(view);
         lease.buffer().unmap();
         lease.unmapped();
-        self.buffer.take();
         Ok(Some(data))
     }
 }
@@ -884,8 +869,11 @@ mod gather_range_tests {
                 timeout: None,
             })
             .unwrap();
-        let bytes = read.try_read().unwrap().unwrap();
-        assert_eq!(bytes, bytemuck::cast_slice::<u32, u8>(&[22, 33, 77]));
+        let matched = read
+            .try_read_with(|bytes| bytes == bytemuck::cast_slice::<u32, u8>(&[22, 33, 77]))
+            .unwrap();
+        assert_eq!(matched, Some(true));
+        assert_eq!(read.try_read(), Err(ComputeError::Consumed));
         assert_eq!(pool.stats().allocated_buffers, 1);
         assert_eq!(pool.stats().quarantined_buffers, 0);
         assert_eq!(pool.available_capacity(), pool.limits());
@@ -928,5 +916,32 @@ mod gather_range_tests {
                 "admitted {ranges:?}"
             );
         }
+        assert_eq!(
+            tile_2d_dispatch_groups(1920, 1080, 8, 8, 65535),
+            Some([240, 135])
+        );
+        assert_eq!(tile_2d_dispatch_groups(1920, 1080, 0, 8, 65535), None);
+    }
+}
+
+/// Computes 2D compute workgroup counts `[groups_x, groups_y]` for a `width x height` target
+/// tiled by `tile_x x tile_y`, validating against `max_per_dim`.
+#[must_use]
+pub const fn tile_2d_dispatch_groups(
+    width: u32,
+    height: u32,
+    tile_x: u32,
+    tile_y: u32,
+    max_per_dim: u32,
+) -> Option<[u32; 2]> {
+    if width == 0 || height == 0 || tile_x == 0 || tile_y == 0 || max_per_dim == 0 {
+        return None;
+    }
+    let gx = width.div_ceil(tile_x);
+    let gy = height.div_ceil(tile_y);
+    if gx > max_per_dim || gy > max_per_dim {
+        None
+    } else {
+        Some([gx, gy])
     }
 }

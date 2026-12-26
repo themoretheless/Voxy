@@ -4,6 +4,9 @@
 
 use super::*;
 
+// A segment can intersect several faces at numerically zero distance. Choose
+// its first intersection, with a topology key for coincident shared features,
+// rather than allowing roundoff in the distance to select a distant face.
 pub(in crate::hair) fn segment_contact_precedes(
     distance: f64,
     t: f64,
@@ -156,6 +159,10 @@ pub(super) fn deepest_interval_witness(
 // At a medial minimum of signed distance along a segment, combine the
 // two observed one-sided metric gradients so their segment derivative is zero.
 // Return unit force direction AND its original gradient magnitude separately.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub(super) fn interior_envelope_gradient(
     mesh: &TriangleMesh,
     a: V,
@@ -219,6 +226,10 @@ pub(in crate::hair) fn refresh_mesh_constraints(
 ) {
     gather_mesh_contacts(rod, meshes, radius, false);
 }
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub(super) fn gather_mesh_contacts(
     rod: &mut HairRod,
     meshes: &[TriangleMesh],
@@ -325,20 +336,20 @@ pub(super) fn gather_mesh_contacts(
                 if i == 0 && t < 0.15 {
                     continue;
                 }
-                let contact_normal = mesh.contact_normal(id, p);
                 let delta = sub(p, q);
                 let distance = len(delta);
                 if mesh.feature_normals.is_some() && distance < 1e-10 {
                     crossings.push(t);
                 }
+                if distance > query_radius {
+                    continue;
+                }
+                let contact_normal = mesh.contact_normal(id, p);
                 let signed = if dot(delta, contact_normal) < 0. {
                     -distance
                 } else {
                     distance
                 };
-                if distance > query_radius {
-                    continue;
-                }
                 // Choose nearest surface, not every tessellation face independently.
                 let normal = triangle_distance_gradient(tri, p, q, signed, contact_normal, 1e-10);
                 if contact.as_ref().is_none_or(|c| {
@@ -441,42 +452,41 @@ pub(super) fn gather_mesh_contacts(
             if contact.is_some() {
                 for &id in &candidates {
                     let tri = &mesh.triangles[id];
-                    if dot(sub(b, a), tri.normal).abs() <= CONTACT_TOLERANCE {
-                        if let Some((lo, hi)) = projected_face_interval(a, b, tri) {
-                            for t in [lo.max(free_start), hi] {
-                                if t < free_start || t > hi {
-                                    continue;
-                                }
-                                let position = add(mul(a, 1. - t), mul(b, t));
-                                let q = closest_triangle(position, tri);
-                                let delta = sub(position, q);
-                                let distance = len(delta);
-                                if distance > query_radius {
-                                    continue;
-                                }
-                                let mut nearest = (f64::INFINITY, 0, [0.; 3]);
-                                mesh.nearest(position, 0, &mut nearest);
-                                if nearest.1 != id {
-                                    continue;
-                                }
-                                let pseudo = mesh.contact_normal(id, position);
-                                let signed = if dot(delta, pseudo) < 0. {
-                                    -distance
-                                } else {
-                                    distance
-                                };
-                                let normal = triangle_distance_gradient(
-                                    tri, position, q, signed, pseudo, 1e-12,
-                                );
-                                let index = rod.record_contact(
-                                    i,
-                                    t,
-                                    normal,
-                                    add(position, mul(normal, radius - signed)),
-                                    ContactSource::Mesh(mesh_index),
-                                );
-                                rod.contacts[index].surface_velocity = mesh.surface_velocity(id, q);
+                    if dot(sub(b, a), tri.normal).abs() <= CONTACT_TOLERANCE
+                        && let Some((lo, hi)) = projected_face_interval(a, b, tri)
+                    {
+                        for t in [lo.max(free_start), hi] {
+                            if t < free_start || t > hi {
+                                continue;
                             }
+                            let position = add(mul(a, 1. - t), mul(b, t));
+                            let q = closest_triangle(position, tri);
+                            let delta = sub(position, q);
+                            let distance = len(delta);
+                            if distance > query_radius {
+                                continue;
+                            }
+                            let mut nearest = (f64::INFINITY, 0, [0.; 3]);
+                            mesh.nearest(position, 0, &mut nearest);
+                            if nearest.1 != id {
+                                continue;
+                            }
+                            let pseudo = mesh.contact_normal(id, position);
+                            let signed = if dot(delta, pseudo) < 0. {
+                                -distance
+                            } else {
+                                distance
+                            };
+                            let normal =
+                                triangle_distance_gradient(tri, position, q, signed, pseudo, 1e-12);
+                            let index = rod.record_contact(
+                                i,
+                                t,
+                                normal,
+                                add(position, mul(normal, radius - signed)),
+                                ContactSource::Mesh(mesh_index),
+                            );
+                            rod.contacts[index].surface_velocity = mesh.surface_velocity(id, q);
                         }
                     }
                 }

@@ -1,0 +1,27 @@
+[package]
+name = "voxy_player"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[features]
+desktop-input = ["dep:winit", "dep:voxy_input", "dep:xkbcommon-dl", "dep:accesskit", "dep:accesskit_winit"]
+
+[dependencies]
+accesskit = { workspace = true, optional = true }
+accesskit_winit = { workspace = true, optional = true }
+blake3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+voxy_assets = { path = "../voxy_assets" }
+voxy_gameplay = { path = "../voxy_gameplay" }
+voxy_input = { path = "../voxy_input", optional = true }
+voxy_scene = { path = "../voxy_scene" }
+winit = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+xkbcommon-dl = { workspace = true, optional = true }
+
+[lints]
+workspace = true

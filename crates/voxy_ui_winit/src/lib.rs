@@ -4,6 +4,9 @@ use winit::{
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
     keyboard::{KeyCode, PhysicalKey},
 };
+
+pub mod frame_host;
+pub use frame_host::{FrameResult, FrameStage, WindowFrame, run_window_frame};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiDispatch {
     pub consumed: bool,
@@ -23,7 +26,7 @@ impl Default for UiDispatch {
     }
 }
 #[derive(Debug)]
-#[allow(clippy::struct_excessive_bools)] // Independent native focus/key/modifier states.
+// Independent native focus/key/modifier states.
 pub struct WindowUi {
     pointer: PointerRouter,
     focus: FocusRouter,
@@ -61,6 +64,22 @@ impl WindowUi {
     #[must_use]
     pub fn focus(&self) -> &FocusRouter {
         &self.focus
+    }
+    /// Current DPI scale factor applied to physical cursor and scroll deltas.
+    #[must_use]
+    pub fn scale(&self) -> f64 {
+        self.scale
+    }
+    /// Converts a physical window coordinate `[px, py]` into logical UI coordinates.
+    #[must_use]
+    pub fn physical_to_logical(&self, physical_xy: [f64; 2]) -> Option<[f32; 2]> {
+        let lx = (physical_xy[0] / self.scale) as f32;
+        let ly = (physical_xy[1] / self.scale) as f32;
+        if lx.is_finite() && ly.is_finite() {
+            Some([lx, ly])
+        } else {
+            None
+        }
     }
     /// Uses enabled hit regions as the keyboard order. Cancellation actions must
     /// be delivered by the caller when widgets disappear or become disabled.
@@ -119,7 +138,7 @@ impl WindowUi {
     /// Pixel events are physical pixels; line events use configured logical units.
     /// # Errors
     /// Rejects invalid/nonfinite input or conversion overflow.
-    #[allow(clippy::cast_possible_truncation)] // Converted coordinates validated below.
+    // Converted coordinates validated below.
     pub fn wheel_delta(&self, delta: MouseScrollDelta) -> Result<[f32; 2], UiError> {
         let values = match delta {
             MouseScrollDelta::LineDelta(x, y) => [
@@ -147,7 +166,7 @@ impl WindowUi {
         self.update_cursor();
         Ok(())
     }
-    #[allow(clippy::cast_possible_truncation)] // PointerRouter rejects nonfinite projected coordinates.
+    // PointerRouter rejects nonfinite projected coordinates.
     fn update_cursor(&mut self) -> bool {
         self.pointer.move_to(
             self.physical_cursor
@@ -272,6 +291,57 @@ impl WindowUi {
         }
     }
 }
+
+/// Clamps a logical popup/tooltip origin `[x, y]` of size `popup_size` so that it remains inside `viewport_size`.
+#[must_use]
+pub fn clamp_popup_to_viewport(
+    popup_pos: [f32; 2],
+    popup_size: [f32; 2],
+    viewport_size: [f32; 2],
+) -> [f32; 2] {
+    std::array::from_fn(|i| {
+        if !popup_pos[i].is_finite()
+            || !popup_size[i].is_finite()
+            || !viewport_size[i].is_finite()
+            || viewport_size[i] <= 0.0
+        {
+            return 0.0;
+        }
+        let max_origin = (viewport_size[i] - popup_size[i].max(0.0)).max(0.0);
+        popup_pos[i].clamp(0.0, max_origin)
+    })
+}
+
+/// Integrates one step of smooth inertial wheel/trackpad scroll momentum, returning
+/// `(frame_displacement_px, next_velocity_px_s)`.
+#[must_use]
+pub fn smooth_scroll_momentum_step(
+    velocity_px_s: [f32; 2],
+    impulse_px: [f32; 2],
+    friction_inv_s: f32,
+    dt_s: f32,
+) -> ([f32; 2], [f32; 2]) {
+    if !dt_s.is_finite()
+        || dt_s <= 0.0
+        || !friction_inv_s.is_finite()
+        || friction_inv_s <= 0.0
+        || velocity_px_s.iter().any(|v| !v.is_finite())
+        || impulse_px.iter().any(|v| !v.is_finite())
+    {
+        return ([0.0, 0.0], [0.0, 0.0]);
+    }
+    let dt = dt_s.clamp(1e-5, 0.1);
+    let decay = (-friction_inv_s * dt).exp();
+    let mut disp = [0.0; 2];
+    let mut next_vel = [0.0; 2];
+    for i in 0..2 {
+        let v0 = velocity_px_s[i] + impulse_px[i] * friction_inv_s;
+        disp[i] = v0 * (1.0 - decay) / friction_inv_s;
+        let v1 = v0 * decay;
+        next_vel[i] = if v1.abs() < 0.5 { 0.0 } else { v1 };
+    }
+    (disp, next_vel)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,6 +444,8 @@ mod tests {
         ui.update_cursor();
         assert_eq!(ui.pointer.hovered(), None);
         ui.set_scale(2.0).unwrap();
+        assert!((ui.scale() - 2.0).abs() < f64::EPSILON);
+        assert_eq!(ui.physical_to_logical([20.0, 40.0]), Some([10.0, 20.0]));
         assert_eq!(ui.pointer.hovered(), Some(WidgetId(1)));
         ui.keyboard(KeyCode::Tab, true);
         ui.keyboard(KeyCode::Tab, false);
@@ -396,5 +468,12 @@ mod tests {
             KeyAction::Cancel(WidgetId(1))
         );
         assert_eq!(ui.keyboard(KeyCode::Enter, true), UiDispatch::default());
+        assert_eq!(
+            clamp_popup_to_viewport([750.0, -10.0], [100.0, 50.0], [800.0, 600.0]),
+            [700.0, 0.0]
+        );
+        let (disp, next_v) =
+            smooth_scroll_momentum_step([0.0, 0.0], [0.0, 120.0], 8.0, 1.0 / 120.0);
+        assert!(disp[1] > 0.0 && next_v[1] > 0.0);
     }
 }

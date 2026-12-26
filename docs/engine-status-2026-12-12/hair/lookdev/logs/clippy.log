@@ -1,0 +1,4 @@
+# Round-66 verifier fix: rustfmt applied to our lookdev files; clippy fixes (too_many_lines allows on fineness_mask/strand_fineness_doc; 2 redundant closures -> Value::as_f64; 10 cloned->copied). Workspace-wide clippy still fails in UNRELATED crates/voxy_mcp/src/code_mode/js_exec.rs; our targets are lint-clean:
+# cargo clippy --release -p voxy_app --example hair_lookdev --example hair_gallery --no-deps -- -D warnings -W clippy::too_many_lines
+Checking voxy_app v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_app)
+    Finished `release` profile [optimized] target(s) in 14.01s

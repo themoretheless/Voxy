@@ -6,7 +6,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-thiserror = "2"
+blake3.workspace = true
+thiserror.workspace = true
 voxy_time = { path = "../voxy_time" }
 physics_voxel = { path = "../physics_voxel" }
 voxy_core = { path = "../voxy_core" }

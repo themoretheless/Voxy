@@ -1,0 +1,12 @@
+[package]
+name = "v2_ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+v2_math = { path = "../v2_math" }
+v2_ecs = { path = "../v2_ecs" }
+
+[lints]
+workspace = true

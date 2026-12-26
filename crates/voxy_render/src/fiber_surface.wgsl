@@ -21,7 +21,12 @@ fn cs_main(@builtin(global_invocation_id) id:vec3u) {
  store(out,(pose*vec4f(center+normal*(scalar(5u)*(1.0-scalar(6u)*arc)),1.0)).xyz);
  data[out+3u]=bitcast<u32>(-7.0);data[out+4u]=bitcast<u32>(arc);
  store(out+5u,vec3f(scalar(frame+7u),scalar(frame+11u),scalar(frame+15u))*scalar(data[3]+follower*4u+3u));
- data[out+8u]=bitcast<u32>(1.0);
+ // Alpha = per-fibre exposure/AO when the input carries the optional exposure
+ // stream (words[8] = its start word); legacy inputs stay opaque.
+ var alpha=1.0;
+ let exposure=data[8];
+ if exposure!=0u { alpha=scalar(exposure+follower); }
+ data[out+8u]=bitcast<u32>(alpha);
  // Untransformed simulation frames retain their authored normals exactly.
  var draw_normal=normal;
  if any(pose[0]!=vec4f(1.0,0.0,0.0,0.0)) || any(pose[1]!=vec4f(0.0,1.0,0.0,0.0))

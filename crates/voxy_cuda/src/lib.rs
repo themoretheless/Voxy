@@ -1,4 +1,7 @@
 //! Opt-in CUDA ownership boundary. No implicit wgpu buffer sharing.
+// The function-size ratchet (docs/PLAN.md R1) is recorded from macOS lint runs, which do not
+// compile this crate's Windows-only code, so existing oversized functions there cannot be listed.
+#![allow(clippy::too_many_lines, clippy::too_many_arguments)]
 #[derive(Debug)]
 pub enum CudaError {
     Disabled,
@@ -70,6 +73,38 @@ pub struct CudaCapabilities {
     pub compute_capability: (i32, i32),
     pub total_memory_bytes: usize,
     pub allocation_budget_bytes: usize,
+}
+
+impl CudaCapabilities {
+    /// Returns the NVRTC `--gpu-architecture=compute_<major><minor>` flag for this device,
+    /// or `None` if `compute_capability` is below SM 5.0 or malformed.
+    #[must_use]
+    pub fn nvrtc_arch_flag(&self) -> Option<String> {
+        let (major, minor) = self.compute_capability;
+        if major < 5 || !(0..=9).contains(&minor) {
+            return None;
+        }
+        Some(format!("--gpu-architecture=compute_{major}{minor}"))
+    }
+}
+
+/// Computes the 1D CUDA grid block count `ceil(element_count / block_threads)` while checking
+/// that `element_count > 0`, `block_threads` is in `1..=1024`, and the grid fits CUDA's
+/// `2^31 - 1` 1D grid limit.
+///
+/// # Errors
+///
+/// Returns [`CudaError::BufferLimit`] on zero counts, invalid block size, or grid overflow.
+pub fn grid_dim_1d(element_count: usize, block_threads: u32) -> Result<u32, CudaError> {
+    if element_count == 0 || !(1..=1024).contains(&block_threads) {
+        return Err(CudaError::BufferLimit);
+    }
+    let blocks = element_count.div_ceil(block_threads as usize);
+    let blocks_u32 = u32::try_from(blocks).map_err(|_| CudaError::BufferLimit)?;
+    if blocks_u32 > (i32::MAX as u32) {
+        return Err(CudaError::BufferLimit);
+    }
+    Ok(blocks_u32)
 }
 
 #[derive(Debug)]
@@ -151,33 +186,36 @@ impl CudaCompute {
     /// dropping a buffer releases its reservation after device storage is freed.
     /// # Errors
     /// Rejects invalid budgets before allocation, then reports driver errors.
+    #[cfg(feature = "cuda")]
+    pub(crate) fn cached_affine_function(&self) -> Result<cudarc::driver::CudaFunction, CudaError> {
+        let mut cached = self
+            .affine
+            .lock()
+            .map_err(|_| CudaError::KernelCachePoisoned)?;
+        if cached.is_none() {
+            let module = self
+                .context
+                .load_module(cudarc::nvrtc::Ptx::from_src(include_str!("affine.ptx")))
+                .map_err(CudaError::Driver)?;
+            // Publish only after both module loading and symbol lookup succeed.
+            *cached = Some(
+                module
+                    .load_function("affine_u32")
+                    .map_err(CudaError::Driver)?,
+            );
+        }
+        cached
+            .as_ref()
+            .ok_or(CudaError::KernelCachePoisoned)
+            .cloned()
+    }
+
     pub fn upload_u32(&self, values: &[u32]) -> Result<CudaU32Buffer, CudaError> {
         let count = checked_count(values.len(), self.max_bytes)?;
         #[cfg(feature = "cuda")]
         {
             let reservation = self.allocation_budget.reserve(values.len() * 4)?;
-            let function = {
-                let mut cached = self
-                    .affine
-                    .lock()
-                    .map_err(|_| CudaError::KernelCachePoisoned)?;
-                if cached.is_none() {
-                    let module = self
-                        .context
-                        .load_module(cudarc::nvrtc::Ptx::from_src(include_str!("affine.ptx")))
-                        .map_err(CudaError::Driver)?;
-                    // Publish only after both module loading and symbol lookup succeed.
-                    *cached = Some(
-                        module
-                            .load_function("affine_u32")
-                            .map_err(CudaError::Driver)?,
-                    );
-                }
-                cached
-                    .as_ref()
-                    .ok_or(CudaError::KernelCachePoisoned)?
-                    .clone()
-            };
+            let function = self.cached_affine_function()?;
             let stream = self.context.default_stream();
             let data = stream.clone_htod(values).map_err(CudaError::Driver)?;
             Ok(CudaU32Buffer {
@@ -552,6 +590,21 @@ mod tests {
                 Err(CudaError::BufferLimit)
             ));
         }
+        assert_eq!(grid_dim_1d(257, 256).unwrap(), 2);
+        assert!(grid_dim_1d(0, 256).is_err());
+        assert!(grid_dim_1d(10, 2048).is_err());
+        let caps = CudaCapabilities {
+            ordinal: 0,
+            uuid: [0; 16],
+            name: "Ada".into(),
+            compute_capability: (8, 9),
+            total_memory_bytes: 1024,
+            allocation_budget_bytes: 512,
+        };
+        assert_eq!(
+            caps.nvrtc_arch_flag().as_deref(),
+            Some("--gpu-architecture=compute_89")
+        );
     }
     #[test]
     fn large_ordinals_do_not_truncate_to_a_different_device() {
@@ -616,8 +669,8 @@ pub use medium::{
     unpack_medium_result,
 };
 
-#[cfg(any(feature = "cuda", test))]
 mod budget;
+pub use budget::cuda_sm_occupancy_warps;
 
 mod tissue_search;
 pub use tissue_search::is_tissue_search_backend_failure;
@@ -627,3 +680,46 @@ pub use pose_eval::{
     POSE_EVAL_HEADER_WORDS, POSE_EVAL_MAX_CLIPS, POSE_EVAL_MAX_JOBS, POSE_EVAL_MAX_JOINTS,
     POSE_EVAL_NO_PARENT, cpu_pose_eval_words, pack_pose_eval_job, unpack_pose_eval_palettes,
 };
+
+/// Computes a warp-aligned 1D CUDA block size (`32..=1024`, multiple of 32 threads) that fits
+/// within the streaming multiprocessor register file budget (`max_registers_per_block`, e.g. `65536`)
+/// given `registers_per_thread`.
+#[must_use]
+pub const fn optimal_block_threads_1d(
+    registers_per_thread: u32,
+    max_registers_per_block: u32,
+) -> Option<u32> {
+    if registers_per_thread == 0 || max_registers_per_block < 32 * registers_per_thread {
+        return None;
+    }
+    let raw_threads = max_registers_per_block / registers_per_thread;
+    let capped = if raw_threads > 1024 {
+        1024
+    } else {
+        raw_threads
+    };
+    let warp_aligned = (capped / 32) * 32;
+    if warp_aligned < 32 {
+        None
+    } else {
+        // Prefer 256 threads per block when register budget comfortably allows it,
+        // avoiding over-large blocks that limit multi-block SM residency.
+        Some(if warp_aligned > 256 {
+            256
+        } else {
+            warp_aligned
+        })
+    }
+}
+
+#[cfg(test)]
+mod launch_occupancy_tests {
+    use super::*;
+
+    #[test]
+    fn optimal_block_threads_respects_warp_multiples_and_register_file() {
+        assert_eq!(optimal_block_threads_1d(32, 65536), Some(256));
+        assert_eq!(optimal_block_threads_1d(512, 65536), Some(128));
+        assert_eq!(optimal_block_threads_1d(4096, 65536), None);
+    }
+}

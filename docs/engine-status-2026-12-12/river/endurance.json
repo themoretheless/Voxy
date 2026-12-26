@@ -1,0 +1,76 @@
+{
+  "sky-relay": {
+    "ticks": 1800,
+    "observations": 20,
+    "split": 253,
+    "directions": 2,
+    "package_sha256": "95f7f5bf80163525d87e1cdd9717194a1adf714551ee4951f3726b4315b79e89",
+    "checkpoint_sha256": "66a50f89161a3c5af95dfce9ac09a4712b5e84e67fffd69aab41f9515f99ee1f",
+    "final_sha256": "d62c24be958b7335ac5db3c2aa4427635bdf774431422938be2dda12e005af8f"
+  },
+  "river-run": {
+    "ticks": 3600,
+    "observations": 22,
+    "split": 253,
+    "directions": 2,
+    "package_sha256": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+    "checkpoint_sha256": "480d2cd4501ca20afd2605b1c1476d0d189c759d815607b3273a1cd81b3f9376",
+    "final_sha256": "f158b1997b15491892146cb4d5e59cb1f7dc8801f8fba9f044399ad98e096e05",
+    "end_m": [
+      2.580000162124634,
+      0.25,
+      1.25
+    ]
+  },
+  "river-run-breach": {
+    "ticks": 1800,
+    "observations": 22,
+    "split": 404,
+    "directions": 2,
+    "package_sha256": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+    "checkpoint_sha256": "0b71676b7805b22b11ad97bf4ea1496f703e9984a7926afb843cb71870394c0b",
+    "final_sha256": "a944740a9260a22c3a5fa8b1998851c219474cb42aa4ab91803c682c35368e66",
+    "end_m": [
+      2.580000162124634,
+      0.25,
+      1.25
+    ]
+  },
+  "river-run-repair": {
+    "ticks": 1800,
+    "observations": 23,
+    "split": 254,
+    "directions": 2,
+    "package_sha256": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+    "checkpoint_sha256": "cf236ab3dc3b9022bae48d543b35b5b33c55d335ca68f97fad064b7c94dcd090",
+    "final_sha256": "0ceda394b887b620419c49c1c659059f3748f2669cea86394c8782b918a0b25a",
+    "end_m": [
+      2.580000162124634,
+      0.25,
+      1.25
+    ]
+  },
+  "river-run-reset": {
+    "ticks": 1800,
+    "observations": 12,
+    "split": 423,
+    "directions": 2,
+    "package_sha256": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+    "checkpoint_sha256": "90a164b559e073d73f2a63e900f3d9b0f88212b31a2cc981dd84e27e5fcc8b92",
+    "final_sha256": "3daa85fe6c6c781056bfc6e09ee4f0b29323be787222410f2a24e229dc7a7504",
+    "end_m": [
+      2.580000162124634,
+      0.25,
+      1.25
+    ]
+  },
+  "atelier": {
+    "ticks": 1800,
+    "observations": 20,
+    "split": 253,
+    "directions": 2,
+    "package_sha256": "c5fc6c6c6543b44bd80f61604be9046fdac4a3494d34cf0a714f7dd0c2f506e8",
+    "checkpoint_sha256": "b8d96965b10910321719439d96aa314bc55e12bed9183dbe8a0db5abaa4a52d0",
+    "final_sha256": "68db8a1d3cd3a93375115c1db2d8ef9ec51e37949eeba33acbb2eece19b3a4ee"
+  }
+}

@@ -10,10 +10,32 @@ struct Triangle {
     angles: [f32; 3],
 }
 #[derive(Debug)]
+pub(super) struct NormalSelection {
+    vertices: Vec<usize>,
+    triangles: Vec<(usize, [bool; 3])>,
+}
+impl NormalSelection {
+    pub(super) fn matches(&self, indices: impl Iterator<Item = usize>) -> bool {
+        self.vertices.iter().copied().eq(indices)
+    }
+    #[cfg(test)]
+    pub(super) fn triangle_count(&self) -> usize {
+        self.triangles.len()
+    }
+}
+#[derive(Debug)]
 pub(super) struct PreparedNormals {
     triangles: Vec<Triangle>,
+    // Each batch owns a contiguous interval of output normals. A triangle
+    // touching two intervals occurs in both, still in the original order.
+    batches: Vec<Vec<usize>>,
+    stride: usize,
 }
 impl PreparedNormals {
+    #[cfg(test)]
+    pub(super) fn triangle_count(&self) -> usize {
+        self.triangles.len()
+    }
     #[allow(dead_code)]
     pub(super) fn geometric(&self, posed: &[SceneVertex], fallback: &[Vec3]) -> Vec<Vec3> {
         let mut sums = vec![Vec3::ZERO; posed.len()];
@@ -57,31 +79,158 @@ impl PreparedNormals {
                 angles,
             });
         }
-        Self { triangles }
+        let workers = if cfg!(target_arch = "wasm32") || triangles.len() < 32_768 {
+            1
+        } else {
+            std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
+        };
+        let stride = rest.len().div_ceil(workers).max(1);
+        let mut batches = Vec::new();
+        if workers > 1 {
+            batches = vec![Vec::new(); workers];
+            let mut count = 0;
+            for (i, triangle) in triangles.iter().enumerate() {
+                let owners = triangle.ids.map(|id| id / stride);
+                for (k, &owner) in owners.iter().enumerate() {
+                    if !owners[..k].contains(&owner) {
+                        batches[owner].push(i);
+                        count += 1;
+                    }
+                }
+            }
+            // Scattered indexing can make partitioning more costly than a
+            // single pass. In that case discard the schedule.
+            if count > triangles.len() * 2 {
+                batches.clear();
+            }
+        }
+        Self {
+            triangles,
+            batches,
+            stride,
+        }
     }
     pub(super) fn transport(&self, posed: &[SceneVertex], authored: &[Vec3]) -> Vec<Vec3> {
         let mut result = vec![Vec3::ZERO; posed.len()];
-        for triangle in &self.triangles {
-            let ids = triangle.ids;
-            let b = Vec3::from_array(posed[ids[0]].position);
-            let p = Vec3::from_array(posed[ids[1]].position) - b;
-            let q = Vec3::from_array(posed[ids[2]].position) - b;
-            let Some(n1) = p.cross(q).try_normalize() else {
-                continue;
-            };
-            let transport =
-                Mat3::from_cols(p, q, n1).inverse().transpose() * triangle.reference_transpose;
-            for corner in 0..3 {
-                let i = ids[corner];
-                let normal = (transport * authored[i]).try_normalize().unwrap_or(n1);
-                result[i] += triangle.angles[corner] * normal;
+        if self.batches.is_empty() {
+            for triangle in &self.triangles {
+                Self::accumulate(triangle, [true; 3], posed, authored, &mut result, 0);
             }
+            for (n, &fallback) in result.iter_mut().zip(authored) {
+                *n = n.try_normalize().unwrap_or(fallback);
+            }
+        } else {
+            std::thread::scope(|scope| {
+                for (i, (batch, output)) in self
+                    .batches
+                    .iter()
+                    .zip(result.chunks_mut(self.stride))
+                    .enumerate()
+                {
+                    scope.spawn(move || {
+                        let first = i * self.stride;
+                        let range = first..first + output.len();
+                        for &index in batch {
+                            let triangle = &self.triangles[index];
+                            let active = triangle.ids.map(|id| range.contains(&id));
+                            Self::accumulate(triangle, active, posed, authored, output, first);
+                        }
+                        for (n, &fallback) in output.iter_mut().zip(&authored[first..]) {
+                            *n = n.try_normalize().unwrap_or(fallback);
+                        }
+                    });
+                }
+            });
         }
         result
-            .into_iter()
+    }
+
+    pub(super) fn prepare_selection(
+        &self,
+        vertex_count: usize,
+        indices: impl Iterator<Item = usize>,
+    ) -> NormalSelection {
+        let vertices: Vec<_> = indices.collect();
+        if vertices.is_empty() {
+            return NormalSelection {
+                vertices,
+                triangles: Vec::new(),
+            };
+        }
+        let mut mask = vec![false; vertex_count];
+        for &i in &vertices {
+            mask[i] = true;
+        }
+        let triangles = self
+            .triangles
+            .iter()
             .enumerate()
-            .map(|(i, n)| n.try_normalize().unwrap_or(authored[i]))
-            .collect()
+            .filter_map(|(index, triangle)| {
+                let active = triangle.ids.map(|i| mask[i]);
+                active
+                    .into_iter()
+                    .any(|value| value)
+                    .then_some((index, active))
+            })
+            .collect();
+        NormalSelection {
+            vertices,
+            triangles,
+        }
+    }
+
+    /// The selected normals use the original triangle traversal and summation order.
+    /// Entries outside the selection retain their authored values.
+    pub(super) fn transport_selected(
+        &self,
+        posed: &[SceneVertex],
+        authored: &[Vec3],
+        selection: &NormalSelection,
+    ) -> Vec<Vec3> {
+        let mut result = authored[..posed.len()].to_vec();
+        for &index in &selection.vertices {
+            result[index] = Vec3::ZERO;
+        }
+        for &(index, active) in &selection.triangles {
+            Self::accumulate(
+                &self.triangles[index],
+                active,
+                posed,
+                authored,
+                &mut result,
+                0,
+            );
+        }
+        for &index in &selection.vertices {
+            result[index] = result[index].try_normalize().unwrap_or(authored[index]);
+        }
+        result
+    }
+
+    fn accumulate(
+        triangle: &Triangle,
+        active: [bool; 3],
+        posed: &[SceneVertex],
+        authored: &[Vec3],
+        result: &mut [Vec3],
+        first: usize,
+    ) {
+        let ids = triangle.ids;
+        let b = Vec3::from_array(posed[ids[0]].position);
+        let p = Vec3::from_array(posed[ids[1]].position) - b;
+        let q = Vec3::from_array(posed[ids[2]].position) - b;
+        let Some(n1) = p.cross(q).try_normalize() else {
+            return;
+        };
+        let transport =
+            Mat3::from_cols(p, q, n1).inverse().transpose() * triangle.reference_transpose;
+        for (corner, active) in active.into_iter().enumerate() {
+            if active {
+                let i = ids[corner];
+                let normal = (transport * authored[i]).try_normalize().unwrap_or(n1);
+                result[i - first] += triangle.angles[corner] * normal;
+            }
+        }
     }
 }
 
@@ -210,56 +359,14 @@ mod tests {
             .collect();
         let expected = transported(rest, &posed, asset.mesh.indices(), &authored);
         assert_eq!(prepared.transport(&posed, &authored), expected);
-    }
-    #[test]
-    #[ignore = "release performance measurement on actual body"]
-    fn actual_body_transport_profile() {
-        let asset = voxy_render::ObjAsset::parse(
-            include_str!(
-                "../../../assets/characters/blender-female/prepared/body-nipple-refined.obj"
-            ),
-            voxy_render::ObjLimits::default(),
-        )
-        .unwrap();
-        let rest = asset.mesh.vertices();
-        let authored: Vec<_> = asset
-            .normals
-            .iter()
-            .map(|n| Vec3::from_array(n.unwrap()))
-            .collect();
-        let prepared = PreparedNormals::new(rest, asset.mesh.indices());
-        let posed: Vec<_> = rest
-            .iter()
-            .map(|v| {
-                vertex([
-                    v.position[0] * 1.1,
-                    v.position[1],
-                    v.position[2] + 0.003 * (v.position[1] * 20.).cos(),
-                ])
-            })
-            .collect();
-        let mut cached = Vec::new();
-        let mut uncached = Vec::new();
-        for round in 0..11 {
-            let start = std::time::Instant::now();
-            let a = std::hint::black_box(prepared.transport(&posed, &authored));
-            let first = start.elapsed().as_secs_f64() * 1000.;
-            let start = std::time::Instant::now();
-            let b =
-                std::hint::black_box(transported(rest, &posed, asset.mesh.indices(), &authored));
-            let second = start.elapsed().as_secs_f64() * 1000.;
-            assert_eq!(a, b);
-            if round > 0 {
-                cached.push(first);
-                uncached.push(second);
-            }
-        }
-        cached.sort_by(f64::total_cmp);
-        uncached.sort_by(f64::total_cmp);
-        let report = serde_json::json!({"cached_median_ms":cached[5],"uncached_median_ms":uncached[5],"cached_samples_ms":cached,"uncached_samples_ms":uncached,"vertices":rest.len(),"triangles":asset.mesh.indices().len()/3,"bitwise_equal":true,"scope":"normal transport only, no frame rate claim"});
-        println!("{report}");
-        if let Ok(path) = std::env::var("VOXY_NORMAL_TRANSPORT_REPORT") {
-            std::fs::write(path, report.to_string()).unwrap();
+        let subset = (0..posed.len()).step_by(127);
+        let selection = prepared.prepare_selection(posed.len(), subset.clone());
+        let actual = prepared.transport_selected(&posed, &authored, &selection);
+        for i in subset {
+            assert_eq!(
+                actual[i].to_array().map(f32::to_bits),
+                expected[i].to_array().map(f32::to_bits),
+            );
         }
     }
 }

@@ -1,0 +1,142 @@
+{
+  "results": {
+    "fall": {
+      "pairs": 16,
+      "median_ms": [
+        0.11977734375,
+        0.11427605208333333
+      ],
+      "p99_ms": [
+        0.12467102083333333,
+        0.119263875
+      ],
+      "delta_percent": -4.59,
+      "tail_percent": -4.34,
+      "wins": 16
+    },
+    "scatter": {
+      "pairs": 16,
+      "median_ms": [
+        0.47946875,
+        0.48098975
+      ],
+      "p99_ms": [
+        0.5934165,
+        0.512625
+      ],
+      "delta_percent": 0.32,
+      "tail_percent": -13.61,
+      "wins": 6
+    },
+    "compound": {
+      "pairs": 16,
+      "median_ms": [
+        0.21163543750000002,
+        0.213515625
+      ],
+      "p99_ms": [
+        0.24578650000000002,
+        0.234114625
+      ],
+      "delta_percent": 0.89,
+      "tail_percent": -4.75,
+      "wins": 7
+    },
+    "bounce": {
+      "pairs": 16,
+      "median_ms": [
+        0.035514770833333334,
+        0.035533
+      ],
+      "p99_ms": [
+        0.03780904166666667,
+        0.03698091666666666
+      ],
+      "delta_percent": 0.05,
+      "tail_percent": -2.19,
+      "wins": 8
+    },
+    "stack": {
+      "pairs": 16,
+      "median_ms": [
+        0.14525175,
+        0.14457116666666667
+      ],
+      "p99_ms": [
+        0.14969441666666666,
+        0.14951383333333332
+      ],
+      "delta_percent": -0.47,
+      "tail_percent": -0.12,
+      "wins": 10
+    }
+  },
+  "traces": {
+    "fall": {
+      "bytes": 20800,
+      "sha256": "df98c1084a2e26d1a87ef583f0c7071bda6f7f7e88377942bc28fa0204eb197b"
+    },
+    "bounce": {
+      "bytes": 6720,
+      "sha256": "60f97c01cd0efe2e8fb2823751824ec3c15519ad7b81e1728cfd5d22da451940"
+    },
+    "scatter": {
+      "bytes": 229376,
+      "sha256": "b4615b72c9f378ab2d269dfb9c516a339deecd2927f57f05e74b8f38bbe0e72e"
+    },
+    "compound": {
+      "bytes": 57344,
+      "sha256": "ecca9430b00d53576bbaf93f3615438d43b10072660195157a9e0974c7ea4370"
+    },
+    "stack": {
+      "bytes": 21504,
+      "sha256": "48519fb40ee963ea704f4f0debb8c7f921e5973b9df0e4043d48ae3544f3d4b6"
+    }
+  },
+  "before": {
+    "capsule_3d.rs": "394c0fa0b2454ddb04a3c3c3b9bdc375747550b217e6d2940ef721b7d51c8b5c",
+    "lib.rs": "5078a00a123c55e835a69814127cccd4f8d11013856907ab0ac6e993b75c4e00",
+    "linear_3d/broad_phase.rs": "2ad12593c828fadae9be8639b5c0d23fe94ab1d113528aa866061dac93fe0302",
+    "linear_3d/contacts.rs": "c7b69415310617fa7b31961c16608b6dc978e8b50c7b12d607deeb1bf20fc7d4",
+    "linear_3d/input.rs": "3496eb8c5ec120d864a9133422b30da3671f97a11502b055dd931879e1342d7c",
+    "linear_3d/planar.rs": "f4428e71d86310e41a44e292ff3a309bd0b9e0c322880f37502cb170e4a38349",
+    "linear_3d/rounded.rs": "8595684cf18da2f549a0d849f9b956020bcd33380dccdf27a6e9525988ed3019",
+    "linear_3d/tests.rs": "7a7606bbef1d73e4b2cc26d0017d330c2ca3885e2c1f7e7c34800ac8d34774c3",
+    "linear_3d/triangle.rs": "a85597e8f53574047913b34dc86900d9699d1e43a6a528a1a3277b7df7f75f8b",
+    "linear_3d.rs": "86575edeea9f34cd84f764f398991b8e87a728e2918dcac50cb8e25e0006b1c8",
+    "math.rs": "467d217011e9b8da4f6da27e556d9186735296e006c9248baaf2bbe1e2e9b335",
+    "rigid_2d.rs": "f182cc4c364a72f21c3de520b4256437225fc6751db811ea6ec825239dc826a2",
+    "rigid_3d.rs": "dd9f1ba96be86806169e051e1eceedc0897ecdcbc7375569b3454718e02e4b91",
+    "sphere_3d.rs": "b13844d046751f695bfab7e30a928bc7297335b24037da6fd0cb336257022f40",
+    "triangle_3d.rs": "0eaf63aa81a761100d1185a2f8f3a7fae06d78074bd17246752333494dbd2cfc"
+  },
+  "after": {
+    "capsule_3d.rs": "394c0fa0b2454ddb04a3c3c3b9bdc375747550b217e6d2940ef721b7d51c8b5c",
+    "lib.rs": "5078a00a123c55e835a69814127cccd4f8d11013856907ab0ac6e993b75c4e00",
+    "linear_3d/broad_phase.rs": "2ad12593c828fadae9be8639b5c0d23fe94ab1d113528aa866061dac93fe0302",
+    "linear_3d/contacts.rs": "c7b69415310617fa7b31961c16608b6dc978e8b50c7b12d607deeb1bf20fc7d4",
+    "linear_3d/input.rs": "3496eb8c5ec120d864a9133422b30da3671f97a11502b055dd931879e1342d7c",
+    "linear_3d/planar.rs": "f4428e71d86310e41a44e292ff3a309bd0b9e0c322880f37502cb170e4a38349",
+    "linear_3d/rounded.rs": "8595684cf18da2f549a0d849f9b956020bcd33380dccdf27a6e9525988ed3019",
+    "linear_3d/tests.rs": "7a7606bbef1d73e4b2cc26d0017d330c2ca3885e2c1f7e7c34800ac8d34774c3",
+    "linear_3d/triangle.rs": "a85597e8f53574047913b34dc86900d9699d1e43a6a528a1a3277b7df7f75f8b",
+    "linear_3d.rs": "86575edeea9f34cd84f764f398991b8e87a728e2918dcac50cb8e25e0006b1c8",
+    "math.rs": "467d217011e9b8da4f6da27e556d9186735296e006c9248baaf2bbe1e2e9b335",
+    "rigid_2d.rs": "f182cc4c364a72f21c3de520b4256437225fc6751db811ea6ec825239dc826a2",
+    "rigid_3d.rs": "dd9f1ba96be86806169e051e1eceedc0897ecdcbc7375569b3454718e02e4b91",
+    "sphere_3d.rs": "b13844d046751f695bfab7e30a928bc7297335b24037da6fd0cb336257022f40",
+    "triangle_3d.rs": "0eaf63aa81a761100d1185a2f8f3a7fae06d78074bd17246752333494dbd2cfc"
+  },
+  "bench": "cfb962e61c99711070f0b44d848bc080204393400648aa19fffd6df665142616",
+  "flags": [
+    "--edition=2024",
+    "-C",
+    "opt-level=3",
+    "-C",
+    "codegen-units=1"
+  ],
+  "rustc": "rustc 1.98.0-nightly (d1fc603d1 2026-05-26)\nbinary: rustc\ncommit-hash: d1fc603d1788cc3c0eebdb94a45a61c4f33b1674\ncommit-date: 2026-05-26\nhost: aarch64-apple-darwin\nrelease: 1.98.0-nightly\nLLVM version: 22.1.6\n",
+  "machine": "Apple M4 Max",
+  "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "warmup_pairs": 2
+}

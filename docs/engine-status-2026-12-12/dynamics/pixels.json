@@ -1,0 +1,26 @@
+{
+  "webgpu": {
+    "backend": "BrowserWebGpu",
+    "poses": 64,
+    "colors": {
+      "changed": 0,
+      "pink": 1516,
+      "green": 14012,
+      "orange": 2879,
+      "violet": 3600
+    },
+    "before": 472643
+  },
+  "webgl": {
+    "backend": "Gl",
+    "poses": 64,
+    "colors": {
+      "changed": 0,
+      "pink": 1516,
+      "green": 14012,
+      "orange": 2879,
+      "violet": 3600
+    },
+    "before": 472643
+  }
+}

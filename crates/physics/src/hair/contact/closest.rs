@@ -59,6 +59,11 @@ pub(super) fn closest_triangle_feature(p: V, t: &Triangle) -> (V, ClosestFeature
     )
 }
 pub(super) fn segment_pair(a: V, b: V, c: V, d: V) -> (f64, f64, V, V) {
+    segment_pair_within(a, b, c, d, f64::INFINITY).unwrap()
+}
+
+#[inline]
+pub(super) fn segment_pair_within(a: V, b: V, c: V, d: V, limit: f64) -> Option<(f64, f64, V, V)> {
     let u = sub(b, a);
     let v = sub(d, c);
     let w = sub(a, c);
@@ -69,17 +74,27 @@ pub(super) fn segment_pair(a: V, b: V, c: V, d: V) -> (f64, f64, V, V) {
     let ee = dot(v, w);
     if aa == 0. {
         let t = if cc > 0. { (ee / cc).clamp(0., 1.) } else { 0. };
-        return (0., t, a, add(c, mul(v, t)));
+        return Some((0., t, a, add(c, mul(v, t))));
     }
     if cc == 0. {
         let s = (-dd / aa).clamp(0., 1.);
-        return (s, 0., add(a, mul(u, s)), c);
+        return Some((s, 0., add(a, mul(u, s)), c));
     }
     // |u x v|^2 is the same determinant as aa*cc-bb*bb, without
     // subtracting almost equal squared lengths for near-parallel segments.
     // The matching cross-product numerator retains their interior minimum.
     let uv = cross(u, v);
     let den = dot(uv, uv);
+    // Separation of the infinite lines is a lower bound on segment
+    // separation. Leave nearly parallel pairs to the exact same clamped
+    // calculation. Pad the triple product for roundoff in the cross product.
+    if limit.is_finite() {
+        let gap = dot(uv, w);
+        let pad = 64. * f64::EPSILON;
+        if gap * gap > 1.001 * limit * limit * den + pad * aa * cc * dot(w, w) {
+            return None;
+        }
+    }
     let mut s = if den > 0. {
         (dot(cross(v, w), uv) / den).clamp(0., 1.)
     } else {
@@ -93,21 +108,24 @@ pub(super) fn segment_pair(a: V, b: V, c: V, d: V) -> (f64, f64, V, V) {
         t = 1.;
         s = ((bb - dd) / aa).clamp(0., 1.);
     }
-    (s, t, add(a, mul(u, s)), add(c, mul(v, t)))
+    Some((s, t, add(a, mul(u, s)), add(c, mul(v, t))))
 }
 pub(super) fn segment_triangle(a: V, b: V, tri: &Triangle) -> (f64, V, V) {
     let pa = closest_triangle(a, tri);
     let pb = closest_triangle(b, tri);
-    let mut best = if len(sub(a, pa)) < len(sub(b, pb)) {
-        (0., a, pa)
+    let da = len(sub(a, pa));
+    let db = len(sub(b, pb));
+    let (mut best, mut best_distance) = if da < db {
+        ((0., a, pa), da)
     } else {
-        (1., b, pb)
+        ((1., b, pb), db)
     };
-    let denominator = dot(sub(b, a), tri.normal);
+    let direction = sub(b, a);
+    let denominator = dot(direction, tri.normal);
     if denominator.abs() > 1e-20 {
         let s = dot(sub(tri.p[0], a), tri.normal) / denominator;
         if (0.0..=1.0).contains(&s) {
-            let p = add(a, mul(sub(b, a), s));
+            let p = add(a, mul(direction, s));
             let (q, feature) = closest_triangle_feature(p, tri);
             if matches!(feature, ClosestFeature::Face) {
                 // This is an interior plane/segment intersection, hence zero
@@ -124,8 +142,10 @@ pub(super) fn segment_triangle(a: V, b: V, tri: &Triangle) -> (f64, V, V) {
     }
     for i in 0..3 {
         let (s, _, p, q) = segment_pair(a, b, tri.p[i], tri.p[(i + 1) % 3]);
-        if len(sub(p, q)) < len(sub(best.1, best.2)) {
+        let distance = len(sub(p, q));
+        if distance < best_distance {
             best = (s, p, q);
+            best_distance = distance;
         }
     }
     best
@@ -216,4 +236,25 @@ pub(super) fn pair_impulse(
         impulse = impulse.min(rod.lengths[segment] * 0.2 / maximum);
     }
     impulse
+}
+
+#[test]
+fn strand_line_bound_preserves_close_witnesses() {
+    let limit = 0.0004;
+    let a = [-0.01, 0., 0.];
+    let b = [0.01, 0., 0.];
+    for rise in [0., 1e-14, 1e-8, 0.01] {
+        for gap in [0., limit - 1e-12, limit, limit + 1e-12, 0.02] {
+            let c = [-0.005, -rise, gap];
+            let d = [0.005, rise, gap];
+            for (p, q) in [(a, b), (b, a), (a, a)] {
+                let witness = segment_pair(p, q, c, d);
+                let bounded = segment_pair_within(p, q, c, d, limit);
+                if len(sub(witness.2, witness.3)) <= limit {
+                    assert_eq!(bounded, Some(witness));
+                }
+            }
+        }
+    }
+    assert!(segment_pair_within(a, b, [0., -0.01, 0.02], [0., 0.01, 0.02], limit).is_none());
 }

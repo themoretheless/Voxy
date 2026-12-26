@@ -1,0 +1,2725 @@
+{
+  "game": "atelier",
+  "app": "dev.voxy.game.gc5fc6c6c6543b44bd80f.qa",
+  "apk_sha256": "1053edd7185f34b93ce33aff448cb92937c52557573cdf29b5c11ebbb185f85c",
+  "game_sha256": "c5fc6c6c6543b44bd80f61604be9046fdac4a3494d34cf0a714f7dd0c2f506e8",
+  "api": "35",
+  "abi": "arm64-v8a",
+  "model": "sdk_gphone64_arm64",
+  "live": true,
+  "emulator": true,
+  "smoke": false,
+  "start": {
+    "audio_samples": 6371200,
+    "event": "presented",
+    "failure": null,
+    "focused": true,
+    "frames": 3,
+    "hud": [
+      44,
+      44,
+      2252,
+      926
+    ],
+    "observation": {
+      "active_objects": 11,
+      "scene": "closeup.scene.json",
+      "scene_blake3": "f9b0409f8356899e376bb483d32cb1efccc231405b4cd035bce4e8c68fd1751f",
+      "step": 0,
+      "tick": 3982,
+      "watch": {
+        "closeup-turntable": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.8803620338439941,
+            0.0,
+            0.4743022918701172
+          ],
+          "translation": [
+            0.0,
+            0.328000009059906,
+            0.0
+          ]
+        },
+        "copper-loop": {
+          "active": false,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            1.2799999713897705,
+            0.0
+          ]
+        },
+        "jade-loop": {
+          "active": false,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            1.2799999713897705,
+            0.0
+          ]
+        },
+        "pearl-loop": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            1.2799999713897705,
+            0.0
+          ]
+        },
+        "turntable": null,
+        "ui-welcome-banner": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    "on_resume": {
+      "active_objects": 11,
+      "scene": "closeup.scene.json",
+      "scene_blake3": "782299a898f78ac934482da66a29063955a6a31d9277cb462f29bb76052029c0",
+      "step": 0,
+      "tick": 3969,
+      "watch": {
+        "closeup-turntable": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.8587115406990051,
+            0.0,
+            0.512459397315979
+          ],
+          "translation": [
+            0.0,
+            0.328000009059906,
+            0.0
+          ]
+        },
+        "copper-loop": {
+          "active": false,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            1.2799999713897705,
+            0.0
+          ]
+        },
+        "jade-loop": {
+          "active": false,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            1.2799999713897705,
+            0.0
+          ]
+        },
+        "pearl-loop": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            1.2799999713897705,
+            0.0
+          ]
+        },
+        "turntable": null,
+        "ui-welcome-banner": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    "pid": 24365,
+    "restored": 3969,
+    "save_failed": false,
+    "scene": "closeup.scene.json",
+    "size": [
+      2340,
+      1080
+    ],
+    "starts": 1,
+    "tick": 3982,
+    "touch_history": [],
+    "touches": 0,
+    "transitions": 7
+  },
+  "capture": {
+    "size": [
+      2340,
+      1080
+    ],
+    "center_colors": 593,
+    "blank_reads": 0,
+    "raw_sha256": "96193279411c69541fe8b8a9714781b28a05bd370dc4ae09fcfc5d684e129596",
+    "png_sha256": "50b9b894bb504154389de9f614c9e2e1bc0d9dea53f869a01159ae6452f939e3"
+  },
+  "interaction": {
+    "detail": {
+      "size": [
+        2340,
+        1080
+      ],
+      "center_colors": 639,
+      "blank_reads": 0,
+      "raw_sha256": "53f976fe1827ae97f8750f0296767713bc6bde5881bb7da3d5d1a7519faae44d",
+      "png_sha256": "955ec1f3a521a25c81d5d794b539aa1903f85d05f29c192671ced4e03ac848c2"
+    },
+    "checkpoints": [
+      {
+        "audio_samples": 6496000,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 17,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 12,
+          "scene": "main.scene.json",
+          "scene_blake3": "548133dc0b6dd208759d5fcc85d954a643ad7b796810323209917b218d656ad0",
+          "step": 0,
+          "tick": 4060,
+          "watch": {
+            "closeup-turntable": null,
+            "copper-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.05696914717555046,
+                0.0,
+                0.9983760118484497
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "782299a898f78ac934482da66a29063955a6a31d9277cb462f29bb76052029c0",
+          "step": 0,
+          "tick": 3969,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.8587115406990051,
+                0.0,
+                0.512459397315979
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "pid": 24365,
+        "restored": 3969,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 4060,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 12,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 13,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 15,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.4977797567844391,
+              0.9125270247459412
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 16,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.4977797567844391,
+              0.9125270247459412
+            ]
+          }
+        ],
+        "touches": 2,
+        "transitions": 8
+      },
+      {
+        "audio_samples": 6534400,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 21,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 11,
+          "scene": "main.scene.json",
+          "scene_blake3": "3030ae9d35fcad87e01bacee1aebdba7a7f07f9d7993935e8d8fc00bc9c3c95a",
+          "step": 0,
+          "tick": 4084,
+          "watch": {
+            "closeup-turntable": null,
+            "copper-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.13260824978351593,
+                0.0,
+                0.9911685585975647
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "ui-welcome-banner": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "782299a898f78ac934482da66a29063955a6a31d9277cb462f29bb76052029c0",
+          "step": 0,
+          "tick": 3969,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.8587115406990051,
+                0.0,
+                0.512459397315979
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "pid": 24365,
+        "restored": 3969,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 4084,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 12,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 13,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 15,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.4977797567844391,
+              0.9125270247459412
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 16,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.4977797567844391,
+              0.9125270247459412
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": 0,
+            "frame": 19,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.8228241801261902,
+              0.06263498961925507
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": null,
+            "frame": 20,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.8228241801261902,
+              0.06263498961925507
+            ]
+          }
+        ],
+        "touches": 3,
+        "transitions": 8
+      },
+      {
+        "audio_samples": 6563200,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 24,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "c8341c83f9616683941d671c5382219a31c6ea931fd8b9e9d901fedcbe852a5c",
+          "step": 0,
+          "tick": 4102,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "782299a898f78ac934482da66a29063955a6a31d9277cb462f29bb76052029c0",
+          "step": 0,
+          "tick": 3969,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.8587115406990051,
+                0.0,
+                0.512459397315979
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "pid": 24365,
+        "restored": 3969,
+        "save_failed": false,
+        "scene": "closeup.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 4102,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 12,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 13,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 15,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.4977797567844391,
+              0.9125270247459412
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 16,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.4977797567844391,
+              0.9125270247459412
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": 0,
+            "frame": 19,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.8228241801261902,
+              0.06263498961925507
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": null,
+            "frame": 20,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.8228241801261902,
+              0.06263498961925507
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": 0,
+            "frame": 22,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 4,
+            "capture": null,
+            "frame": 23,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          }
+        ],
+        "touches": 4,
+        "transitions": 9
+      },
+      {
+        "audio_samples": 6592000,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 27,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "23571abeb7b3894cb47634a7e8e146cb601a2870d5c2160870180522d37ad507",
+          "step": 0,
+          "tick": 4120,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.06071264669299126,
+                0.0,
+                0.9981552958488464
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "782299a898f78ac934482da66a29063955a6a31d9277cb462f29bb76052029c0",
+          "step": 0,
+          "tick": 3969,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.8587115406990051,
+                0.0,
+                0.512459397315979
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "pid": 24365,
+        "restored": 3969,
+        "save_failed": false,
+        "scene": "closeup.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 4120,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 12,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 13,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 15,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.4977797567844391,
+              0.9125270247459412
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 16,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.4977797567844391,
+              0.9125270247459412
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": 0,
+            "frame": 19,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.8228241801261902,
+              0.06263498961925507
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": null,
+            "frame": 20,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.8228241801261902,
+              0.06263498961925507
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": 0,
+            "frame": 22,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 4,
+            "capture": null,
+            "frame": 23,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 4,
+            "capture": 0,
+            "frame": 25,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.6509768962860107,
+              0.9125270247459412
+            ]
+          },
+          {
+            "actions": 5,
+            "capture": null,
+            "frame": 26,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.6509768962860107,
+              0.9125270247459412
+            ]
+          }
+        ],
+        "touches": 5,
+        "transitions": 9
+      },
+      {
+        "audio_samples": 6707200,
+        "event": "suspended",
+        "failure": null,
+        "focused": false,
+        "frames": 39,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "6bf8c1fe67f1a56e92483da460bf652d06616550ca085ac714762decd752fa04",
+          "step": 0,
+          "tick": 4192,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.2991005778312683,
+                0.0,
+                0.9542216062545776
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "782299a898f78ac934482da66a29063955a6a31d9277cb462f29bb76052029c0",
+          "step": 0,
+          "tick": 3969,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.8587115406990051,
+                0.0,
+                0.512459397315979
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "pid": 24365,
+        "restored": 3969,
+        "save_failed": false,
+        "scene": "closeup.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 4192,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 12,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 13,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 15,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.4977797567844391,
+              0.9125270247459412
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 16,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.4977797567844391,
+              0.9125270247459412
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": 0,
+            "frame": 19,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.8228241801261902,
+              0.06263498961925507
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": null,
+            "frame": 20,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.8228241801261902,
+              0.06263498961925507
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": 0,
+            "frame": 22,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 4,
+            "capture": null,
+            "frame": 23,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 4,
+            "capture": 0,
+            "frame": 25,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.6509768962860107,
+              0.9125270247459412
+            ]
+          },
+          {
+            "actions": 5,
+            "capture": null,
+            "frame": 26,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.6509768962860107,
+              0.9125270247459412
+            ]
+          }
+        ],
+        "touches": 5,
+        "transitions": 9
+      },
+      {
+        "audio_samples": 6742400,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 45,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "d6738e81b649d1700eb0ea6b3e34969e9813f55dfa0576fd1b5de7fc8b899cdc",
+          "step": 0,
+          "tick": 4214,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.3690623342990875,
+                0.0,
+                0.9294047355651855
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "6bf8c1fe67f1a56e92483da460bf652d06616550ca085ac714762decd752fa04",
+          "step": 0,
+          "tick": 4192,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.2991005778312683,
+                0.0,
+                0.9542216062545776
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "pid": 24365,
+        "restored": 3969,
+        "save_failed": false,
+        "scene": "closeup.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 2,
+        "tick": 4214,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 12,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 13,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 15,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.4977797567844391,
+              0.9125270247459412
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 16,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.4977797567844391,
+              0.9125270247459412
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": 0,
+            "frame": 19,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.8228241801261902,
+              0.06263498961925507
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": null,
+            "frame": 20,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.8228241801261902,
+              0.06263498961925507
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": 0,
+            "frame": 22,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 4,
+            "capture": null,
+            "frame": 23,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 4,
+            "capture": 0,
+            "frame": 25,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.6509768962860107,
+              0.9125270247459412
+            ]
+          },
+          {
+            "actions": 5,
+            "capture": null,
+            "frame": 26,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.6509768962860107,
+              0.9125270247459412
+            ]
+          }
+        ],
+        "touches": 5,
+        "transitions": 9
+      },
+      {
+        "audio_samples": 6761600,
+        "event": "suspended",
+        "failure": null,
+        "focused": false,
+        "frames": 47,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "53147871faf0f24368cbd3cf42392463db92f034c49bc889f7b66d630b762887",
+          "step": 0,
+          "tick": 4226,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.40639030933380127,
+                0.0,
+                0.9136995673179626
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "6bf8c1fe67f1a56e92483da460bf652d06616550ca085ac714762decd752fa04",
+          "step": 0,
+          "tick": 4192,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.2991005778312683,
+                0.0,
+                0.9542216062545776
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "pid": 24365,
+        "restored": 3969,
+        "save_failed": false,
+        "scene": "closeup.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 2,
+        "tick": 4226,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 12,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 13,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 15,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.4977797567844391,
+              0.9125270247459412
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 16,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.4977797567844391,
+              0.9125270247459412
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": 0,
+            "frame": 19,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.8228241801261902,
+              0.06263498961925507
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": null,
+            "frame": 20,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.8228241801261902,
+              0.06263498961925507
+            ]
+          },
+          {
+            "actions": 3,
+            "capture": 0,
+            "frame": 22,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 4,
+            "capture": null,
+            "frame": 23,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 4,
+            "capture": 0,
+            "frame": 25,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.6509768962860107,
+              0.9125270247459412
+            ]
+          },
+          {
+            "actions": 5,
+            "capture": null,
+            "frame": 26,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.6509768962860107,
+              0.9125270247459412
+            ]
+          }
+        ],
+        "touches": 5,
+        "transitions": 9
+      },
+      {
+        "audio_samples": 6782400,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 3,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "eff1cca3d0530026f1822f98f9898861433ef32bc572427d292c9149f1a5b504",
+          "step": 0,
+          "tick": 4239,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.4460749924182892,
+                0.0,
+                0.8949956297874451
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "53147871faf0f24368cbd3cf42392463db92f034c49bc889f7b66d630b762887",
+          "step": 0,
+          "tick": 4226,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.40639030933380127,
+                0.0,
+                0.9136995673179626
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "pid": 24683,
+        "restored": 4226,
+        "save_failed": false,
+        "scene": "closeup.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 4239,
+        "touch_history": [],
+        "touches": 0,
+        "transitions": 9
+      },
+      {
+        "audio_samples": 6888000,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 15,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "ed2c89c9081e9845a54887d4360add25b1ba53e6db182f63dacc4c82684774ab",
+          "step": 0,
+          "tick": 4305,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.632769763469696,
+                0.0,
+                0.774340033531189
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "53147871faf0f24368cbd3cf42392463db92f034c49bc889f7b66d630b762887",
+          "step": 0,
+          "tick": 4226,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.40639030933380127,
+                0.0,
+                0.9136995673179626
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        "pid": 24683,
+        "restored": 4226,
+        "save_failed": false,
+        "scene": "closeup.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 4305,
+        "touch_history": [],
+        "touches": 0,
+        "transitions": 9
+      }
+    ],
+    "slot_sha256": "22d7d699ca122196ef0bcfec95dcf4d4456e161c2641fb7e3f30f2ed197843b4",
+    "resumed": {
+      "size": [
+        2340,
+        1080
+      ],
+      "center_colors": 542,
+      "blank_reads": 0,
+      "raw_sha256": "4314e632647c19e5d752b741b4ac2d4f4aeb4c1b79b4e9441e4fd3140671a796",
+      "png_sha256": "a07a66bb2fd256ede823865ef6dbcff8e6f19a1b047e25042a6da3cb85e7a69c"
+    },
+    "native": {
+      "audioRms": 0.008722672881122906,
+      "captureBlake3": null,
+      "completedNpcRoutes": 0,
+      "name": "Reference Interactive Studio Diorama",
+      "objects": 15,
+      "replay": [
+        {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "53147871faf0f24368cbd3cf42392463db92f034c49bc889f7b66d630b762887",
+          "step": 0,
+          "tick": 4226,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.40639030933380127,
+                0.0,
+                0.9136995673179626
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        },
+        {
+          "active_objects": 11,
+          "scene": "closeup.scene.json",
+          "scene_blake3": "4cd2795e451e3524eeab35b05afc45c3e927db6d47ca2440c58c2e52c7045144",
+          "step": 1,
+          "tick": 4227,
+          "watch": {
+            "closeup-turntable": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.4094717800617218,
+                0.0,
+                0.9123228788375854
+              ],
+              "translation": [
+                0.0,
+                0.328000009059906,
+                0.0
+              ]
+            },
+            "copper-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "jade-loop": {
+              "active": false,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "pearl-loop": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.2799999713897705,
+                0.0
+              ]
+            },
+            "turntable": null,
+            "ui-welcome-banner": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          }
+        }
+      ],
+      "scene": "closeup.scene.json",
+      "sceneTransitions": 9,
+      "ticks": 4227,
+      "triggerEvents": 0
+    }
+  }
+}

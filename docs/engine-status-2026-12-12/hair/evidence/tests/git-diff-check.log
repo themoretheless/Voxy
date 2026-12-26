@@ -1,0 +1,7 @@
+# command: git diff --check
+# cwd: /Users/themoretheless/Documents/Sources/voxy
+# utc: 2026-12-17T00:19:28Z
+# git head: d20f6f2ba855410108242332782db7bf3f7ba801 (dirty=812)
+
+docs/engine-status-2026-12-12/hair/evidence/tests/git-diff-check.log:5: new blank line at EOF.
+diff-check-exit=2

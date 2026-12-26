@@ -6,6 +6,17 @@ use crate::{ComputeError, ComputeMemoryBudget, ComputeStorage};
 use glam::camera::rh::{proj::directx::orthographic, view::look_at_mat4};
 use glam::{Mat4, Vec3};
 use std::sync::Arc;
+mod culling;
+mod detail;
+mod distant;
+pub use detail::NativePlantLevel;
+use detail::PlantPass;
+pub use distant::{PlantLayout, PreparedPlantHorizon};
+#[cfg(test)]
+pub(crate) mod fixture;
+mod shadow_wind;
+use culling::{ClipVolume, InstanceBounds, PlantBounds, wind_bounds};
+use shadow_wind::{ShadowWind, WindBuffer};
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Camera {
@@ -53,15 +64,25 @@ fn canopy_metadata(geometry: &[ArchiveMeshSource], material: usize) -> ([f32; 4]
     )
 }
 struct Mesh {
+    distant: Option<distant::Batch>,
+    detail: Option<detail::Detail>,
+    vertex_count: usize,
     vertices: ComputeStorage,
     indices: ComputeStorage,
     instances: ComputeStorage,
+    instance_ring: Option<crate::SharedUploadRing>,
+    snapshot: Vec<ArchiveInstance>,
+    generated: Option<crate::SharedUploadSnapshot>,
+    local_bounds: Option<(glam::DVec3, glam::DVec3)>,
+    instance_bounds: InstanceBounds,
+    shadow_wind: Option<WindBuffer>,
     count: u32,
     instance_count: u32,
     capacity: usize,
     material: usize,
 }
 struct Material {
+    alpha_cutoff: f32,
     bind: wgpu::BindGroup,
     _uniform: ComputeStorage,
 }
@@ -69,11 +90,15 @@ struct Material {
 pub struct NativeVegetation {
     /// Clock for wind animation in the vertex shader.
     started: std::time::Instant,
+    #[cfg(test)]
+    frozen_benchmark_time: Option<f32>,
     meshes: Vec<Mesh>,
     materials: Vec<Material>,
     _images: Vec<Arc<voxy_gpu_core::ManagedTexture>>,
     camera: ComputeStorage,
     camera_bind: wgpu::BindGroup,
+    camera_ring: Option<crate::SharedUploadRing>,
+    camera_groups: Vec<wgpu::BindGroup>,
     shadow: Arc<voxy_gpu_core::ManagedTexture>,
     shadow_bind: wgpu::BindGroup,
     receiver_layout: wgpu::BindGroupLayout,
@@ -81,10 +106,61 @@ pub struct NativeVegetation {
     pipeline: wgpu::RenderPipeline,
     hdr_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
+    opaque_shadow_pipeline: wgpu::RenderPipeline,
+    opaque_shadow_fast: bool,
+    shadow_wind: Option<(ShadowWind, wgpu::RenderPipeline)>,
+    shadow_wind_enabled: bool,
     receiver: wgpu::RenderPipeline,
     hdr_receiver: wgpu::RenderPipeline,
+    near_bounds: (Vec3, Vec3),
+    shadow_vp: Mat4,
+    cull_instances: bool,
+    cull_shadow_receivers: bool,
+    shadow_capture_override: Option<(bool, f32)>,
+}
+#[derive(Debug)]
+pub struct NativeVegetationWindow {
+    pub instances: Vec<Vec<ArchiveInstance>>,
+    pub bounds: (Vec3, Vec3),
+}
+
+struct PreparedPlantInstances {
+    buffer: ComputeStorage,
+    ring: Option<crate::SharedUploadRing>,
+    values: Vec<ArchiveInstance>,
+    bounds: InstanceBounds,
+    wind: Option<WindBuffer>,
+}
+
+pub(crate) struct PreparedVegetationWindow {
+    meshes: Vec<PreparedPlantInstances>,
+    near_bounds: (Vec3, Vec3),
     shadow_vp: Mat4,
 }
+
+fn vegetation_shadow_matrix(bounds: (Vec3, Vec3)) -> Result<Mat4, ComputeError> {
+    if !bounds.0.is_finite() || !bounds.1.is_finite() || !bounds.0.cmple(bounds.1).all() {
+        return Err(ComputeError::Validation("invalid vegetation bounds".into()));
+    }
+    let centre = (bounds.0 + bounds.1) * 0.5;
+    let extent = (bounds.1 - bounds.0).length().max(1.);
+    let sun = Vec3::new(0.42, 0.82, 0.38).normalize();
+    let matrix = orthographic(
+        -extent * 0.5,
+        extent * 0.5,
+        -extent * 0.5,
+        extent * 0.5,
+        0.1,
+        extent * 3.,
+    ) * look_at_mat4(centre + sun * extent, centre, Vec3::Y);
+    if !matrix.is_finite() {
+        return Err(ComputeError::Validation(
+            "invalid vegetation shadow matrix".into(),
+        ));
+    }
+    Ok(matrix)
+}
+
 impl std::fmt::Debug for NativeVegetation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NativeVegetation")
@@ -159,6 +235,10 @@ fn sampler(binding: u32, comparison: bool) -> wgpu::BindGroupLayoutEntry {
 impl NativeVegetation {
     /// # Errors
     /// Rejects invalid source references, invalid bounds, or exhausted GPU memory.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -168,9 +248,7 @@ impl NativeVegetation {
         geometry: Vec<ArchiveMeshSource>,
         bounds: (Vec3, Vec3),
     ) -> Result<Self, ComputeError> {
-        if !bounds.0.is_finite() || !bounds.1.is_finite() || !bounds.0.cmple(bounds.1).all() {
-            return Err(ComputeError::Validation("invalid vegetation bounds".into()));
-        }
+        let shadow_vp = vegetation_shadow_matrix(bounds)?;
         for mesh in &geometry {
             if mesh.material >= sources.len()
                 || mesh.indices.len() % 3 != 0
@@ -203,9 +281,21 @@ impl NativeVegetation {
                 canopy_metadata(&geometry, leaf)
             })
             .collect();
+        let shadow_wind_enabled =
+            std::env::var("VOXY_VEGETATION_SHADOW_WIND").as_deref() == Ok("1");
+        let prepare_shadow_wind = shadow_wind_enabled || cfg!(test);
+        let instance_usage = wgpu::BufferUsages::VERTEX
+            | if prepare_shadow_wind {
+                wgpu::BufferUsages::STORAGE
+            } else {
+                wgpu::BufferUsages::empty()
+            };
         let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("native vegetation camera"),
-            entries: &[uniform(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+            entries: &[uniform(
+                0,
+                wgpu::ShaderStages::VERTEX_FRAGMENT | wgpu::ShaderStages::COMPUTE,
+            )],
         });
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("native vegetation materials"),
@@ -239,6 +329,25 @@ impl NativeVegetation {
                 resource: camera.as_entire_binding(),
             }],
         });
+        let camera_ring =
+            crate::SharedUploadRing::new(device, camera.size(), wgpu::BufferUsages::UNIFORM);
+        let camera_groups = camera_ring
+            .as_ref()
+            .map(|ring| {
+                ring.buffers()
+                    .map(|buffer| {
+                        device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("shared vegetation camera"),
+                            layout: &camera_layout,
+                            entries: &[wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: buffer.as_entire_binding(),
+                            }],
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let shadow =
             ComputeMemoryBudget::for_device(device).allocate_texture(&wgpu::TextureDescriptor {
                 label: Some("native vegetation shadow map"),
@@ -252,7 +361,12 @@ impl NativeVegetation {
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Depth32Float,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | if cfg!(test) {
+                        wgpu::TextureUsages::COPY_SRC
+                    } else {
+                        wgpu::TextureUsages::empty()
+                    },
                 view_formats: &[],
             })?;
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -365,6 +479,7 @@ impl NativeVegetation {
                 ],
             });
             materials.push(Material {
+                alpha_cutoff: parameters.base.surface[3],
                 bind,
                 _uniform: data,
             });
@@ -400,7 +515,38 @@ impl NativeVegetation {
             {
                 return Err(ComputeError::Validation("invalid botanical mesh".into()));
             }
+            let instance_ring = crate::SharedUploadRing::new(
+                device,
+                (mesh.instances.len() * size_of::<ArchiveInstance>()) as u64,
+                instance_usage,
+            );
+            let snapshot = if instance_ring.is_some() {
+                mesh.instances.clone()
+            } else {
+                Vec::new()
+            };
+            let (canopy, extent) = canopies[mesh.material];
+            let local_bounds = wind_bounds(
+                canopy[1] + extent[1],
+                mesh.vertices
+                    .iter()
+                    .map(|vertex| Vec3::from_array(vertex.position)),
+            );
+            let instance_bounds = mesh
+                .instances
+                .iter()
+                .map(|instance| PlantBounds::transformed(local_bounds, instance))
+                .collect();
             meshes.push(Mesh {
+                distant: None,
+                detail: None,
+                vertex_count: mesh.vertices.len(),
+                instance_ring,
+                generated: None,
+                local_bounds,
+                instance_bounds,
+                shadow_wind: None,
+                snapshot,
                 vertices: buffer(
                     device,
                     "native plant vertices",
@@ -417,7 +563,7 @@ impl NativeVegetation {
                     device,
                     "native plant instances",
                     bytemuck::cast_slice(&mesh.instances),
-                    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    instance_usage | wgpu::BufferUsages::COPY_DST,
                 )?,
                 count: mesh.indices.len() as u32,
                 instance_count: mesh.instances.len() as u32,
@@ -468,7 +614,37 @@ impl NativeVegetation {
             },
         ];
         let buffers = buffers.map(Some);
-        let make = |format, depth_only: bool| {
+        let shadow_vertex_attrs = [vertex_attrs[0], vertex_attrs[3]];
+        let shadow_buffers = [
+            Some(wgpu::VertexBufferLayout {
+                attributes: &shadow_vertex_attrs,
+                ..buffers[0].clone().unwrap()
+            }),
+            Some(wgpu::VertexBufferLayout {
+                attributes: &instance_attrs[..4],
+                ..buffers[1].clone().unwrap()
+            }),
+        ];
+        let opaque_shadow_buffers = [
+            Some(wgpu::VertexBufferLayout {
+                attributes: &shadow_vertex_attrs[..1],
+                ..shadow_buffers[0].clone().unwrap()
+            }),
+            shadow_buffers[1].clone(),
+        ];
+        let wind = prepare_shadow_wind.then(|| ShadowWind::new(device, &camera_layout, &shader));
+        let wind_layout = wind.as_ref().map(|wind| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("prepared wind shadow layout"),
+                bind_group_layouts: &[
+                    Some(&camera_layout),
+                    Some(&material_layout),
+                    Some(&wind.vertex_layout),
+                ],
+                immediate_size: 0,
+            })
+        });
+        let make = |format, depth_only: bool, opaque_shadow: bool, prepared: bool| {
             let targets = [Some(wgpu::ColorTargetState {
                 format,
                 blend: None,
@@ -476,14 +652,36 @@ impl NativeVegetation {
             })];
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("native vegetation surface"),
-                layout: Some(if depth_only { &depth_layout } else { &layout }),
+                layout: Some(if prepared {
+                    wind_layout.as_ref().unwrap()
+                } else if depth_only {
+                    &depth_layout
+                } else {
+                    &layout
+                }),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some(if depth_only { "vs_shadow" } else { "vs_main" }),
+                    entry_point: Some(if prepared {
+                        "vs_shadow_prepared"
+                    } else if opaque_shadow {
+                        "vs_shadow_opaque"
+                    } else if depth_only {
+                        "vs_shadow"
+                    } else {
+                        "vs_main"
+                    }),
                     compilation_options: Default::default(),
-                    buffers: &buffers,
+                    buffers: if opaque_shadow {
+                        &opaque_shadow_buffers
+                    } else if depth_only {
+                        &shadow_buffers
+                    } else {
+                        &buffers
+                    },
                 },
-                fragment: if depth_only {
+                fragment: if opaque_shadow {
+                    None
+                } else if depth_only {
                     Some(wgpu::FragmentState {
                         module: &shader,
                         entry_point: Some("fs_shadow"),
@@ -518,9 +716,19 @@ impl NativeVegetation {
                 cache: None,
             })
         };
-        let pipeline = make(format, false);
-        let hdr_pipeline = make(wgpu::TextureFormat::Rgba16Float, false);
-        let shadow_pipeline = make(format, true);
+        let pipeline = make(format, false, false, false);
+        let hdr_pipeline = make(wgpu::TextureFormat::Rgba16Float, false, false, false);
+        let shadow_pipeline = make(format, true, false, false);
+        let opaque_shadow_pipeline = make(format, true, true, false);
+        let shadow_wind = if let Some(wind) = wind {
+            let pipeline = make(format, true, false, true);
+            for mesh in &mut meshes {
+                mesh.shadow_wind = Some(wind.allocate(device, mesh.capacity)?);
+            }
+            Some((wind, pipeline))
+        } else {
+            None
+        };
         let receiver_make = |format| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("native plant shadow receiver"),
@@ -557,23 +765,14 @@ impl NativeVegetation {
         };
         let receiver = receiver_make(format);
         let hdr_receiver = receiver_make(wgpu::TextureFormat::Rgba16Float);
-        let centre = (bounds.0 + bounds.1) * 0.5;
-        let extent = (bounds.1 - bounds.0).length().max(1.);
-        let sun = Vec3::new(0.42, 0.82, 0.38).normalize();
-        let shadow_vp = orthographic(
-            -extent * 0.5,
-            extent * 0.5,
-            -extent * 0.5,
-            extent * 0.5,
-            0.1,
-            extent * 3.,
-        ) * look_at_mat4(centre + sun * extent, centre, Vec3::Y);
         Ok(Self {
             meshes,
             materials,
             _images: textures,
             camera,
             camera_bind,
+            camera_ring,
+            camera_groups,
             shadow,
             shadow_bind,
             receiver_layout,
@@ -581,12 +780,101 @@ impl NativeVegetation {
             pipeline,
             hdr_pipeline,
             shadow_pipeline,
+            opaque_shadow_pipeline,
+            shadow_wind,
+            shadow_wind_enabled,
+            opaque_shadow_fast: std::env::var("VOXY_VEGETATION_OPAQUE_SHADOW").as_deref()
+                == Ok("1"),
             started: std::time::Instant::now(),
+            #[cfg(test)]
+            frozen_benchmark_time: None,
             receiver,
             hdr_receiver,
+            near_bounds: bounds,
+            shadow_vp,
+            shadow_capture_override: None,
+            cull_shadow_receivers: std::env::var("VOXY_VEGETATION_CULL_SHADOW_RECEIVERS")
+                .as_deref()
+                != Ok("0"),
+            cull_instances: std::env::var_os("VOXY_VEGETATION_FULL_DRAWS").is_none(),
+        })
+    }
+    pub(crate) fn prepare_window(
+        &self,
+        device: &wgpu::Device,
+        window: NativeVegetationWindow,
+    ) -> Result<PreparedVegetationWindow, ComputeError> {
+        let shadow_vp = vegetation_shadow_matrix(window.bounds)?;
+        if window.instances.len() != self.meshes.len() {
+            return Err(ComputeError::Validation(
+                "invalid botanical group count".into(),
+            ));
+        }
+        let mut meshes = Vec::with_capacity(self.meshes.len());
+        for (mesh, values) in self.meshes.iter().zip(window.instances) {
+            if u32::try_from(values.len()).is_err()
+                || values.iter().any(|i| {
+                    i.world
+                        .iter()
+                        .flatten()
+                        .chain(i.normal.iter().flatten())
+                        .any(|v| !v.is_finite())
+                })
+            {
+                return Err(ComputeError::Validation(
+                    "invalid botanical instances".into(),
+                ));
+            }
+            let usage = mesh.instances.usage();
+            let data = bytemuck::cast_slice(&values);
+            let ring = crate::SharedUploadRing::new(
+                device,
+                data.len() as u64,
+                usage - wgpu::BufferUsages::COPY_DST,
+            );
+            let bounds = values
+                .iter()
+                .map(|value| PlantBounds::transformed(mesh.local_bounds, value))
+                .collect();
+            let wind = self
+                .shadow_wind
+                .as_ref()
+                .map(|(wind, _)| wind.allocate(device, values.len()))
+                .transpose()?;
+            meshes.push(PreparedPlantInstances {
+                buffer: buffer(device, "native plant instances", data, usage)?,
+                ring,
+                values,
+                bounds,
+                wind,
+            });
+        }
+        Ok(PreparedVegetationWindow {
+            meshes,
+            near_bounds: window.bounds,
             shadow_vp,
         })
     }
+
+    pub(crate) fn publish_window(&mut self, prepared: PreparedVegetationWindow) {
+        for (mesh, next) in self.meshes.iter_mut().zip(prepared.meshes) {
+            mesh.capacity = next.values.len();
+            mesh.instance_count = next.values.len() as u32;
+            mesh.instances = next.buffer;
+            mesh.snapshot = if next.ring.is_some() {
+                next.values
+            } else {
+                Vec::new()
+            };
+            mesh.instance_ring = next.ring;
+            mesh.instance_bounds = next.bounds;
+            mesh.shadow_wind = next.wind;
+            mesh.generated = None;
+        }
+        self.shadow_vp = prepared.shadow_vp;
+        self.near_bounds = prepared.near_bounds;
+    }
+
     /// Atomically validate all instance lists before uploading changed plant visibility.
     /// # Errors
     /// Rejects expanded lists or invalid transforms.
@@ -612,13 +900,202 @@ impl NativeVegetation {
             ));
         }
         for (mesh, values) in self.meshes.iter_mut().zip(instances) {
-            if !values.is_empty() {
+            if mesh.instance_ring.is_some() {
+                mesh.snapshot.clone_from(values);
+            } else if !values.is_empty() {
                 queue.write_buffer(&mesh.instances, 0, bytemuck::cast_slice(values));
             }
+            mesh.instance_bounds = values
+                .iter()
+                .map(|value| PlantBounds::transformed(mesh.local_bounds, value))
+                .collect();
+            mesh.generated = None;
             mesh.instance_count = values.len() as u32;
         }
         Ok(())
     }
+    /// Generate final instance bytes directly in shared memory on Apple Silicon.
+    /// Other devices retain the validated slice upload. Failed groups publish none.
+    pub fn update_instances_generated<I, J>(
+        &mut self,
+        queue: &wgpu::Queue,
+        groups: I,
+    ) -> Result<(), ComputeError>
+    where
+        I: ExactSizeIterator<Item = (usize, J)>,
+        J: Iterator<Item = ArchiveInstance>,
+    {
+        if groups.len() != self.meshes.len() {
+            return Err(ComputeError::Validation(
+                "invalid botanical group count".into(),
+            ));
+        }
+        let mut pending = Vec::with_capacity(self.meshes.len());
+        for (mesh, (count, values)) in self.meshes.iter().zip(groups) {
+            if count > mesh.capacity {
+                return Err(ComputeError::Validation("botanical capacity".into()));
+            }
+            let mut bounds = Vec::with_capacity(count);
+            let mut validate = |value: ArchiveInstance| {
+                // Validate complete SIMD rows while they are in registers. The
+                // scalar flattened iterator prevents vectorization when interleaved
+                // with direct write-only stores for each generated instance.
+                if !Mat4::from_cols_array_2d(&value.world).is_finite()
+                    || !glam::Vec4::from_array(value.normal[0]).is_finite()
+                    || !glam::Vec4::from_array(value.normal[1]).is_finite()
+                    || !glam::Vec4::from_array(value.normal[2]).is_finite()
+                {
+                    Err(ComputeError::Validation(
+                        "invalid botanical transform".into(),
+                    ))
+                } else {
+                    bounds.push(PlantBounds::transformed(mesh.local_bounds, &value));
+                    Ok(value)
+                }
+            };
+            let (generated, legacy) = if let Some(ring) =
+                mesh.instance_ring.as_ref().filter(|_| count != 0)
+            {
+                (
+                    Some(
+                        ring.prepare((count * size_of::<ArchiveInstance>()) as u64, |bytes| {
+                            let mut chunks = bytes
+                                .into_chunks::<{ size_of::<ArchiveInstance>() }>()
+                                .0
+                                .into_iter();
+                            for value in values {
+                                let Some(target) = chunks.next() else {
+                                    return Err(ComputeError::InvalidBuffer);
+                                };
+                                let value = validate(value)?;
+                                target.write(bytemuck::cast(value));
+                            }
+                            if chunks.next().is_some() {
+                                return Err(ComputeError::InvalidBuffer);
+                            }
+                            Ok::<_, ComputeError>(())
+                        })?,
+                    ),
+                    Vec::new(),
+                )
+            } else {
+                (None, values.map(validate).collect::<Result<Vec<_>, _>>()?)
+            };
+            if generated.is_none() && legacy.len() != count {
+                return Err(ComputeError::InvalidBuffer);
+            }
+            pending.push((count, generated, legacy, bounds));
+        }
+        for (mesh, (count, generated, legacy, bounds)) in self.meshes.iter_mut().zip(pending) {
+            if generated.is_none() && !legacy.is_empty() {
+                queue.write_buffer(&mesh.instances, 0, bytemuck::cast_slice(&legacy));
+            }
+            mesh.generated = generated;
+            mesh.instance_bounds = bounds.into();
+            mesh.snapshot = Vec::new();
+            mesh.instance_count = count as u32;
+        }
+        Ok(())
+    }
+    fn input_buffers(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
+        camera: &Camera,
+    ) -> (wgpu::BindGroup, Vec<wgpu::Buffer>) {
+        let camera_group = if let Some(ring) = &self.camera_ring {
+            let (slot, _) = ring
+                .write_or_stage(encoder, &self.camera, |mut bytes| {
+                    bytes.copy_from_slice(bytemuck::bytes_of(camera));
+                })
+                .expect("live shared vegetation camera");
+            self.camera_groups
+                .get(slot)
+                .unwrap_or(&self.camera_bind)
+                .clone()
+        } else {
+            queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));
+            self.camera_bind.clone()
+        };
+        (camera_group, self.instance_buffers(encoder))
+    }
+    fn instance_buffers(&self, encoder: &mut wgpu::CommandEncoder) -> Vec<wgpu::Buffer> {
+        self.meshes
+            .iter()
+            .map(|mesh| {
+                if let Some(snapshot) = &mesh.generated {
+                    return snapshot.buffer_for_encoder(encoder, &mesh.instances);
+                }
+                if let Some(ring) = mesh
+                    .instance_ring
+                    .as_ref()
+                    .filter(|_| mesh.instance_count != 0)
+                {
+                    ring.write_or_stage(encoder, &mesh.instances, |mut bytes| {
+                        bytes
+                            .slice(..mesh.snapshot.len() * size_of::<ArchiveInstance>())
+                            .copy_from_slice(bytemuck::cast_slice(&mesh.snapshot));
+                    })
+                    .expect("live shared vegetation instances")
+                    .1
+                } else {
+                    (*mesh.instances).clone()
+                }
+            })
+            .collect()
+    }
+    fn receiver_volume(
+        &self,
+        vp: Mat4,
+        shadow: Mat4,
+        heights: Option<[f64; 2]>,
+    ) -> Option<ClipVolume> {
+        let heights = heights.and_then(|mut span| {
+            for mesh in &self.meshes {
+                mesh.instance_bounds.extend_heights(&mut span)?;
+                if let Some(batch) = &mesh.distant {
+                    batch.bounds.extend_heights(&mut span)?;
+                }
+            }
+            Some(span)
+        });
+        ClipVolume::bounded_receivers(vp, shadow, self.shadow.width(), heights)
+    }
+
+    pub(crate) fn shadow_capture_caster_counts(
+        &self,
+        vp: Mat4,
+        heights: Option<[f64; 2]>,
+    ) -> Option<[u32; 2]> {
+        let shadow_vp = self.light_for_view(vp);
+        let receivers = self.receiver_volume(vp, shadow_vp, heights)?;
+        if !self.cull_instances {
+            return None;
+        }
+        let light = ClipVolume::new(shadow_vp);
+        let count = |additional| {
+            self.meshes
+                .iter()
+                .flat_map(|mesh| {
+                    std::iter::once(&mesh.instance_bounds)
+                        .chain(mesh.distant.as_ref().map(|b| &b.bounds))
+                })
+                .flat_map(|bounds| light.visible_ranges_with(bounds, additional))
+                .map(|range| range.end - range.start)
+                .sum()
+        };
+        Some([count(None), count(Some(&receivers))])
+    }
+
+    pub(crate) fn set_shadow_capture_override(&mut self, capture: Option<(bool, f32)>) {
+        self.shadow_capture_override = capture;
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub(crate) fn encode(
         &self,
         device: &wgpu::Device,
@@ -629,28 +1106,81 @@ impl NativeVegetation {
         vp: Mat4,
         eye: Vec3,
         hdr: bool,
+        heights: Option<[f64; 2]>,
+        walls: Option<&crate::renderer::TerrainWalls>,
+        [shadow_timing, receiver_timing, surface_timing]: [Option<wgpu::RenderPassTimestampWrites<'_>>;
+            3],
     ) {
+        let wind_time = self.shadow_capture_override.map_or_else(
+            || self.started.elapsed().as_secs_f32() % 3600.,
+            |(_, wind_time)| wind_time,
+        );
+        #[cfg(test)]
+        let wind_time = self.frozen_benchmark_time.unwrap_or(wind_time);
+        let shadow_vp = self.light_for_view(vp);
         let camera = Camera {
             vp: vp.to_cols_array_2d(),
             inverse_vp: vp.inverse().to_cols_array_2d(),
-            shadow: self.shadow_vp.to_cols_array_2d(),
+            shadow: shadow_vp.to_cols_array_2d(),
             eye: eye.extend(1.).to_array(),
             sun: Vec3::new(0.42, 0.82, 0.38)
                 .normalize()
                 .extend(0.)
                 .to_array(),
-            flags: [
-                f32::from(hdr),
-                self.started.elapsed().as_secs_f32() % 3600.,
-                0.,
-                0.,
-            ],
+            flags: [f32::from(hdr), wind_time, 0., 0.],
         };
-        queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera));
+        let (camera_group, instances) = self.input_buffers(encoder, queue, &camera);
+        let prepared = self
+            .shadow_wind
+            .as_ref()
+            .filter(|_| self.shadow_wind_enabled);
+        if let Some((wind, _)) = prepared {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("prepare plant shadow wind"),
+                timestamp_writes: None,
+            });
+            for (mesh, instances) in self.meshes.iter().zip(&instances) {
+                if mesh.instance_count != 0 {
+                    wind.encode(
+                        device,
+                        &mut pass,
+                        &camera_group,
+                        instances,
+                        mesh.shadow_wind.as_ref().expect("prepared wind buffer"),
+                        mesh.instance_count,
+                    );
+                }
+            }
+        }
         let shadow_view = self.shadow.create_view(&Default::default());
+        let cull_shadow_receivers = self
+            .shadow_capture_override
+            .map_or(self.cull_shadow_receivers, |(enabled, _)| enabled);
+        let shadow_receivers = if cull_shadow_receivers {
+            self.receiver_volume(vp, shadow_vp, heights)
+        } else {
+            None
+        };
+        let mut light_detail = PlantPass::new(
+            shadow_vp,
+            [self.shadow.width(), self.shadow.height()],
+            self.cull_instances,
+            true,
+            shadow_receivers.as_ref(),
+        );
+        let mut view_detail = PlantPass::new(
+            vp,
+            [colour.texture().width(), colour.texture().height()],
+            self.cull_instances,
+            false,
+            None,
+        );
+        // Camera occlusion has no bearing on light-space visibility.
+        view_detail.walls = walls.map(culling::SurfaceCover::new);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("native plant shadow casters"),
+                timestamp_writes: shadow_timing,
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &shadow_view,
@@ -662,17 +1192,37 @@ impl NativeVegetation {
                 }),
                 ..Default::default()
             });
-            pass.set_pipeline(&self.shadow_pipeline);
-            pass.set_bind_group(0, &self.camera_bind, &[]);
-            for mesh in &self.meshes {
-                if mesh.instance_count == 0 {
+            pass.set_bind_group(0, &camera_group, &[]);
+            for (mesh, instances) in self.meshes.iter().zip(&instances) {
+                if mesh.instance_count == 0 && mesh.distant.is_none() {
                     continue;
                 }
-                pass.set_bind_group(1, &self.materials[mesh.material].bind, &[]);
+                let material = &self.materials[mesh.material];
+                pass.set_pipeline(if let Some((_, pipeline)) = prepared {
+                    pipeline
+                } else if self.opaque_shadow_fast && material.alpha_cutoff < 0. {
+                    &self.opaque_shadow_pipeline
+                } else {
+                    &self.shadow_pipeline
+                });
+                pass.set_bind_group(1, &material.bind, &[]);
+                if prepared.is_some() {
+                    pass.set_bind_group(2, &mesh.shadow_wind.as_ref().unwrap().vertex_bind, &[]);
+                }
                 pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                pass.set_vertex_buffer(1, mesh.instances.slice(..));
-                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..mesh.count, 0, 0..mesh.instance_count);
+                if mesh.instance_count > 0 {
+                    pass.set_vertex_buffer(1, instances.slice(..));
+                    light_detail.draw(&mut pass, mesh, &mesh.instance_bounds);
+                }
+                if let Some(batch) = &mesh.distant {
+                    if prepared.is_some() {
+                        pass.set_pipeline(&self.shadow_pipeline);
+                        pass.set_bind_group(0, &camera_group, &[]);
+                        pass.set_bind_group(1, &material.bind, &[]);
+                    }
+                    pass.set_vertex_buffer(1, batch.instances.slice(..));
+                    light_detail.draw(&mut pass, mesh, &batch.bounds);
+                }
             }
         }
         let receiver_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -696,6 +1246,7 @@ impl NativeVegetation {
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("native plant ground/actor shadows"),
+                timestamp_writes: receiver_timing,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: colour,
                     depth_slice: None,
@@ -712,13 +1263,14 @@ impl NativeVegetation {
             } else {
                 &self.receiver
             });
-            pass.set_bind_group(0, &self.camera_bind, &[]);
+            pass.set_bind_group(0, &camera_group, &[]);
             pass.set_bind_group(1, &receiver_bind, &[]);
             pass.draw(0..3, 0..1);
         }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("native plant world surfaces"),
+                timestamp_writes: surface_timing,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: colour,
                     depth_slice: None,
@@ -743,22 +1295,55 @@ impl NativeVegetation {
             } else {
                 &self.pipeline
             });
-            pass.set_bind_group(0, &self.camera_bind, &[]);
+            pass.set_bind_group(0, &camera_group, &[]);
             pass.set_bind_group(2, &self.shadow_bind, &[]);
-            for mesh in &self.meshes {
-                if mesh.instance_count == 0 {
+            for (mesh, instances) in self.meshes.iter().zip(&instances) {
+                if mesh.instance_count == 0 && mesh.distant.is_none() {
                     continue;
                 }
                 pass.set_bind_group(1, &self.materials[mesh.material].bind, &[]);
                 pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                pass.set_vertex_buffer(1, mesh.instances.slice(..));
-                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..mesh.count, 0, 0..mesh.instance_count);
+                if mesh.instance_count > 0 {
+                    pass.set_vertex_buffer(1, instances.slice(..));
+                    view_detail.draw(&mut pass, mesh, &mesh.instance_bounds);
+                }
+                if let Some(batch) = &mesh.distant {
+                    pass.set_vertex_buffer(1, batch.instances.slice(..));
+                    view_detail.draw(&mut pass, mesh, &batch.bounds);
+                }
             }
         }
+        light_detail.report();
+        view_detail.report();
     }
 }
 use bytemuck::Zeroable;
+
+/// Evaluates foliage thin-slab translucent backlighting combining Beer-Lambert slab transmittance
+/// `exp(-extinction * thickness)` with the Henyey-Greenstein forward scattering phase function:
+/// `exp(-sigma_t * d) * (1 - g^2) / (4 * pi * (1 + g^2 - 2 * g * cos_theta)^1.5)`.
+#[must_use]
+pub fn foliage_translucent_backlighting(
+    cos_theta: f32,
+    anisotropy_g: f32,
+    thickness: f32,
+    extinction: f32,
+) -> f32 {
+    if !cos_theta.is_finite()
+        || !anisotropy_g.is_finite()
+        || !thickness.is_finite()
+        || !extinction.is_finite()
+    {
+        return 0.0;
+    }
+    let mu = cos_theta.clamp(-1.0, 1.0);
+    let g = anisotropy_g.clamp(-0.99, 0.99);
+    let g2 = g * g;
+    let denom = (1.0 + g2 - 2.0 * g * mu).max(1e-5).powf(1.5);
+    let phase = (1.0 - g2) / (4.0 * std::f32::consts::PI * denom);
+    let optical_depth = (thickness.max(0.0) * extinction.max(0.0)).min(80.0);
+    (phase * (-optical_depth).exp()).max(0.0)
+}
 
 #[cfg(test)]
 mod tests {
@@ -777,5 +1362,12 @@ mod tests {
                 "{entry}"
             );
         }
+        let fwd = super::foliage_translucent_backlighting(1.0, 0.6, 0.5, 1.2);
+        let back = super::foliage_translucent_backlighting(-1.0, 0.6, 0.5, 1.2);
+        assert!(fwd > back && back > 0.0);
     }
 }
+
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+#[path = "native_vegetation_shared_tests.rs"]
+mod shared_tests;

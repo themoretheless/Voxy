@@ -1,0 +1,6381 @@
+{
+  "atelier": {
+    "sha256": "c5fc6c6c6543b44bd80f61604be9046fdac4a3494d34cf0a714f7dd0c2f506e8",
+    "samples": [
+      {
+        "active_objects": 12,
+        "scene": "main.scene.json",
+        "scene_blake3": "007fde8b563dec51c5d8ecd4329f4caa500469fa65bb544b71ce64640e01e8f3",
+        "step": 0,
+        "tick": 0,
+        "watch": {
+          "closeup-turntable": null,
+          "copper-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.12999999523162842,
+              3.140000104904175,
+              -0.20000000298023224
+            ]
+          },
+          "turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "ui-welcome-banner": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 12,
+        "scene": "main.scene.json",
+        "scene_blake3": "2ae3d00948806dfe9999421e2adcfbbecd290deb9e2c21b1224a862f8156e9f6",
+        "step": 1,
+        "tick": 1,
+        "watch": {
+          "closeup-turntable": null,
+          "copper-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.12783676385879517,
+              3.1548099517822266,
+              -0.20000000298023224
+            ]
+          },
+          "turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0.0031666613649576902,
+              0,
+              0.9999949932098389
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "ui-welcome-banner": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 12,
+        "scene": "main.scene.json",
+        "scene_blake3": "88101346f02b5fb1d12064e3c3e11774df8bbc54fc195db3637f94a07b81e2c5",
+        "step": 6,
+        "tick": 6,
+        "watch": {
+          "closeup-turntable": null,
+          "copper-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.12367507815361023,
+              3.1833012104034424,
+              -0.20000000298023224
+            ]
+          },
+          "turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0.018998855724930763,
+              0,
+              0.9998195767402649
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "ui-welcome-banner": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 12,
+        "scene": "main.scene.json",
+        "scene_blake3": "725873a596ac8e953ceb06d946408497d565fc0461849ac12d4b2107cf8cadc2",
+        "step": 7,
+        "tick": 7,
+        "watch": {
+          "closeup-turntable": null,
+          "copper-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.1234264075756073,
+              3.1850037574768066,
+              -0.20000000298023224
+            ]
+          },
+          "turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0.022164849564433098,
+              0,
+              0.9997543096542358
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "ui-welcome-banner": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 11,
+        "scene": "main.scene.json",
+        "scene_blake3": "e1be6510a1a7c87ca8cd11be93b6f852e5ca1f4f4809f17749135410cedd83c3",
+        "step": 17,
+        "tick": 17,
+        "watch": {
+          "closeup-turntable": null,
+          "copper-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.12286920845508575,
+              3.1888186931610107,
+              -0.20000000298023224
+            ]
+          },
+          "turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0.0538073405623436,
+              0,
+              0.9985514283180237
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "ui-welcome-banner": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 11,
+        "scene": "main.scene.json",
+        "scene_blake3": "03e95eb805d3e0399090199d16c1d94ea458be735ab9332f9cf5006e314d331f",
+        "step": 25,
+        "tick": 25,
+        "watch": {
+          "closeup-turntable": null,
+          "copper-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.12285447120666504,
+              3.1889193058013916,
+              -0.20000000298023224
+            ]
+          },
+          "turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0.07908400148153305,
+              0,
+              0.9968679547309875
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "ui-welcome-banner": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 11,
+        "scene": "main.scene.json",
+        "scene_blake3": "4e75b963cd13c28e723fd31009fe415201807de781b0ec5f960d3e98a244995d",
+        "step": 35,
+        "tick": 35,
+        "watch": {
+          "closeup-turntable": null,
+          "copper-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.12285362184047699,
+              3.18892502784729,
+              -0.20000000298023224
+            ]
+          },
+          "turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0.1106066033244133,
+              0,
+              0.9938643574714661
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "ui-welcome-banner": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 11,
+        "scene": "main.scene.json",
+        "scene_blake3": "2d6ebbc24ed8c7e131dcc743771fe33bd09b35e556922ee58fabd4fb1600ef69",
+        "step": 42,
+        "tick": 42,
+        "watch": {
+          "closeup-turntable": null,
+          "copper-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.12285353988409042,
+              3.18892502784729,
+              -0.20000000298023224
+            ]
+          },
+          "turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0.13260824978351593,
+              0,
+              0.9911685585975647
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "ui-welcome-banner": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 11,
+        "scene": "closeup.scene.json",
+        "scene_blake3": "c8341c83f9616683941d671c5382219a31c6ea931fd8b9e9d901fedcbe852a5c",
+        "step": 43,
+        "tick": 43,
+        "watch": {
+          "closeup-turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "copper-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": null,
+          "turntable": null,
+          "ui-welcome-banner": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 11,
+        "scene": "closeup.scene.json",
+        "scene_blake3": "d5e7c772341535fee08472041c2a1ca36208a69c59a21a35378d8c00d661aed1",
+        "step": 51,
+        "tick": 51,
+        "watch": {
+          "closeup-turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0.02699672244489193,
+              0,
+              0.9996355772018433
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "copper-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": null,
+          "turntable": null,
+          "ui-welcome-banner": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 11,
+        "scene": "closeup.scene.json",
+        "scene_blake3": "c15e8b4f461d4a04824fd1e06a5b104a4acdf31146620237d3bf10b715c71dc9",
+        "step": 60,
+        "tick": 60,
+        "watch": {
+          "closeup-turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0.057343535125255585,
+              0,
+              0.9983545541763306
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "copper-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": null,
+          "turntable": null,
+          "ui-welcome-banner": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 12,
+        "scene": "main.scene.json",
+        "scene_blake3": "007fde8b563dec51c5d8ecd4329f4caa500469fa65bb544b71ce64640e01e8f3",
+        "step": 61,
+        "tick": 61,
+        "watch": {
+          "closeup-turntable": null,
+          "copper-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.12999999523162842,
+              3.140000104904175,
+              -0.20000000298023224
+            ]
+          },
+          "turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "ui-welcome-banner": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 12,
+        "scene": "main.scene.json",
+        "scene_blake3": "922ef14659c93a0f70d091b3bbb49274ef53cbefe0b6e634c412a6663d2079a4",
+        "step": 69,
+        "tick": 69,
+        "watch": {
+          "closeup-turntable": null,
+          "copper-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.12325301766395569,
+              3.1861908435821533,
+              -0.20000000298023224
+            ]
+          },
+          "turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0.025330625474452972,
+              0,
+              0.9996792078018188
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "ui-welcome-banner": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 12,
+        "scene": "main.scene.json",
+        "scene_blake3": "67faeb35693dc67c6410cd407e9ea3a7f94873d64a5f95c706400fc3dc608130",
+        "step": 73,
+        "tick": 73,
+        "watch": {
+          "closeup-turntable": null,
+          "copper-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.1229480504989624,
+              3.188278913497925,
+              -0.20000000298023224
+            ]
+          },
+          "turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0.03799085319042206,
+              0,
+              0.9992780685424805
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "ui-welcome-banner": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 11,
+        "scene": "closeup.scene.json",
+        "scene_blake3": "c8341c83f9616683941d671c5382219a31c6ea931fd8b9e9d901fedcbe852a5c",
+        "step": 74,
+        "tick": 74,
+        "watch": {
+          "closeup-turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "copper-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": null,
+          "turntable": null,
+          "ui-welcome-banner": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 11,
+        "scene": "closeup.scene.json",
+        "scene_blake3": "bd794563ac890e924a10f713e728bfed846bdb5d14810ed1ea2fd7d980c3648f",
+        "step": 84,
+        "tick": 84,
+        "watch": {
+          "closeup-turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0.03374360129237175,
+              0,
+              0.9994305968284607
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "copper-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": null,
+          "turntable": null,
+          "ui-welcome-banner": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 11,
+        "scene": "closeup.scene.json",
+        "scene_blake3": "d514b385aa62d7d9183fef777b46e580dd8f7e2e887b859c024c211a63bb04bd",
+        "step": 92,
+        "tick": 92,
+        "watch": {
+          "closeup-turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0.06071264669299126,
+              0,
+              0.9981552958488464
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "copper-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": null,
+          "turntable": null,
+          "ui-welcome-banner": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 12,
+        "scene": "main.scene.json",
+        "scene_blake3": "007fde8b563dec51c5d8ecd4329f4caa500469fa65bb544b71ce64640e01e8f3",
+        "step": 95,
+        "tick": 95,
+        "watch": {
+          "closeup-turntable": null,
+          "copper-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.12999999523162842,
+              3.140000104904175,
+              -0.20000000298023224
+            ]
+          },
+          "turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "ui-welcome-banner": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 12,
+        "scene": "main.scene.json",
+        "scene_blake3": "12e296a233b77e2da0430f0084d03cf4e4cfda944a045795dd60f4d63817b5bd",
+        "step": 111,
+        "tick": 111,
+        "watch": {
+          "closeup-turntable": null,
+          "copper-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "jade-loop": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pearl-loop": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2799999713897705,
+              0
+            ]
+          },
+          "pendant-lamp": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.12287596613168716,
+              3.188772439956665,
+              -0.20000000298023224
+            ]
+          },
+          "turntable": {
+            "active": true,
+            "rotation": [
+              0,
+              0.05064499005675316,
+              0,
+              0.9987167119979858
+            ],
+            "translation": [
+              0,
+              0.328000009059906,
+              0
+            ]
+          },
+          "ui-welcome-banner": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      }
+    ],
+    "ticks": 111,
+    "transitions": 4,
+    "native_rms": 0.011104646355354802,
+    "engines": {
+      "web-BrowserWebGpu": {
+        "frames": 88800,
+        "peak": 0.03117475099861622,
+        "rms": 0.011104646355355135,
+        "rms_difference": 3.3306690738754696e-16,
+        "equal_observations": true
+      },
+      "web-Gl": {
+        "frames": 88800,
+        "peak": 0.03117475099861622,
+        "rms": 0.011104646355355135,
+        "rms_difference": 3.3306690738754696e-16,
+        "equal_observations": true
+      },
+      "firefox-webgpu-BrowserWebGpu": {
+        "frames": 88800,
+        "peak": 0.03117475099861622,
+        "rms": 0.011104646355355135,
+        "rms_difference": 3.3306690738754696e-16,
+        "equal_observations": true
+      },
+      "firefox-webgl-Gl": {
+        "frames": 88800,
+        "peak": 0.03117475099861622,
+        "rms": 0.011104646355355135,
+        "rms_difference": 3.3306690738754696e-16,
+        "equal_observations": true
+      },
+      "webkit-webgl-Gl": {
+        "frames": 88800,
+        "peak": 0.03117475099861622,
+        "rms": 0.011104646355355135,
+        "rms_difference": 3.3306690738754696e-16,
+        "equal_observations": true
+      }
+    }
+  },
+  "sky-relay": {
+    "sha256": "95f7f5bf80163525d87e1cdd9717194a1adf714551ee4951f3726b4315b79e89",
+    "samples": [
+      {
+        "active_objects": 29,
+        "scene": "main.scene.json",
+        "scene_blake3": "0342928c7a4f78aa17bd608ebef786d252d43e0d9919e9c91bfe642ef805c7b0",
+        "step": 0,
+        "tick": 0,
+        "watch": {
+          "arena-scout": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1,
+              0.5099999904632568,
+              3
+            ]
+          },
+          "goal-2": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-3": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -2.75,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-beacon": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.9020000100135803,
+              0
+            ]
+          },
+          "hero": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5099999904632568,
+              4
+            ]
+          },
+          "moving-shuttle": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              4.599999904632568,
+              0.4699999988079071,
+              2
+            ]
+          },
+          "relay-ready": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "victory-trophy": null
+        }
+      },
+      {
+        "active_objects": 29,
+        "scene": "main.scene.json",
+        "scene_blake3": "3f31f42da0b03501a97c41cc25084098b9b8028a33d44b3b5e26875e7b309b59",
+        "step": 1,
+        "tick": 1,
+        "watch": {
+          "arena-scout": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.0750000476837158,
+              0.5061110854148865,
+              3
+            ]
+          },
+          "goal-2": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-3": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -2.75,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-beacon": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.9020000100135803,
+              0
+            ]
+          },
+          "hero": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5061110854148865,
+              3.924999952316284
+            ]
+          },
+          "moving-shuttle": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              4.599999904632568,
+              0.4699999988079071,
+              1.9946666955947876
+            ]
+          },
+          "relay-ready": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "victory-trophy": null
+        }
+      },
+      {
+        "active_objects": 29,
+        "scene": "main.scene.json",
+        "scene_blake3": "68553c6f64627c8ed1e88ff8f44052be8bd818c1dc2e83c461dce3eac42fd81d",
+        "step": 18,
+        "tick": 18,
+        "watch": {
+          "arena-scout": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              2.299999952316284,
+              0.5,
+              3
+            ]
+          },
+          "goal-2": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-3": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -2.75,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-beacon": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.9020000100135803,
+              0
+            ]
+          },
+          "hero": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.4461110830307007,
+              2.6500000953674316
+            ]
+          },
+          "moving-shuttle": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              4.599999904632568,
+              0.4699999988079071,
+              1.9040005207061768
+            ]
+          },
+          "relay-ready": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "victory-trophy": null
+        }
+      },
+      {
+        "active_objects": 29,
+        "scene": "main.scene.json",
+        "scene_blake3": "e23de6b46be83711b448474dfe8cc8671803d8f714cdc5e498c6de50e4f8a393",
+        "step": 37,
+        "tick": 37,
+        "watch": {
+          "arena-scout": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.5,
+              3
+            ]
+          },
+          "goal-2": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-3": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -2.75,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-beacon": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.9020000100135803,
+              0
+            ]
+          },
+          "hero": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.6466666460037231,
+              1.225000023841858
+            ]
+          },
+          "moving-shuttle": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              4.599999904632568,
+              0.4699999988079071,
+              1.8026677370071411
+            ]
+          },
+          "relay-ready": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "victory-trophy": null
+        }
+      },
+      {
+        "active_objects": 29,
+        "scene": "main.scene.json",
+        "scene_blake3": "701d18595b127946a7cf8d8364fbbfe6ac230d0213d8e19791e78842aa542d44",
+        "step": 53,
+        "tick": 53,
+        "watch": {
+          "arena-scout": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.5,
+              3
+            ]
+          },
+          "goal-2": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-3": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -2.75,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-beacon": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.9020000100135803,
+              0
+            ]
+          },
+          "hero": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.7266666889190674,
+              0.02499999850988388
+            ]
+          },
+          "moving-shuttle": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              4.599999904632568,
+              0.4699999988079071,
+              1.7173348665237427
+            ]
+          },
+          "relay-ready": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "victory-trophy": null
+        }
+      },
+      {
+        "active_objects": 29,
+        "scene": "main.scene.json",
+        "scene_blake3": "15e5809a0cc743ca5d6bddea9a7223d4ea86703c3c268418d1193a6e6e3b8e81",
+        "step": 82,
+        "tick": 82,
+        "watch": {
+          "arena-scout": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.5,
+              3
+            ]
+          },
+          "goal-2": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-3": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -2.75,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-beacon": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.9020000100135803,
+              0
+            ]
+          },
+          "hero": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5379571914672852,
+              0.5,
+              -1.512957215309143
+            ]
+          },
+          "moving-shuttle": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              4.599999904632568,
+              0.4699999988079071,
+              1.562669038772583
+            ]
+          },
+          "relay-ready": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "victory-trophy": null
+        }
+      },
+      {
+        "active_objects": 29,
+        "scene": "main.scene.json",
+        "scene_blake3": "9f8b7edf55c33cd485c7d6b2ac4f8a2f146ce08f911e432d9986e15804651cc6",
+        "step": 109,
+        "tick": 109,
+        "watch": {
+          "arena-scout": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.5,
+              3
+            ]
+          },
+          "goal-2": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-3": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -2.75,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-beacon": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.9020000100135803,
+              0
+            ]
+          },
+          "hero": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              2.969848394393921,
+              0.5,
+              -2.9448485374450684
+            ]
+          },
+          "moving-shuttle": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              4.599999904632568,
+              0.4699999988079071,
+              1.4186698198318481
+            ]
+          },
+          "relay-ready": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "victory-trophy": null
+        }
+      },
+      {
+        "active_objects": 29,
+        "scene": "main.scene.json",
+        "scene_blake3": "044165134f9164671d2312b58d5ac8030b75227a5d508c5d226d0401d82f6cd8",
+        "step": 146,
+        "tick": 146,
+        "watch": {
+          "arena-scout": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.5,
+              3
+            ]
+          },
+          "goal-2": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-3": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -2.75,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-beacon": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.9020000100135803,
+              0
+            ]
+          },
+          "hero": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.19484847784042358,
+              0.5,
+              -2.9448485374450684
+            ]
+          },
+          "moving-shuttle": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              4.599999904632568,
+              0.4699999988079071,
+              1.2213375568389893
+            ]
+          },
+          "relay-ready": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "victory-trophy": null
+        }
+      },
+      {
+        "active_objects": 28,
+        "scene": "main.scene.json",
+        "scene_blake3": "c1337ac69667f8df4e6fef57d4015baf0197c10e3eeb4e47ce6ac604a924d58f",
+        "step": 185,
+        "tick": 185,
+        "watch": {
+          "arena-scout": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.5,
+              3
+            ]
+          },
+          "goal-2": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-3": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -2.75,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-beacon": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.9020000100135803,
+              0
+            ]
+          },
+          "hero": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -2.730151414871216,
+              0.5,
+              -2.9448485374450684
+            ]
+          },
+          "moving-shuttle": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              4.599999904632568,
+              0.4699999988079071,
+              1.0133386850357056
+            ]
+          },
+          "relay-ready": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "victory-trophy": null
+        }
+      },
+      {
+        "active_objects": 28,
+        "scene": "main.scene.json",
+        "scene_blake3": "6225198695cf10049f3c29e5ad2e4dc3acedc7cfa4c2806c46cf14d99ffdc3c2",
+        "step": 195,
+        "tick": 195,
+        "watch": {
+          "arena-scout": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.5,
+              3
+            ]
+          },
+          "goal-2": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-3": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -2.75,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-beacon": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.9020000100135803,
+              0
+            ]
+          },
+          "hero": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -2.730151414871216,
+              0.5,
+              -2.9448485374450684
+            ]
+          },
+          "moving-shuttle": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              4.599999904632568,
+              0.4699999988079071,
+              0.9600056409835815
+            ]
+          },
+          "relay-ready": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "victory-trophy": null
+        }
+      },
+      {
+        "active_objects": 7,
+        "scene": "victory.scene.json",
+        "scene_blake3": "c1c2ba14206db8a73cfbd2ccce5c8b1b48e6b62880e2e830fcfdd1acf2edd650",
+        "step": 196,
+        "tick": 196,
+        "watch": {
+          "arena-scout": null,
+          "goal-2": null,
+          "goal-3": null,
+          "goal-beacon": null,
+          "hero": null,
+          "moving-shuttle": null,
+          "relay-ready": null,
+          "victory-trophy": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              1.2100000381469727,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 7,
+        "scene": "victory.scene.json",
+        "scene_blake3": "013647bf1755dd29cb55058c8b18f63c2fb371acea65fa690d3d1263a66b9935",
+        "step": 200,
+        "tick": 200,
+        "watch": {
+          "arena-scout": null,
+          "goal-2": null,
+          "goal-3": null,
+          "goal-beacon": null,
+          "hero": null,
+          "moving-shuttle": null,
+          "relay-ready": null,
+          "victory-trophy": {
+            "active": true,
+            "rotation": [
+              0,
+              0.10646452009677887,
+              0,
+              0.9943165183067322
+            ],
+            "translation": [
+              0,
+              1.2100000381469727,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 29,
+        "scene": "main.scene.json",
+        "scene_blake3": "0342928c7a4f78aa17bd608ebef786d252d43e0d9919e9c91bfe642ef805c7b0",
+        "step": 201,
+        "tick": 201,
+        "watch": {
+          "arena-scout": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1,
+              0.5099999904632568,
+              3
+            ]
+          },
+          "goal-2": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-3": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -2.75,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-beacon": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.9020000100135803,
+              0
+            ]
+          },
+          "hero": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5099999904632568,
+              4
+            ]
+          },
+          "moving-shuttle": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              4.599999904632568,
+              0.4699999988079071,
+              2
+            ]
+          },
+          "relay-ready": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "victory-trophy": null
+        }
+      },
+      {
+        "active_objects": 29,
+        "scene": "main.scene.json",
+        "scene_blake3": "4c5040d32a6b1d8beaf3f51c81fde7d53c9eda84cbc3aa6e8b445328869a749b",
+        "step": 205,
+        "tick": 205,
+        "watch": {
+          "arena-scout": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.2999999523162842,
+              0.5,
+              3
+            ]
+          },
+          "goal-2": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-3": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -2.75,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-beacon": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.9020000100135803,
+              0
+            ]
+          },
+          "hero": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5,
+              3.700000047683716
+            ]
+          },
+          "moving-shuttle": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              4.599999904632568,
+              0.4699999988079071,
+              1.9786667823791504
+            ]
+          },
+          "relay-ready": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "victory-trophy": null
+        }
+      },
+      {
+        "active_objects": 29,
+        "scene": "main.scene.json",
+        "scene_blake3": "0342928c7a4f78aa17bd608ebef786d252d43e0d9919e9c91bfe642ef805c7b0",
+        "step": 206,
+        "tick": 206,
+        "watch": {
+          "arena-scout": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1,
+              0.5099999904632568,
+              3
+            ]
+          },
+          "goal-2": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-3": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -2.75,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-beacon": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.9020000100135803,
+              0
+            ]
+          },
+          "hero": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5099999904632568,
+              4
+            ]
+          },
+          "moving-shuttle": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              4.599999904632568,
+              0.4699999988079071,
+              2
+            ]
+          },
+          "relay-ready": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "victory-trophy": null
+        }
+      },
+      {
+        "active_objects": 29,
+        "scene": "main.scene.json",
+        "scene_blake3": "d46a5c09f1671b977b386c8ebbbb41663e0b850bf96261e3b7ac9bb06a2d558d",
+        "step": 214,
+        "tick": 214,
+        "watch": {
+          "arena-scout": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5750000476837158,
+              0.5,
+              3
+            ]
+          },
+          "goal-2": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-3": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -2.75,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-beacon": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.9020000100135803,
+              0
+            ]
+          },
+          "hero": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5,
+              3.4000000953674316
+            ]
+          },
+          "moving-shuttle": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              4.599999904632568,
+              0.4699999988079071,
+              1.9573335647583008
+            ]
+          },
+          "relay-ready": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "victory-trophy": null
+        }
+      },
+      {
+        "active_objects": 29,
+        "scene": "main.scene.json",
+        "scene_blake3": "5638ed7bca0b352f7919944e949edf295bb8e23dbab1479cad5677cc3bcf9f20",
+        "step": 222,
+        "tick": 222,
+        "watch": {
+          "arena-scout": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              2.1500000953674316,
+              0.5,
+              3
+            ]
+          },
+          "goal-2": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              3,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-3": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -2.75,
+              0.9020000100135803,
+              -3
+            ]
+          },
+          "goal-beacon": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.9020000100135803,
+              0
+            ]
+          },
+          "hero": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5,
+              3.4000000953674316
+            ]
+          },
+          "moving-shuttle": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              4.599999904632568,
+              0.4699999988079071,
+              1.9146671295166016
+            ]
+          },
+          "relay-ready": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "victory-trophy": null
+        }
+      }
+    ],
+    "ticks": 222,
+    "transitions": 3,
+    "native_rms": 0.01465191558987385,
+    "engines": {
+      "web-BrowserWebGpu": {
+        "frames": 177600,
+        "peak": 0.0646895319223404,
+        "rms": 0.014651915589874043,
+        "rms_difference": 1.942890293094024e-16,
+        "equal_observations": true
+      },
+      "web-Gl": {
+        "frames": 177600,
+        "peak": 0.0646895319223404,
+        "rms": 0.014651915589874043,
+        "rms_difference": 1.942890293094024e-16,
+        "equal_observations": true
+      },
+      "firefox-webgpu-BrowserWebGpu": {
+        "frames": 177600,
+        "peak": 0.0646895319223404,
+        "rms": 0.014651915589874043,
+        "rms_difference": 1.942890293094024e-16,
+        "equal_observations": true
+      },
+      "firefox-webgl-Gl": {
+        "frames": 177600,
+        "peak": 0.0646895319223404,
+        "rms": 0.014651915589874043,
+        "rms_difference": 1.942890293094024e-16,
+        "equal_observations": true
+      },
+      "webkit-webgl-Gl": {
+        "frames": 177600,
+        "peak": 0.0646895319223404,
+        "rms": 0.014651915589874043,
+        "rms_difference": 1.942890293094024e-16,
+        "equal_observations": true
+      }
+    }
+  },
+  "river-run": {
+    "sha256": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+    "samples": [
+      {
+        "active_objects": 39,
+        "scene": "main.scene.json",
+        "scene_blake3": "1ccdb06b34ec92d00a42add3734d0dc80cf3d253221827bc133f714c255af452",
+        "step": 0,
+        "tick": 0,
+        "watch": {
+          "bridge-0-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-0-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "bridge-1-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-1-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "complete": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "keeper": null,
+          "sapper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5249999761581421,
+              3.450000047683716
+            ]
+          },
+          "wall-2-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-2-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-3-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-3-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-4-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5,
+              1.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 39,
+        "scene": "main.scene.json",
+        "scene_blake3": "e2a3f4cbc4bb5fa1598c8db74e767401d1e374002c2cfc10a2810545629ef178",
+        "step": 1,
+        "tick": 1,
+        "watch": {
+          "bridge-0-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-0-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "bridge-1-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-1-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "complete": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "keeper": null,
+          "sapper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5216666460037231,
+              3.386666774749756
+            ]
+          },
+          "wall-2-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-2-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-3-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-3-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-4-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5,
+              1.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 39,
+        "scene": "main.scene.json",
+        "scene_blake3": "9ca5fd8d46ff387cd2846c3e3d941db3ea611044ac52eade98149188d3f90699",
+        "step": 41,
+        "tick": 41,
+        "watch": {
+          "bridge-0-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-0-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "bridge-1-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-1-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "complete": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "keeper": null,
+          "sapper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5,
+              1.3000000715255737
+            ]
+          },
+          "wall-2-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-2-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-3-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-3-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-4-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5,
+              1.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 39,
+        "scene": "main.scene.json",
+        "scene_blake3": "979067a2d88bf990af299b7253d8598e876065c0eddfb45341faaf68b989801c",
+        "step": 43,
+        "tick": 43,
+        "watch": {
+          "bridge-0-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-0-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "bridge-1-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-1-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "complete": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "keeper": null,
+          "sapper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5,
+              1.3000000715255737
+            ]
+          },
+          "wall-2-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-2-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-3-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-3-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-4-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5,
+              1.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 35,
+        "scene": "main.scene.json",
+        "scene_blake3": "088160a2eb3613174cc01e24ef24dc690872be42ac551781fe8ccba3f888c142",
+        "step": 44,
+        "tick": 44,
+        "watch": {
+          "bridge-0-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-0-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "bridge-1-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-1-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "complete": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "keeper": null,
+          "sapper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5,
+              1.2366666793823242
+            ]
+          },
+          "wall-2-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-2-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-3-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-3-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-4-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5,
+              1.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 35,
+        "scene": "main.scene.json",
+        "scene_blake3": "2f3a389ca4a6ed344f93fbbca191c4170a044653a3df13ceb3a4dcf36c084355",
+        "step": 54,
+        "tick": 54,
+        "watch": {
+          "bridge-0-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-0-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "bridge-1-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-1-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "complete": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "keeper": null,
+          "sapper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5,
+              0.6033333539962769
+            ]
+          },
+          "wall-2-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-2-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-3-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-3-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-4-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5,
+              1.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 39,
+        "scene": "main.scene.json",
+        "scene_blake3": "5c654f82e51f7103c674d7d7a988498d94ee4a6c89f12096910fde09ab4a4c2f",
+        "step": 55,
+        "tick": 55,
+        "watch": {
+          "bridge-0-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-0-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "bridge-1-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-1-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "complete": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "keeper": null,
+          "sapper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5,
+              0.5400000214576721
+            ]
+          },
+          "wall-2-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-2-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-3-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-3-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-4-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5,
+              1.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 39,
+        "scene": "main.scene.json",
+        "scene_blake3": "47f81d8e7474249f9a7901d90c8ab4502ff320ea2411ac10f8815c2f95726ed8",
+        "step": 74,
+        "tick": 74,
+        "watch": {
+          "bridge-0-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-0-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "bridge-1-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-1-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "complete": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "keeper": null,
+          "sapper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5,
+              -0.6633332967758179
+            ]
+          },
+          "wall-2-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-2-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-3-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-3-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-4-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5,
+              1.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 39,
+        "scene": "main.scene.json",
+        "scene_blake3": "85586a6eb20c21bc9694cafe599a2c73b8080b73c21ba734754e9689972d21d6",
+        "step": 83,
+        "tick": 83,
+        "watch": {
+          "bridge-0-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-0-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "bridge-1-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-1-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "complete": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "keeper": null,
+          "sapper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5,
+              -1.2333333492279053
+            ]
+          },
+          "wall-2-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-2-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-3-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-3-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-4-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5,
+              1.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 43,
+        "scene": "main.scene.json",
+        "scene_blake3": "c1acbbf86f52262069f682edde70aaa6a4122950dd03a089628c244f10f2405a",
+        "step": 84,
+        "tick": 84,
+        "watch": {
+          "bridge-0-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-0-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "bridge-1-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-1-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "complete": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "keeper": null,
+          "sapper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5,
+              -1.2966666221618652
+            ]
+          },
+          "wall-2-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-2-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-3-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-3-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-4-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5,
+              1.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 43,
+        "scene": "main.scene.json",
+        "scene_blake3": "74c936d97491c525f495e81b9becf5c3f33c574a70cf23acb2bade80267000c9",
+        "step": 110,
+        "tick": 110,
+        "watch": {
+          "bridge-0-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-0-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "bridge-1-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-1-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "complete": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "keeper": null,
+          "sapper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5,
+              -2.943333387374878
+            ]
+          },
+          "wall-2-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-2-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-3-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-3-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-4-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5,
+              1.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 42,
+        "scene": "main.scene.json",
+        "scene_blake3": "7b86b0978cc8dc8cae9c3d8738c5d5c4c1f296f5ba12c2027d43939099ff2104",
+        "step": 141,
+        "tick": 141,
+        "watch": {
+          "bridge-0-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-0-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "bridge-1-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-1-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "complete": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "keeper": null,
+          "sapper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5,
+              -4.9066667556762695
+            ]
+          },
+          "wall-2-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-2-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-3-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-3-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-4-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5,
+              1.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 42,
+        "scene": "main.scene.json",
+        "scene_blake3": "64cf7a5067e54a733574448f36472a4fd6af545be53c729c033c8f1927385f49",
+        "step": 148,
+        "tick": 148,
+        "watch": {
+          "bridge-0-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-0-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "bridge-1-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-1-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "complete": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "keeper": null,
+          "sapper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5,
+              -4.9066667556762695
+            ]
+          },
+          "wall-2-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-2-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-3-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-3-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-4-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5,
+              1.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 8,
+        "scene": "aftermath.scene.json",
+        "scene_blake3": "a415a2330a3288b06b6a1baa55d4070bb4461835b6c3751aff474f7f65dc6454",
+        "step": 149,
+        "tick": 149,
+        "watch": {
+          "bridge-0-0": null,
+          "bridge-0-1": null,
+          "bridge-1-0": null,
+          "bridge-1-1": null,
+          "complete": null,
+          "keeper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5400000214576721,
+              -4.449999809265137
+            ]
+          },
+          "sapper": null,
+          "wall-2-0": null,
+          "wall-2-1": null,
+          "wall-3-0": null,
+          "wall-3-1": null,
+          "wall-4-1": null
+        }
+      },
+      {
+        "active_objects": 8,
+        "scene": "aftermath.scene.json",
+        "scene_blake3": "a415a2330a3288b06b6a1baa55d4070bb4461835b6c3751aff474f7f65dc6454",
+        "step": 156,
+        "tick": 156,
+        "watch": {
+          "bridge-0-0": null,
+          "bridge-0-1": null,
+          "bridge-1-0": null,
+          "bridge-1-1": null,
+          "complete": null,
+          "keeper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5400000214576721,
+              -4.449999809265137
+            ]
+          },
+          "sapper": null,
+          "wall-2-0": null,
+          "wall-2-1": null,
+          "wall-3-0": null,
+          "wall-3-1": null,
+          "wall-4-1": null
+        }
+      },
+      {
+        "active_objects": 39,
+        "scene": "main.scene.json",
+        "scene_blake3": "1ccdb06b34ec92d00a42add3734d0dc80cf3d253221827bc133f714c255af452",
+        "step": 157,
+        "tick": 157,
+        "watch": {
+          "bridge-0-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-0-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "bridge-1-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-1-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "complete": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "keeper": null,
+          "sapper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5249999761581421,
+              3.450000047683716
+            ]
+          },
+          "wall-2-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-2-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-3-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-3-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-4-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5,
+              1.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 35,
+        "scene": "main.scene.json",
+        "scene_blake3": "90d1df23e55e9e3301bc48ab9ae4487c365d72cf05bee6870965748790f9f279",
+        "step": 163,
+        "tick": 163,
+        "watch": {
+          "bridge-0-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-0-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "bridge-1-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-1-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "complete": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "keeper": null,
+          "sapper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5,
+              3.450000047683716
+            ]
+          },
+          "wall-2-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-2-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-3-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-3-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-4-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5,
+              1.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 39,
+        "scene": "main.scene.json",
+        "scene_blake3": "1ccdb06b34ec92d00a42add3734d0dc80cf3d253221827bc133f714c255af452",
+        "step": 169,
+        "tick": 169,
+        "watch": {
+          "bridge-0-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-0-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "bridge-1-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-1-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "complete": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "keeper": null,
+          "sapper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5249999761581421,
+              3.450000047683716
+            ]
+          },
+          "wall-2-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-2-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-3-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-3-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-4-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5,
+              1.5,
+              0.5
+            ]
+          }
+        }
+      },
+      {
+        "active_objects": 39,
+        "scene": "main.scene.json",
+        "scene_blake3": "2edbd7269a7038c1e300343324821011bfb9ff3e2e5ac65f07038232d92dfa2a",
+        "step": 173,
+        "tick": 173,
+        "watch": {
+          "bridge-0-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-0-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "bridge-1-0": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -2.5
+            ]
+          },
+          "bridge-1-1": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              -0.5,
+              -1.5
+            ]
+          },
+          "complete": {
+            "active": false,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0,
+              0
+            ]
+          },
+          "keeper": null,
+          "sapper": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0,
+              0.5,
+              3.450000047683716
+            ]
+          },
+          "wall-2-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-2-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              -0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-3-0": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "wall-3-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              0.5,
+              1.5,
+              0.5
+            ]
+          },
+          "wall-4-1": {
+            "active": true,
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "translation": [
+              1.5,
+              1.5,
+              0.5
+            ]
+          }
+        }
+      }
+    ],
+    "ticks": 173,
+    "transitions": 3,
+    "native_rms": 0.006872055930985735,
+    "engines": {
+      "web-BrowserWebGpu": {
+        "frames": 138400,
+        "peak": 0.03084130585193634,
+        "rms": 0.006872055930986003,
+        "rms_difference": 2.680147770384167e-16,
+        "equal_observations": true
+      },
+      "web-Gl": {
+        "frames": 138400,
+        "peak": 0.03084130585193634,
+        "rms": 0.006872055930986003,
+        "rms_difference": 2.680147770384167e-16,
+        "equal_observations": true
+      },
+      "firefox-webgpu-BrowserWebGpu": {
+        "frames": 138400,
+        "peak": 0.03084130585193634,
+        "rms": 0.006872055930986003,
+        "rms_difference": 2.680147770384167e-16,
+        "equal_observations": true
+      },
+      "firefox-webgl-Gl": {
+        "frames": 138400,
+        "peak": 0.03084130585193634,
+        "rms": 0.006872055930986003,
+        "rms_difference": 2.680147770384167e-16,
+        "equal_observations": true
+      },
+      "webkit-webgl-Gl": {
+        "frames": 138400,
+        "peak": 0.03084130585193634,
+        "rms": 0.006872055930986003,
+        "rms_difference": 2.680147770384167e-16,
+        "equal_observations": true
+      }
+    }
+  }
+}

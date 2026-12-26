@@ -50,9 +50,14 @@ fn vs_main(input: VoxelVertexInput) -> VertexOutput {
     return output;
 }
 
+// The built-in 16x16 tiles contain a 4x4 checkerboard. Include
+// diagonal coverage before the repeating cells fall below one pixel.
+// User-supplied single-level textures clamp this bias to level zero.
+const TILE_MIP_BIAS: f32 = 0.82;
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    let albedo = textureSample(materials, material_sampler, input.uv, i32(input.material));
+    let albedo = textureSampleBias(materials, material_sampler, input.uv, i32(input.material), TILE_MIP_BIAS);
     let sun = normalize(vec3<f32>(0.45, 0.82, 0.35));
     let diffuse = 0.18 + 0.82 * max(dot(input.normal, sun), 0.0);
     let illumination = max(0.08, max(input.light.y, input.light.x * diffuse));

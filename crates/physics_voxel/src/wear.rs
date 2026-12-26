@@ -191,6 +191,10 @@ mod tests {
         (world, wear, stone)
     }
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn coupled_wear_updates_geometry_cloud_and_heat_with_atomic_failure() {
         use physics::liquid::{
             Config, Liquid, LiquidField, Material as FluidMaterial, Particle, TransportMaterial,
@@ -263,7 +267,7 @@ mod tests {
             .suspension()
             .grains()
             .iter()
-            .map(|p| p.mass_kg())
+            .map(physics::suspension::Particle::mass_kg)
             .sum();
         assert!((emitted_mass - result.physics.wear.mass_kg).abs() < 1e-20);
         let (_, max) = coupled.binding().collision_bounds();
@@ -532,6 +536,7 @@ mod tests {
         let (mut world, first, stone) = fixture_with_limits(WorldLimits {
             max_writes_per_transaction: 1,
             max_chunks_per_transaction: 1,
+            ..WorldLimits::default()
         });
         let second = VoxelWear::new(
             &world,

@@ -17,6 +17,10 @@ pub struct SupersampleResolve {
 impl SupersampleResolve {
     /// Scale is per dimension: 2 renders four spatial samples per output pixel.
     /// The scene renderer must use `render_size()` and output linear HDR.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn new(
         device: &wgpu::Device,
         width: u32,
@@ -129,6 +133,10 @@ impl SupersampleResolve {
     pub fn render_size(&self) -> (u32, u32) {
         (self.color.width(), self.color.height())
     }
+    #[must_use]
+    pub const fn scale(&self) -> u32 {
+        self.scale
+    }
     pub(crate) fn validate(&self, output: &wgpu::TextureView) -> Result<(), ComputeError> {
         if output.texture().width() != self.width
             || output.texture().height() != self.height
@@ -171,10 +179,58 @@ impl SupersampleResolve {
     }
 }
 
+/// Computes an HDR-safe Robust Contrast-Adaptive Sharpening (RCAS) tap weight in `[-0.25, 0.0]`
+/// from the 5-tap cross neighborhood luminances `(center, north, south, east, west)` and user
+/// `sharpness` in `[0.0, 1.0]`, attenuating sharpening around high-contrast HDR highlights to
+/// prevent negative ringing halos.
+#[must_use]
+pub fn rcas_sharpening_gain(center_luma: f32, neighbors_luma: [f32; 4], sharpness: f32) -> f32 {
+    if !center_luma.is_finite()
+        || neighbors_luma.iter().any(|v| !v.is_finite() || *v < 0.0)
+        || !sharpness.is_finite()
+        || center_luma < 0.0
+    {
+        return 0.0;
+    }
+    let s = sharpness.clamp(0.0, 1.0);
+    if s <= 1e-6 {
+        return 0.0;
+    }
+    let min_l = neighbors_luma.iter().copied().fold(center_luma, f32::min);
+    let max_l = neighbors_luma
+        .iter()
+        .copied()
+        .fold(center_luma, f32::max)
+        .max(1e-5);
+    let contrast = (max_l - min_l) / max_l;
+    // Attenuate sharpening on high local contrast and HDR specular peaks (> 1.0):
+    let hdr_damp = 1.0 / (1.0 + max_l.max(1.0) - 1.0);
+    let adaptive = (1.0 - contrast).clamp(0.0, 1.0) * hdr_damp;
+    (-0.25 * s * adaptive).clamp(-0.25, 0.0)
+}
+
+#[cfg(test)]
+mod rcas_tests {
+    use super::*;
+
+    #[test]
+    fn rcas_sharpening_gain_damps_hdr_highlights_and_zero_sharpness() {
+        assert_eq!(rcas_sharpening_gain(0.5, [0.4, 0.5, 0.6, 0.5], 0.0), 0.0);
+        let sdr = rcas_sharpening_gain(0.5, [0.45, 0.55, 0.48, 0.52], 1.0);
+        let hdr = rcas_sharpening_gain(5.0, [4.5, 5.5, 4.8, 5.2], 1.0);
+        assert!(sdr < 0.0 && sdr >= -0.25);
+        assert!(hdr.abs() < sdr.abs());
+    }
+}
+
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn metal_resolve_preserves_diagonal_coverage_and_linear_hdr() {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::METAL,
@@ -253,8 +309,16 @@ mod tests {
             );
             queue.submit([encoder.finish()]);
             let (tx, rx) = std::sync::mpsc::channel();
-            read.map_async(wgpu::MapMode::Read, .., move |r| tx.send(r).unwrap());
-            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            read.map_async(wgpu::MapMode::Read, .., move |result| {
+                // A timed-out test can drop the receiver before the callback runs.
+                let _ = tx.send(result);
+            });
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(std::time::Duration::from_secs(30)),
+                })
+                .expect("Metal test GPU submission did not complete");
             rx.recv().unwrap().unwrap();
             let bytes = read.get_mapped_range(..).unwrap();
             for y in 0..4 {
@@ -265,12 +329,10 @@ mod tests {
                         bytes[offset + 1],
                     ]))
                     .to_f32();
-                    let linear: f32 = if x > y {
-                        4.
-                    } else if x == y {
-                        1.
-                    } else {
-                        0.
+                    let linear: f32 = match x.cmp(&y) {
+                        std::cmp::Ordering::Greater => 4.,
+                        std::cmp::Ordering::Equal => 1.,
+                        std::cmp::Ordering::Less => 0.,
                     };
                     let expected = if mode == 3. {
                         linear

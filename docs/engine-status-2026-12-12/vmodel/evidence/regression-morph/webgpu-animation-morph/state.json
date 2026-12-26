@@ -1,0 +1,12 @@
+{
+  "fixture": "morph.vpak",
+  "ticks": 24,
+  "delta": {
+    "width": 1280,
+    "height": 699,
+    "left": 15801,
+    "right": 0
+  },
+  "recoveredExact": true,
+  "gpuRecovery": true
+}

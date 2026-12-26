@@ -112,7 +112,7 @@ fn dot(a: [Interval; 3], b: DVec3) -> Result<Interval, PhysicsError> {
 /// Any positive result is a separation certificate on this axis. Nonpositive
 /// results are inconclusive, not a penetration or true-contact certificate.
 /// Pose evaluation and the choice of axis remain separate inputs/obligations.
-pub(super) fn lower(
+pub(crate) fn lower(
     center: DVec3,
     edges: [DVec3; 3],
     obstacle: &AffineBox,
@@ -158,6 +158,97 @@ pub(super) fn lower(
     }
     Ok(result.max(0.))
 }
+fn projected_rates(
+    first: &physics::rigid_motion::RigidMotion,
+    second: &physics::rigid_motion::RigidMotion,
+    axis: DVec3,
+) -> Result<[Interval; 3], PhysicsError> {
+    let project = |a: [f64; 3], b: [f64; 3]| {
+        let mut relative = [Interval(0., 0.); 3];
+        for i in 0..3 {
+            relative[i] = Interval(a[i], a[i]).sub(Interval(b[i], b[i]))?;
+        }
+        dot(relative, axis)
+    };
+    let v = project(
+        first.initial().motion.velocity,
+        second.initial().motion.velocity,
+    )?;
+    let a = project(first.acceleration(), second.acceleration())?;
+    let j = project(first.jerk(), second.jerk())?;
+    Ok([v, a, j])
+}
+
+/// Conservative lower bound on normal speed along one constant-axis arc
+/// against an obstacle of fixed orientation. Project *before* bounding
+/// translation, so fast transverse sliding cannot mask a small opening rate.
+/// All eight corners must separate for the remainder of this arc.
+pub(super) fn opening_arc(
+    first: &physics::rigid_motion::RigidMotion,
+    second: &physics::rigid_motion::RigidMotion,
+    normal: DVec3,
+    omega: DVec3,
+    arms: AffineBox,
+    time: f64,
+    end: f64,
+) -> Result<bool, PhysicsError> {
+    let span = Interval(0., end);
+    let [base, acceleration, jerk] = projected_rates(first, second, normal)?;
+    let translation = base
+        .add(acceleration.mul(span)?)?
+        .add(jerk.mul(span)?.mul(span)?.mul(Interval(0.5, 0.5))?)?;
+    let angular = |arm: DVec3| {
+        let mut velocity = [Interval(0., 0.); 3];
+        let term = |i: usize, j: usize| Interval(omega[i], omega[i]).mul(Interval(arm[j], arm[j]));
+        for (i, v) in velocity.iter_mut().enumerate() {
+            let j = (i + 1) % 3;
+            let k = (i + 2) % 3;
+            *v = term(j, k)?.sub(term(k, j)?)?;
+        }
+        dot(velocity, normal)
+    };
+    let mut speed = translation.add(angular(arms.center)?)?;
+    let mut radius = arms.center.abs().element_sum();
+    for edge in arms.edges {
+        speed = speed.sub(angular(edge)?.absolute())?;
+        radius += edge.abs().element_sum();
+    }
+    // |d²(R p)/dt²| <= |omega|² |p|. L1 norms dominate Euclidean norms.
+    // Allow for pose evaluation with the caller's unit quaternion guard and
+    // round the scalar bound upward. Extreme scales use the existing fallback.
+    let rate = omega.abs().element_sum();
+    let sweep = (rate * (end - time)).next_up();
+    let scale = (rate * radius).next_up() * normal.abs().element_sum();
+    let loss = (2. * scale * (sweep + 2048. * f64::EPSILON)).next_up();
+    Ok(loss.is_finite() && speed.0 > loss.max(f64::MIN_POSITIVE))
+}
+
+/// Upper bound on normalized-interval travel along a fixed separating axis.
+pub(super) fn projected_travel(
+    first: &physics::rigid_motion::RigidMotion,
+    second: &physics::rigid_motion::RigidMotion,
+    axis: DVec3,
+    duration: f64,
+) -> Result<f64, PhysicsError> {
+    let mut squared = Interval(0., 0.);
+    for v in axis.to_array() {
+        squared = squared.add(Interval(v, v).mul(Interval(v, v))?)?;
+    }
+    let norm = squared.0.sqrt().next_down();
+    if !norm.is_finite() || norm <= 0. {
+        return Err(PhysicsError::InvalidMotion);
+    }
+    let [v, a, j] = projected_rates(first, second, axis)?.map(Interval::absolute);
+    // Use the full trajectory horizon for the velocity polynomial. Duration
+    // here is only the time represented by one unit of advancement.
+    let horizon = Interval(first.duration(), first.duration());
+    let half = Interval(0.5, 0.5);
+    let speed = v
+        .add(a.mul(horizon)?)?
+        .add(j.mul(horizon)?.mul(horizon)?.mul(half)?)?;
+    Ok((speed.mul(Interval(duration, duration))?.1 / norm).next_up())
+}
+
 /// Directed advancement within a normalized unit interval. The supplied gap
 /// must be a lower separation bound and speed an upper point-speed bound.
 pub(super) fn advance_time(time: f64, gap: f64, speed: f64) -> Result<f64, PhysicsError> {

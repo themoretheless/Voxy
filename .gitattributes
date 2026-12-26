@@ -1,6 +1,7 @@
 
-# REACLIB records preserve fixed-width source fields.
+# REACLIB records preserve fixed-width source fields and LF for `\n` fixtures.
 crates/physics/tests/data/*.reaclib whitespace=-blank-at-eol
+*.reaclib text eol=lf
 
 # Preserve raw diagnostic output and external patch context verbatim.
 artifacts/**/*.log -whitespace
@@ -19,3 +20,16 @@ artifacts/tissue-quality-remesh-2026-10-07/*.node -whitespace
 
 # Pinned upstream license evidence retains original Markdown whitespace.
 docs/engine-research/mechanisms/stride-animation/LICENSE.md -whitespace
+
+# These inputs carry binary checksums or contribute to the saved project identity.
+docs/engine-status-*/**/*.slot binary
+docs/engine-status-*/**/*.vpak binary
+# Frozen save-slot and package fixtures keep exact bytes for pinned SHA-256 digests.
+*.slot binary
+*.vpak binary
+examples/reference-*/**/*.obj text eol=lf
+examples/reference-*/**/*.json text eol=lf
+examples/reference-*/**/*.voxy text eol=lf
+examples/reference-*/**/*.prefab text eol=lf
+examples/host-game/** text=auto eol=lf
+rust-toolchain.toml text eol=lf

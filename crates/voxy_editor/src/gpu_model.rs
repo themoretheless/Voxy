@@ -1,15 +1,46 @@
 //! One GPU publication per immutable model revision, shared across its scene owners.
-use crate::{ModelGraphics, PartGraphics, import::EditorAsset, selection_outline};
+use crate::{
+    ModelGraphics, PartGraphics, PartLodGraphics, WholePartGraphics, import::EditorAsset,
+    selection_outline,
+};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Weak},
 };
-use voxy_render::{
-    SceneError, SceneGeometry, SceneRenderer, SceneSurface, SceneTexture, TextureSampling,
-};
+use voxy_render::{SceneError, SceneGeometry, SceneRenderer, SceneTexture, TextureSampling};
+
+fn mesh_bounds(mesh: &voxy_render::SceneMesh) -> (glam::Vec3, glam::Vec3) {
+    let mut min = glam::Vec3::splat(f32::INFINITY);
+    let mut max = glam::Vec3::splat(f32::NEG_INFINITY);
+    for vertex in mesh.vertices() {
+        let position = glam::Vec3::from_array(vertex.position);
+        min = min.min(position);
+        max = max.max(position);
+    }
+    (min, max)
+}
+#[derive(Debug)]
+pub(crate) struct GeometryBudgetExceeded {
+    pub(crate) additional: u64,
+    live: u64,
+    limit: u64,
+}
+impl std::fmt::Display for GeometryBudgetExceeded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "GPU geometry budget exceeded: live={} additional={} limit={}",
+            self.live, self.additional, self.limit
+        )
+    }
+}
+impl std::error::Error for GeometryBudgetExceeded {}
+
 /// Weak references do not retain images after their last model revision is gone.
 #[derive(Debug)]
 pub(super) struct ResidencyCache {
+    identity: Arc<()>,
+    ui_origin: Option<Arc<()>>,
     images: BTreeMap<[u8; 32], (Weak<SceneTexture>, u64)>,
     pub(super) budget: u64,
     epoch: u64,
@@ -22,14 +53,94 @@ impl Default for ResidencyCache {
     }
 }
 impl ResidencyCache {
+    /// Private transaction index. Weak entries preserve sharing and live-byte
+    /// admission without retaining or mutating the original publication.
+    pub(super) fn fork_for_upload(&self) -> Self {
+        let Self {
+            images,
+            identity: _,
+            ui_origin: _,
+            budget,
+            epoch,
+            geometry_live,
+            geometry_budget,
+        } = self;
+        Self {
+            identity: Arc::new(()),
+            ui_origin: None,
+            images: images.clone(),
+            budget: *budget,
+            epoch: *epoch,
+            geometry_live: *geometry_live,
+            geometry_budget: *geometry_budget,
+        }
+    }
+    // Only a UI transaction preserves the destination for a staged model.
+    // Normal cache replacements still invalidate every outstanding upload.
+    pub(super) fn fork_for_ui(&self) -> Self {
+        let mut cache = self.fork_for_upload();
+        cache.ui_origin = Some(self.model_destination().clone());
+        cache
+    }
+
+    pub(super) fn model_destination(&self) -> &Arc<()> {
+        self.ui_origin.as_ref().unwrap_or(&self.identity)
+    }
+
+    // Mutates the private candidate only. Count both old and new geometry
+    // until the exclusive swap and keep every still-live UI texture indexed.
+    pub(super) fn admit_concurrent_draws(
+        &mut self,
+        live: &Self,
+        geometry: u64,
+        replaced: u64,
+        added: u64,
+    ) -> bool {
+        if self.budget != live.budget
+            || self.geometry_budget != live.geometry_budget
+            || geometry < replaced
+            || geometry
+                .checked_add(added)
+                .is_none_or(|peak| peak > live.geometry_budget)
+        {
+            return false;
+        }
+        self.prune();
+        for (&key, (texture, bytes)) in &live.images {
+            if texture.strong_count() == 0 {
+                continue;
+            }
+            // Two independent uploads of identical bytes cannot share a
+            // single weak entry. Restage against the current index instead.
+            if let Some((other, _)) = self.images.get(&key) {
+                if !texture.ptr_eq(other) {
+                    return false;
+                }
+            } else {
+                self.images.insert(key, (texture.clone(), *bytes));
+            }
+        }
+        if self.live_bytes() > live.budget {
+            return false;
+        }
+        self.epoch = live.epoch.wrapping_add(1);
+        self.geometry_live = geometry - replaced + added;
+        true
+    }
+
     pub(super) fn with_budget(budget: u64) -> Self {
         Self {
+            identity: Arc::new(()),
+            ui_origin: None,
             images: BTreeMap::new(),
             budget,
             epoch: 0,
             geometry_live: 0,
             geometry_budget: 256 * 1024 * 1024,
         }
+    }
+    pub(super) fn identity(&self) -> Arc<()> {
+        self.identity.clone()
     }
     pub(super) fn state(&self) -> (u64, u64, u64, u64) {
         (
@@ -103,14 +214,6 @@ impl ResidencyCache {
             self.epoch = self.epoch.wrapping_add(1);
         }
     }
-    pub(super) fn get_or_upload(
-        &mut self,
-        renderer: &SceneRenderer,
-        host: &SceneSurface,
-        image: &voxy_render::ImageAsset,
-    ) -> Result<Arc<SceneTexture>, SceneError> {
-        self.get_or_upload_on(renderer, host.device(), host.queue(), image)
-    }
     pub(super) fn get_or_upload_on(
         &mut self,
         renderer: &SceneRenderer,
@@ -150,6 +253,7 @@ pub(super) struct DeferredUpload {
     pub(super) message: String,
     source: Weak<voxy_assets::ImportedAsset<EditorAsset>>,
     state: (u64, u64, u64, u64),
+    cache_identity: Weak<()>,
 }
 impl DeferredUpload {
     pub(super) fn new(
@@ -161,6 +265,7 @@ impl DeferredUpload {
             message,
             source: Arc::downgrade(source),
             state: cache.state(),
+            cache_identity: Arc::downgrade(&cache.identity),
         }
     }
     pub(super) fn blocks(
@@ -168,7 +273,9 @@ impl DeferredUpload {
         source: &Arc<voxy_assets::ImportedAsset<EditorAsset>>,
         cache: &ResidencyCache,
     ) -> bool {
-        self.state == cache.state() && Weak::ptr_eq(&self.source, &Arc::downgrade(source))
+        self.state == cache.state()
+            && Weak::ptr_eq(&self.cache_identity, &Arc::downgrade(&cache.identity))
+            && Weak::ptr_eq(&self.source, &Arc::downgrade(source))
     }
 }
 fn mip_bytes(mut width: u32, mut height: u32) -> u64 {
@@ -202,12 +309,12 @@ pub(super) enum ModelGeometry {
 impl ModelGeometry {
     fn upload(
         renderer: &SceneRenderer,
-        host: &SceneSurface,
+        device: &wgpu::Device,
         asset: &EditorAsset,
     ) -> Result<Self, SceneError> {
         Ok(if let Some(certificate) = &asset.lod {
             let bundle = renderer.upload_streaming_certified_lod_mesh(
-                host.device(),
+                device,
                 &asset.mesh,
                 Arc::clone(certificate),
             )?;
@@ -220,7 +327,7 @@ impl ModelGeometry {
             }
             ModelGeometry::Lod { bundle, min, max }
         } else {
-            ModelGeometry::Single(renderer.upload_mesh(host.device(), &asset.mesh)?)
+            ModelGeometry::Single(renderer.upload_mesh(device, &asset.mesh)?)
         })
     }
     pub(super) fn base(&self) -> &SceneGeometry {
@@ -324,10 +431,14 @@ struct CachedTexture {
     mips: bool,
     texture: Arc<SceneTexture>,
 }
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn model_texture(
     renderer: &SceneRenderer,
-    host: &SceneSurface,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
     asset: &EditorAsset,
     image_index_option: Option<usize>,
     sampling: TextureSampling,
@@ -347,7 +458,7 @@ fn model_texture(
                     .images
                     .get(image_index)
                     .ok_or(SceneError::InvalidTexture)?;
-                let storage = residency_cache.get_or_upload(renderer, host, image)?;
+                let storage = residency_cache.get_or_upload_on(renderer, device, queue, image)?;
                 entry.insert(storage);
             }
             let image = &images[&image_index];
@@ -356,7 +467,7 @@ fn model_texture(
             } else {
                 1
             };
-            let texture = renderer.texture_binding(host.device(), image, sampling, levels)?;
+            let texture = renderer.texture_binding(device, image, sampling, levels)?;
             let texture = Arc::new(texture);
             textures.push(CachedTexture {
                 image: image_index,
@@ -372,6 +483,61 @@ fn model_texture(
     Ok(texture)
 }
 
+#[derive(Clone)]
+pub(crate) struct AnimatedMaterials {
+    pub textures: Vec<Option<Arc<SceneTexture>>>,
+    pub storage: Vec<Arc<SceneTexture>>,
+}
+/// Uses the same native texture storage/binding path as normal model uploads.
+pub(crate) fn upload_animated_materials(
+    renderer: &SceneRenderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    asset: &EditorAsset,
+    cache: &mut ResidencyCache,
+) -> Result<AnimatedMaterials, Box<dyn std::error::Error>> {
+    cache.prune();
+    let model = asset
+        .animated
+        .as_ref()
+        .ok_or("missing animated material source")?;
+    let mut incoming = BTreeMap::new();
+    for primitive in &model.primitives {
+        if let Some(texture) = primitive.base_color_texture {
+            let image = asset
+                .images
+                .get(texture.image)
+                .ok_or(SceneError::InvalidTexture)?;
+            let key = image_key(image);
+            if !cache.images.contains_key(&key) {
+                incoming.insert(key, mip_bytes(image.width(), image.height()));
+            }
+        }
+    }
+    cache.admit(incoming.values().sum())?;
+    let mut bindings = Vec::new();
+    let mut images = BTreeMap::new();
+    let mut textures = Vec::new();
+    for primitive in &model.primitives {
+        let texture = primitive.base_color_texture;
+        textures.push(model_texture(
+            renderer,
+            device,
+            queue,
+            asset,
+            texture.map(|t| t.image),
+            texture.map_or_else(TextureSampling::default, |t| t.sampling),
+            texture.is_some_and(|t| t.use_mips),
+            cache,
+            &mut bindings,
+            &mut images,
+        )?);
+    }
+    Ok(AnimatedMaterials {
+        textures,
+        storage: images.into_values().collect(),
+    })
+}
 impl ModelGraphics {
     pub(super) fn geometry_residency_valid(&self, asset: &EditorAsset) -> bool {
         let minimum = Self::geometry_estimate(asset);
@@ -394,7 +560,7 @@ impl ModelGraphics {
     ) -> Result<Vec<voxy_render::SceneMesh>, voxy_model::ModelError> {
         match &asset.animated {
             Some(model) if model.primitives.len() > 1 => {
-                model.scene_meshes(&model.skeleton.bind_pose())
+                model.scene_meshes_frame(&model.bind_frame()?)
             }
             _ => Ok(Vec::new()),
         }
@@ -441,6 +607,18 @@ impl ModelGraphics {
         for mesh in preview {
             total = total.saturating_add(SceneRenderer::mesh_allocation_bytes(mesh));
         }
+        for (node, archive) in &asset.part_lods {
+            if let Some(mesh) = asset
+                .nodes
+                .get(*node as usize)
+                .and_then(|node| node.mesh.as_ref())
+            {
+                total = total.saturating_add(
+                    SceneRenderer::certified_lod_mesh_allocation_bytes(mesh, archive)
+                        .unwrap_or(u64::MAX),
+                );
+            }
+        }
         total
     }
 
@@ -459,6 +637,11 @@ impl ModelGraphics {
                 }
             }
         }
+        bytes += self
+            .part_lods
+            .values()
+            .map(|part| part.bundle.allocation_bytes())
+            .sum::<u64>();
         bytes
             + self
                 .animated_preview
@@ -466,9 +649,14 @@ impl ModelGraphics {
                 .map(SceneGeometry::allocation_bytes)
                 .sum::<u64>()
     }
-    pub(super) fn upload(
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one transactional model upload stages textures, whole parts and certified LODs"
+    )]
+    pub(super) fn upload_on(
         renderer: &SceneRenderer,
-        host: &SceneSurface,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
         asset: &EditorAsset,
         residency_cache: &mut ResidencyCache,
     ) -> Result<Self, Box<dyn std::error::Error>> {
@@ -479,17 +667,18 @@ impl ModelGraphics {
                 .geometry_budget
                 .saturating_sub(residency_cache.geometry_live)
         {
-            return Err(format!(
-                "GPU geometry budget exceeded: live={} additional={additional} limit={}",
-                residency_cache.geometry_live, residency_cache.geometry_budget
-            )
+            return Err(GeometryBudgetExceeded {
+                live: residency_cache.geometry_live,
+                additional,
+                limit: residency_cache.geometry_budget,
+            }
             .into());
         }
         residency_cache.preflight(asset)?;
-        let geometry = ModelGeometry::upload(renderer, host, asset)?;
+        let geometry = ModelGeometry::upload(renderer, device, asset)?;
         let outline = selection_outline(&asset.mesh)
             .ok()
-            .map(|mesh| renderer.upload_mesh(host.device(), &mesh))
+            .map(|mesh| renderer.upload_mesh(device, &mesh))
             .transpose()?;
         let mut parts = BTreeMap::new();
         let mut geometry_cache: BTreeMap<(usize, usize), SharedGeometry> = BTreeMap::new();
@@ -503,21 +692,29 @@ impl ModelGraphics {
             let (geometry, outline) = if let Some(geometry) = geometry_cache.get(&key) {
                 geometry.clone()
             } else {
-                let geometry = Arc::new(renderer.upload_mesh(host.device(), mesh)?);
+                let geometry = Arc::new(renderer.upload_mesh(device, mesh)?);
                 let outline = selection_outline(mesh)
                     .ok()
-                    .map(|mesh| renderer.upload_mesh(host.device(), &mesh).map(Arc::new))
+                    .map(|mesh| renderer.upload_mesh(device, &mesh).map(Arc::new))
                     .transpose()?;
                 geometry_cache.insert(key, (Arc::clone(&geometry), outline.clone()));
                 (geometry, outline)
             };
+            let binding = asset
+                .part_textures
+                .get(&u32::try_from(index).map_err(|_| SceneError::GeometryCapacityExceeded)?);
+            let (image, sampling, use_mips) = binding
+                .map_or((node.image, node.sampling, node.use_mips), |binding| {
+                    (Some(binding.image), binding.sampling, binding.use_mips)
+                });
             let texture = model_texture(
                 renderer,
-                host,
+                device,
+                queue,
                 asset,
-                node.image,
-                node.sampling,
-                node.use_mips,
+                image,
+                sampling,
+                use_mips,
                 residency_cache,
                 &mut textures,
                 &mut images,
@@ -531,13 +728,78 @@ impl ModelGraphics {
                 },
             );
         }
+        // Raw static glTF/GLB whole models with any texture use per-node draws
+        // (grouped by node/material) so every material keeps its texture; the
+        // combined untextured mesh remains the single-draw fast path.
+        let mut whole_parts = Vec::new();
+        // Raw textured static models and multi-material certified bases (one
+        // certified mesh cannot carry multiple textures) use grouped per-node
+        // base draws; single/whole texture bindings keep the LOD path.
+        if (asset.lod.is_none()
+            || (asset.texture.is_none()
+                && asset
+                    .nodes
+                    .iter()
+                    .any(|node| node.mesh.is_some() && node.image.is_some())))
+            && asset.animated.is_none()
+            && asset
+                .nodes
+                .iter()
+                .any(|node| node.mesh.is_some() && node.image.is_some())
+        {
+            let mut worlds = Vec::with_capacity(asset.nodes.len());
+            for (index, node) in asset.nodes.iter().enumerate() {
+                let local = node
+                    .local
+                    .matrix()
+                    .map_err(|_| SceneError::InvalidGeometry)?;
+                let world = node.parent.map_or(local, |parent| {
+                    worlds.get(parent).copied().unwrap_or(glam::Mat4::IDENTITY) * local
+                });
+                worlds.push(world);
+                if node.mesh.is_some() {
+                    whole_parts.push(WholePartGraphics {
+                        node: u32::try_from(index)
+                            .map_err(|_| SceneError::GeometryCapacityExceeded)?,
+                        local: world,
+                    });
+                }
+            }
+        }
+        let whole_texture = match asset.texture {
+            Some(binding) => model_texture(
+                renderer,
+                device,
+                queue,
+                asset,
+                Some(binding.image),
+                binding.sampling,
+                binding.use_mips,
+                residency_cache,
+                &mut textures,
+                &mut images,
+            )?,
+            None => None,
+        };
+        let mut part_lods = BTreeMap::new();
+        for (&node_index, archive) in &asset.part_lods {
+            let mesh = asset
+                .nodes
+                .get(node_index as usize)
+                .and_then(|node| node.mesh.as_ref())
+                .ok_or(SceneError::InvalidGeometry)?;
+            let bundle = renderer.upload_certified_lod_mesh(device, mesh, archive)?;
+            let (min, max) = mesh_bounds(mesh);
+            part_lods.insert(node_index, PartLodGraphics { bundle, min, max });
+        }
         let mut animated_textures = Vec::new();
         if let Some(model) = &asset.animated {
             for primitive in &model.primitives {
                 let texture = primitive.base_color_texture;
                 animated_textures.push(model_texture(
                     renderer,
-                    host,
+                    device,
+                    queue,
                     asset,
                     texture.map(|t| t.image),
                     texture.map_or_else(TextureSampling::default, |t| t.sampling),
@@ -550,17 +812,21 @@ impl ModelGraphics {
         }
         let animated_preview = preview
             .iter()
-            .map(|mesh| renderer.upload_mesh(host.device(), mesh))
+            .map(|mesh| renderer.upload_mesh(device, mesh))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             geometry,
             outline,
             parts,
+            whole_texture,
+            whole_parts,
+            part_lods,
             animated_preview,
             animated_textures,
             animated_model: asset.animated.clone(),
             animated_lod: asset.skinned_lod.clone(),
             _images: images.into_values().collect(),
+            publication: None,
         })
     }
 }
@@ -631,40 +897,24 @@ pub(super) fn reconcile_lod_residency(
                     let saved = u64::from(
                         bundle.level_metadata(0).unwrap().index_count - metadata.index_count,
                     );
-                    candidates.push((
+                    candidates.push(voxy_render::LodAdmissionCandidate {
                         round,
-                        asset.clone(),
+                        key: asset.clone(),
                         level,
                         bytes,
                         saved,
-                        bundle.level(level).is_some(),
-                    ));
+                        resident: bundle.level(level).is_some(),
+                    });
                 }
             }
         }
     }
-    candidates.sort_by(|left, right| {
-        left.0
-            .cmp(&right.0)
-            .then_with(|| {
-                (u128::from(right.4) * u128::from(left.3))
-                    .cmp(&(u128::from(left.4) * u128::from(right.3)))
-            })
-            .then_with(|| right.5.cmp(&left.5))
-            .then_with(|| left.1.cmp(&right.1))
-            .then_with(|| right.2.cmp(&left.2))
-    });
-    let mut available = budget.saturating_sub(mandatory);
+    let plan = voxy_render::plan_lod_admission(&mut candidates, budget.saturating_sub(mandatory));
     let mut admitted = BTreeMap::<voxy_assets::AssetId, std::collections::BTreeSet<usize>>::new();
-    let mut pending = std::collections::BTreeSet::new();
-    for (_, asset, level, bytes, _, _) in candidates {
-        if bytes <= available {
-            available -= bytes;
-            admitted.entry(asset).or_default().insert(level);
-        } else {
-            pending.insert((asset, level));
-        }
+    for (asset, level) in plan.admitted {
+        admitted.entry(asset).or_default().insert(level);
     }
+    let mut pending: std::collections::BTreeSet<_> = plan.pending.into_iter().collect();
     let empty = std::collections::BTreeSet::new();
     for (asset, model) in models.iter_mut() {
         model
@@ -720,6 +970,9 @@ mod tests {
             skinned_lod: None,
             nodes: vec![],
             images: vec![],
+            texture: None,
+            part_lods: Default::default(),
+            part_textures: Default::default(),
         };
         let preview = ModelGraphics::preview_meshes(&asset).unwrap();
         assert_eq!(preview.len(), 2);
@@ -743,6 +996,9 @@ mod tests {
                 .ok()
                 .map(|m| renderer.upload_mesh(&device, &m).unwrap()),
             parts: BTreeMap::new(),
+            whole_texture: None,
+            whole_parts: Vec::new(),
+            part_lods: BTreeMap::new(),
             animated_preview: preview
                 .iter()
                 .map(|m| renderer.upload_mesh(&device, m).unwrap())
@@ -751,6 +1007,7 @@ mod tests {
             animated_model: asset.animated.clone(),
             animated_lod: None,
             _images: vec![],
+            publication: None,
         };
         assert_eq!(
             graphics.geometry_bytes(),
@@ -773,6 +1030,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn global_lod_admission_retains_all_requests_and_recovers_after_eviction() {
         use super::*;
         use std::collections::BTreeSet;
@@ -818,11 +1079,15 @@ mod tests {
             },
             outline: None,
             parts: BTreeMap::new(),
+            whole_texture: None,
+            whole_parts: Vec::new(),
+            part_lods: BTreeMap::new(),
             animated_preview: vec![],
             animated_textures: vec![],
             animated_model: None,
             animated_lod: None,
             _images: vec![],
+            publication: None,
         };
         let a = voxy_assets::AssetId("a".into());
         let b = voxy_assets::AssetId("b".into());
@@ -993,11 +1258,15 @@ mod tests {
                     },
                     outline: None,
                     parts: BTreeMap::new(),
+                    whole_texture: None,
+                    whole_parts: Vec::new(),
+                    part_lods: BTreeMap::new(),
                     animated_preview: vec![],
                     animated_textures: vec![],
                     animated_model: None,
                     animated_lod: None,
                     _images: vec![],
+                    publication: None,
                 },
             ),
         ]);
@@ -1110,12 +1379,62 @@ mod tests {
             skinned_lod: None,
             nodes: vec![],
             images: vec![],
+            texture: None,
+            part_lods: Default::default(),
+            part_textures: Default::default(),
         };
         assert!(models[&a].geometry_residency_valid(&asset));
         models.get_mut(&a).unwrap().outline = None;
         assert!(!models[&a].geometry_residency_valid(&asset));
     }
     use super::*;
+    #[test]
+    fn concurrent_ui_admission_keeps_both_budgets_and_rejects_texture_aliases() {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let upload = |cache: &mut ResidencyCache, red| {
+            let image =
+                voxy_render::ImageAsset::from_rgba(1, 1, vec![red, 0, 0, 255], Default::default())
+                    .unwrap();
+            cache
+                .get_or_upload_on(&renderer, &device, &queue, &image)
+                .unwrap()
+        };
+        let mut live = ResidencyCache::with_budget(8);
+        live.geometry_budget = 10;
+        let mut staged = live.fork_for_upload();
+        let mut ui = live.fork_for_ui().fork_for_ui();
+        assert!(Arc::ptr_eq(
+            live.model_destination(),
+            ui.model_destination()
+        ));
+        assert!(!Arc::ptr_eq(
+            staged.model_destination(),
+            ui.model_destination()
+        ));
+        let model = upload(&mut staged, 1);
+        let glyph = upload(&mut ui, 2);
+        let state = ui.state();
+        assert!(!staged.admit_concurrent_draws(&ui, 7, 3, 4));
+        assert!(!staged.admit_concurrent_draws(&ui, 1, 3, 4));
+        assert!(staged.admit_concurrent_draws(&ui, 6, 3, 4));
+        assert_eq!(staged.geometry_live, 7);
+        assert_eq!(staged.live_bytes(), 8);
+        assert!(Arc::ptr_eq(&glyph, &upload(&mut staged, 2)));
+        assert!(Arc::ptr_eq(&model, &upload(&mut staged, 1)));
+        assert_eq!(ui.state(), state);
+        let extra = upload(&mut ui, 3);
+        assert!(
+            !staged
+                .fork_for_upload()
+                .admit_concurrent_draws(&ui, 6, 3, 4)
+        );
+        drop(extra);
+        let duplicate = upload(&mut ui, 1);
+        assert!(!Arc::ptr_eq(&model, &duplicate));
+        assert!(!staged.admit_concurrent_draws(&ui, 6, 3, 4));
+    }
+
     #[test]
     fn deferral_wakes_on_source_budget_or_residency_change() {
         let source = || {
@@ -1129,6 +1448,9 @@ mod tests {
                             mesh: voxy_render::SceneMesh::quad([1.; 4]),
                             nodes: vec![],
                             images: vec![],
+                            texture: None,
+                            part_lods: Default::default(),
+                            part_textures: Default::default(),
                         },
                         |_, _| Ok(vec![]),
                     )
@@ -1141,6 +1463,11 @@ mod tests {
         let deferred = DeferredUpload::new(&first, &cache, "pressure".into());
         assert!(deferred.blocks(&Arc::clone(&first), &cache));
         assert!(!deferred.blocks(&other, &cache));
+        let replacement = cache.fork_for_upload();
+        assert_eq!(cache.state(), replacement.state());
+        assert!(!Arc::ptr_eq(&cache.identity(), &replacement.identity()));
+        assert!(!deferred.blocks(&first, &replacement));
+
         assert_eq!(Arc::strong_count(&first), 1);
         cache.budget = 8;
         assert!(!deferred.blocks(&first, &cache));
@@ -1191,4 +1518,79 @@ mod tests {
         assert!(cache.images.is_empty());
         assert!(cache.admit(4).is_ok());
     }
+
+    #[test]
+    fn texture_bindings_and_part_lods_upload_within_geometry_residency() {
+        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/engine-status-2026-12-12/vmodel");
+        let load = |project: &str, source: &str| -> EditorAsset {
+            let root = docs.join(project);
+            let provider = voxy_assets::FileInputs::new(&root).unwrap();
+            let mut inputs = voxy_assets::ImportInputs::new(
+                crate::import::MODEL_INPUTS,
+                crate::import::MODEL_INPUT_BYTES,
+            );
+            let asset = crate::import::load(
+                &voxy_assets::SourcePath::new(source).unwrap(),
+                &provider,
+                &mut inputs,
+            )
+            .unwrap();
+            inputs
+                .finish(asset, |id, limit| provider.read(id, limit))
+                .unwrap()
+                .value()
+                .clone()
+        };
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let upload = |asset: &EditorAsset| {
+            let mut cache = ResidencyCache {
+                geometry_budget: 256 * 1024 * 1024,
+                ..ResidencyCache::default()
+            };
+            ModelGraphics::upload_on(&renderer, &device, &queue, asset, &mut cache).unwrap()
+        };
+        let textured = load("textured/project", "model.vmodel");
+        let graphics = upload(&textured);
+        assert!(graphics.whole_texture.is_some());
+        assert!(graphics.whole_parts.is_empty());
+        assert!(graphics.part_lods.is_empty());
+        assert!(graphics.geometry_residency_valid(&textured));
+        let obj = load("textured/project", "obj.vmodel");
+        let graphics = upload(&obj);
+        assert!(graphics.whole_texture.is_some());
+        assert!(graphics.geometry_residency_valid(&obj));
+        // Raw textured glTF keeps per-node grouped whole draws.
+        let raw = load("textured/project", "base.glb");
+        let graphics = upload(&raw);
+        assert!(graphics.whole_texture.is_none());
+        assert_eq!(graphics.whole_parts.len(), 1);
+        assert!(graphics.parts[&0].texture.is_some());
+        assert!(graphics.geometry_residency_valid(&raw));
+        // Per-part static certificates upload eagerly with all levels resident.
+        let parts = load("parts-lod/project", "model.vmodel");
+        let graphics = upload(&parts);
+        assert!(graphics.whole_texture.is_none());
+        assert!(graphics.whole_parts.is_empty());
+        assert_eq!(graphics.part_lods.len(), 2);
+        assert_eq!(graphics.part_lods[&1].bundle.level_count(), 2);
+        assert_eq!(graphics.part_lods[&2].bundle.level_count(), 2);
+        assert!(
+            graphics.part_lods[&1]
+                .bundle
+                .has_certified_geometric_errors()
+        );
+        assert!(graphics.geometry_residency_valid(&parts));
+    }
 }
+
+#[cfg(test)]
+#[path = "gpu_model_sampler_tests.rs"]
+pub(crate) mod sampler_tests;
+
+#[path = "gpu_model_batch.rs"]
+pub(crate) mod batch;
+
+#[path = "gpu_model_restore.rs"]
+pub(crate) mod restore;

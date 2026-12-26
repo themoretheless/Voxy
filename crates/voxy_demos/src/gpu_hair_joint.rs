@@ -21,12 +21,8 @@ fn original_products(pairs: impl Iterator<Item = (f64, f64)>) -> f64 {
     }
     sum + correction
 }
-fn original_support(column: &[f64]) -> Vec<usize> {
-    column
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &v)| (v != 0.).then_some(i))
-        .collect()
+fn original_support(column: &[f64], indices: impl Iterator<Item = usize>) -> Vec<usize> {
+    indices.filter(|&index| column[index] != 0.).collect()
 }
 // One exact-input GPU result, bounded independently of scene size. Physical
 // ownership still validates the returned candidate against original loads.
@@ -141,7 +137,7 @@ impl ResidentCandidateCache {
             + 8 * (e.bounds.capacity()
                 + e.output.0.capacity()
                 + e.output.1.capacity()
-                + e.columns.iter().map(|c| c.capacity()).sum::<usize>())
+                + e.columns.iter().map(std::vec::Vec::capacity).sum::<usize>())
     }
     fn insert(
         &mut self,
@@ -476,6 +472,10 @@ struct EqualityTask<'a> {
     refinement: usize,
 }
 impl<'a> EqualityTask<'a> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -506,7 +506,7 @@ impl<'a> EqualityTask<'a> {
             columns,
             bounds,
             tolerance,
-            rhs: bounds.to_vec(),
+            rhs: Vec::new(),
             reactions: vec![0.; bounds.len()],
             coordinates: Vec::new(),
             supports: None,
@@ -597,6 +597,10 @@ impl<'a> EqualityTask<'a> {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn consume(
         &mut self,
         bytes: &[u8],
@@ -614,20 +618,26 @@ impl<'a> EqualityTask<'a> {
         let coordinates = &mut self.coordinates;
 
         let output = if refinement == 0 {
-            let (state,output)=self.initial.take().unwrap().into_validated(&bytes).map_err(|error| {
-                            let header:Vec<_>=bytes.iter().copied().take(16).collect::<Vec<_>>().chunks_exact(4)
-                                .map(|b|u32::from_le_bytes(b.try_into().unwrap())).collect();
-                            let status=bytes.get(bytes.len().saturating_sub(4)..).filter(|b|b.len()==4)
-                                .map(|b|u32::from_le_bytes(b.try_into().unwrap()));
-                            format!("GPU joint QR/equality publication rejected: {error}; refinement={refinement} header={header:?} equality_status={status:?}")
-                        })?;
             // Bound retained snapshot payload independently of scene size.
+            let retain_prefix = options.prefix_reuse && bytes.len() <= 2 * 1024 * 1024;
+            let (state, output, prefix) = self.initial.take().unwrap()
+                .into_validated_with_prefix(bytes, retain_prefix).map_err(|error| {
+                let header: Vec<_> = bytes
+                    .get(..16.min(bytes.len()))
+                    .unwrap_or(&[])
+                    .chunks_exact(4)
+                    .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                    .collect();
+                let status = bytes
+                    .get(bytes.len().saturating_sub(4)..)
+                    .filter(|b| b.len() == 4)
+                    .map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+                format!(
+                    "GPU joint QR/equality publication rejected: {error}; refinement={refinement} header={header:?} equality_status={status:?}"
+                )
+            })?;
             if options.prefix_reuse {
-                self.prefix = if bytes.len() <= 2 * 1024 * 1024 {
-                    Some(state.qr_prefix(&bytes)?)
-                } else {
-                    None
-                };
+                self.prefix = prefix;
             }
             self.validated = Some(state);
             output
@@ -639,7 +649,7 @@ impl<'a> EqualityTask<'a> {
                     .get(offset as usize..offset as usize + expected.len())
                     .ok_or("truncated full equality snapshot")?
             } else {
-                &bytes
+                bytes
             };
             input.decode_tail(tail)?
         };
@@ -673,17 +683,31 @@ impl<'a> EqualityTask<'a> {
         // Early-release proposals need no original-column dot
         // products. Build exact support only for admitted-coordinate
         // refinement, retaining it across that task's iterations.
-        let supports = self
-            .supports
-            .get_or_insert_with(|| columns.iter().map(|c| original_support(c)).collect());
-        let rhs: Vec<f64> = columns
-            .iter()
-            .zip(supports.iter())
-            .zip(bounds)
-            .map(|((column, ids), &bound)| {
-                bound - original_products(ids.iter().map(|&i| (column[i], coordinates[i])))
-            })
-            .collect();
+        let supports = self.supports.get_or_insert_with(|| {
+            let indices = self
+                .validated
+                .as_ref()
+                .unwrap()
+                .original_coordinate_indices();
+            columns
+                .iter()
+                .map(|column| original_support(column, indices.iter().copied()))
+                .collect()
+        });
+        self.rhs.clear();
+        self.rhs
+            .extend(columns.iter().zip(supports.iter()).zip(bounds).map(
+                |((column, ids), &bound)| {
+                    // Keep the bound inside the compensated sum so the
+                    // correction retains residuals below the dot's ULP.
+                    -original_products(
+                        ids.iter()
+                            .map(|&i| (column[i], coordinates[i]))
+                            .chain(std::iter::once((-bound, 1.))),
+                    )
+                },
+            ));
+        let rhs = &self.rhs;
         if rhs.iter().any(|v| !v.is_finite()) {
             return Err("original GPU equality refinement overflow".into());
         }
@@ -695,7 +719,7 @@ impl<'a> EqualityTask<'a> {
             .iter()
             .zip(supports.iter())
             .zip(bounds)
-            .zip(&rhs)
+            .zip(rhs)
             .all(|(((column, ids), &bound), &defect)| {
                 let magnitude = bound.abs()
                     + original_products(
@@ -725,7 +749,6 @@ impl<'a> EqualityTask<'a> {
                 std::mem::take(reactions),
             )));
         }
-        self.rhs = rhs;
         if self.refinement >= options.refinement_limit {
             if options.release
                 && reactions.iter().all(|v| v.is_finite())
@@ -745,6 +768,11 @@ impl<'a> EqualityTask<'a> {
 }
 // Every ready independent task is encoded before one submission and one wait.
 // This owner stays on the calling thread; jobs retain independent storage.
+#[expect(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn run_equality_tasks(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -828,10 +856,10 @@ fn run_equality_tasks(
                 cursor += 1;
             }
             for i in 0..tasks.len() {
-                if results[i].is_some() {
-                    if let Some(task) = tasks[i].take() {
-                        prefixes[i] = task.prefix;
-                    }
+                if results[i].is_some()
+                    && let Some(task) = tasks[i].take()
+                {
+                    prefixes[i] = task.prefix;
                 }
             }
             if dispatches.is_empty() {
@@ -891,28 +919,30 @@ fn run_equality_tasks(
             });
             profile.wait_wall_ms += EqualityStageProfile::elapsed(wait_started);
             let decode_started = EqualityStageProfile::start(options.stage_profile);
-            let bytes = if let Err(error) = &polled {
+            let decoded = if let Err(error) = &polled {
                 Err(error.to_string())
             } else {
-                read.try_read()
-                    .map_err(|error| error.to_string())
-                    .and_then(|bytes| {
-                        bytes.ok_or_else(|| "pending GPU joint contact readback".to_owned())
-                    })
+                read.try_read_with(|bytes| {
+                    for &(i, _, target, size) in &dispatches {
+                        match tasks[i].as_mut().unwrap().consume(
+                            &bytes[target as usize..(target + size) as usize],
+                            options,
+                            stats,
+                        ) {
+                            Ok(None) => {}
+                            Ok(Some(proposal)) => results[i] = Some(Ok(proposal)),
+                            Err(error) => results[i] = Some(Err(error)),
+                        }
+                    }
+                })
+                .map_err(|error| error.to_string())
+                .and_then(|decoded| {
+                    decoded.ok_or_else(|| "pending GPU joint contact readback".to_owned())
+                })
             };
-            for (i, _, target, size) in dispatches {
-                let result = match &bytes {
-                    Ok(bytes) => tasks[i].as_mut().unwrap().consume(
-                        &bytes[target as usize..(target + size) as usize],
-                        options,
-                        stats,
-                    ),
-                    Err(error) => Err(error.clone().into()),
-                };
-                match result {
-                    Ok(None) => {}
-                    Ok(Some(proposal)) => results[i] = Some(Ok(proposal)),
-                    Err(error) => results[i] = Some(Err(error)),
+            for (i, _, _, _) in dispatches {
+                if let Err(error) = &decoded {
+                    results[i] = Some(Err(error.clone().into()));
                 }
                 if results[i].is_some() {
                     let task = tasks[i].take().unwrap();
@@ -978,6 +1008,10 @@ impl GpuHairLinearSolver {
         }
     }
     #[cfg(test)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn solve_resident_active_batch_with_seeds(
         &mut self,
         requests: &[physics::hair::HairContactCoordinateRequest<'_>],
@@ -1007,16 +1041,15 @@ impl GpuHairLinearSolver {
         let mut aliases = Vec::new();
         let mut packed_keys = std::collections::HashMap::<u64, Vec<usize>>::new();
         for (i, r) in requests.iter().enumerate() {
-            if self.joint_resident_operator_reuse {
-                if let Some(output) =
+            if self.joint_resident_operator_reuse
+                && let Some(output) =
                     self.joint_resident_candidates
                         .get(r.columns, r.bounds, r.tolerance)
-                {
-                    outputs[i] = Some(output);
-                    self.joint_result_cache_hits += 1;
-                    profile.cached += 1;
-                    continue;
-                }
+            {
+                outputs[i] = Some(output);
+                self.joint_result_cache_hits += 1;
+                profile.cached += 1;
+                continue;
             }
             let input = if warm {
                 voxy_render::ExperimentalResidentContactInput::new_seeded(
@@ -1204,6 +1237,10 @@ impl GpuHairLinearSolver {
         self.solve_triple_active_batch_attempt(requests, true)
     }
     #[cfg(test)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn solve_triple_active_batch_attempt(
         &mut self,
         requests: &[physics::hair::HairContactCoordinateRequest<'_>],
@@ -1216,7 +1253,7 @@ impl GpuHairLinearSolver {
         profile.factor_cache_bytes = self
             .joint_triple_factors
             .iter()
-            .map(|f| f.retained_bytes())
+            .map(voxy_render::ExperimentalTripleActiveFactors::retained_bytes)
             .sum();
         if requests.is_empty() {
             return Err("empty triple contact batch".into());
@@ -1281,8 +1318,8 @@ impl GpuHairLinearSolver {
                 else {profile.cached_active_hint_owners+=1;}
                 voxy_render::ExperimentalTripleActiveContactInput::new_seeded(r.columns,r.bounds,r.tolerance,hint(i))
             } else {voxy_render::ExperimentalTripleActiveContactInput::new(r.columns,r.bounds,r.tolerance)};
-            if let Err(error)=&packed {
-                if let Some(directory)=std::env::var_os("VOXY_HAIR_TRIPLE_PACKING_FAILURE_DIR") {
+            if let Err(error)=&packed
+                && let Some(directory)=std::env::var_os("VOXY_HAIR_TRIPLE_PACKING_FAILURE_DIR") {
                     // Coordinate-only evidence: original physical loads remain native-owned.
                     // Unique create_new captures preserve earlier failures across retries.
                     static SEQUENCE:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
@@ -1299,7 +1336,6 @@ impl GpuHairLinearSolver {
                     };
                     if let Err(error)=write() {eprintln!("TRIPLE PACKING FAILURE CAPTURE ERROR {error}");}
                 }
-            }
             packed
         }).collect::<Result<Vec<_>,_>>()?;
         let mut output = vec![None; requests.len()];
@@ -1309,17 +1345,17 @@ impl GpuHairLinearSolver {
         let mut keys = std::collections::HashMap::<u64, Vec<usize>>::new();
         for (index, mut input) in inputs.into_iter().enumerate() {
             let request = &requests[index];
-            if self.joint_resident_operator_reuse {
-                if let Some(candidate) = self.joint_resident_candidates.get(
+            if self.joint_resident_operator_reuse
+                && let Some(candidate) = self.joint_resident_candidates.get(
                     request.columns,
                     request.bounds,
                     request.tolerance,
-                ) {
-                    output[index] = Some(candidate);
-                    self.joint_result_cache_hits += 1;
-                    profile.cached += 1;
-                    continue;
-                }
+                )
+            {
+                output[index] = Some(candidate);
+                self.joint_result_cache_hits += 1;
+                profile.cached += 1;
+                continue;
             }
             // Canonicalize retained scratch before full-payload deduplication;
             // otherwise a cached first request cannot match an identical alias.
@@ -1410,7 +1446,10 @@ impl GpuHairLinearSolver {
         let payloads = if let Some(batch) = &batch {
             vec![batch.bytes()]
         } else {
-            inputs.iter().map(|input| input.bytes()).collect()
+            inputs
+                .iter()
+                .map(voxy_render::ExperimentalTripleActiveContactInput::bytes)
+                .collect()
         };
         profile.complete_workspace_payload_bytes = payloads.iter().map(|p| p.len() as u64).sum();
         let timestamp_enabled =
@@ -1458,7 +1497,10 @@ impl GpuHairLinearSolver {
         let mut snapshots = Vec::new();
         let mut readback_bytes = 0;
         for (i, job) in jobs.iter().enumerate() {
-            let workgroups = batch.as_ref().map_or([1, 1, 1], |b| b.workgroups());
+            let workgroups = batch.as_ref().map_or(
+                [1, 1, 1],
+                voxy_render::ExperimentalTripleActiveContactBatch::workgroups,
+            );
             if let Some(queries) = &timestamp_queries {
                 job.encode_step_with_timestamps(
                     &mut encoder,
@@ -1512,7 +1554,7 @@ impl GpuHairLinearSolver {
         let submission = self.queue.submit([encoder.finish()]);
         let mut reads = snapshots
             .into_iter()
-            .map(|snapshot| snapshot.begin_read())
+            .map(voxy_render::ComputeDispatch::begin_read)
             .collect::<Vec<_>>();
         self.joint_equality_dispatches += jobs.len();
         self.joint_equality_submissions += 1;
@@ -1534,7 +1576,7 @@ impl GpuHairLinearSolver {
         let operator_bytes = if let Some(batch) = &batch {
             batch.operator_readbacks(&readbacks[0], compact_readback)?
         } else {
-            readbacks.iter().map(|b| b.as_slice()).collect()
+            readbacks.iter().map(std::vec::Vec::as_slice).collect()
         };
         let mut decoded = Vec::new();
         let mut factors_to_commit = Vec::new();
@@ -1543,9 +1585,9 @@ impl GpuHairLinearSolver {
             missing.iter().zip(operator_bytes).enumerate()
         {
             let decoded_candidate = if compact_readback {
-                input.candidate_from_compact_readback(&bytes)
+                input.candidate_from_compact_readback(bytes)
             } else {
-                input.candidate(&bytes)
+                input.candidate(bytes)
             };
             let candidate = match decoded_candidate {
                 Ok(candidate) => candidate,
@@ -1642,18 +1684,18 @@ impl GpuHairLinearSolver {
             }
             if factor_reuse {
                 if completed_factors && compact_readback {
-                    if let Ok(factors) = input.parallel_factors_from_compact_readback(&bytes) {
+                    if let Ok(factors) = input.parallel_factors_from_compact_readback(bytes) {
                         factors_to_commit.push(factors);
-                    } else if let Ok(plan) = input.completed_factor_readback_plan(&bytes) {
+                    } else if let Ok(plan) = input.completed_factor_readback_plan(bytes) {
                         factor_plans.push((operator_index, plan));
                     }
                 } else {
                     let factors = if completed_factors {
-                        input.completed_parallel_factors(&bytes)
+                        input.completed_parallel_factors(bytes)
                     } else if compact_readback {
-                        input.parallel_factors_from_compact_readback(&bytes)
+                        input.parallel_factors_from_compact_readback(bytes)
                     } else {
-                        input.parallel_factors(&bytes)
+                        input.parallel_factors(bytes)
                     };
                     if let Ok(factors) = factors {
                         factors_to_commit.push(factors);
@@ -1709,7 +1751,7 @@ impl GpuHairLinearSolver {
             profile.factor_readback_submissions = 1;
             let mut reads = snapshots
                 .into_iter()
-                .map(|s| s.begin_read())
+                .map(voxy_render::ComputeDispatch::begin_read)
                 .collect::<Vec<_>>();
             self.device.poll(wgpu::PollType::Wait {
                 submission_index: Some(submission),
@@ -1798,7 +1840,7 @@ impl GpuHairLinearSolver {
                 || self
                     .joint_triple_factors
                     .iter()
-                    .map(|f| f.retained_bytes())
+                    .map(voxy_render::ExperimentalTripleActiveFactors::retained_bytes)
                     .sum::<usize>()
                     + size
                     > 16 * 1024 * 1024
@@ -1811,7 +1853,7 @@ impl GpuHairLinearSolver {
         profile.factor_cache_bytes = self
             .joint_triple_factors
             .iter()
-            .map(|f| f.retained_bytes())
+            .map(voxy_render::ExperimentalTripleActiveFactors::retained_bytes)
             .sum();
         // Publish cache entries only after the complete missing batch decodes.
         for (index, candidate) in decoded {
@@ -1839,16 +1881,34 @@ impl GpuHairLinearSolver {
         &mut self,
         requests: &[physics::hair::HairContactCoordinateRequest<'_>],
     ) -> Result<Option<Vec<(Vec<f64>, Vec<f64>)>>, Box<dyn std::error::Error>> {
+        Ok(self
+            .solve_joint_candidates_checked(requests, false)?
+            .and_then(|values| values.into_iter().collect()))
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
+    pub(super) fn solve_joint_candidates_checked(
+        &mut self,
+        requests: &[physics::hair::HairContactCoordinateRequest<'_>],
+        keep_siblings: bool,
+    ) -> Result<Option<Vec<Option<(Vec<f64>, Vec<f64>)>>>, Box<dyn std::error::Error>> {
         if !self.joint_contact_qr {
             return Ok(None);
         }
         #[cfg(test)]
         if self.joint_triple_active_program.is_some() {
-            return self.solve_triple_active_batch(requests).map(Some);
+            return self
+                .solve_triple_active_batch(requests)
+                .map(|values| Some(values.into_iter().map(Some).collect()));
         }
         #[cfg(test)]
         if self.joint_resident_active_program.is_some() {
-            return self.solve_resident_active_batch(requests).map(Some);
+            return self
+                .solve_resident_active_batch(requests)
+                .map(|values| Some(values.into_iter().map(Some).collect()));
         }
 
         if self.joint_programs.is_none() {
@@ -1872,8 +1932,7 @@ impl GpuHairLinearSolver {
         #[cfg(test)]
         let refinement_limit = std::env::var("VOXY_HAIR_JOINT_REFINEMENT_LIMIT")
             .ok()
-            .map(|v| v.parse::<usize>().unwrap())
-            .unwrap_or(8);
+            .map_or(8, |v| v.parse::<usize>().unwrap());
         #[cfg(not(test))]
         let refinement_limit = 8;
         assert!((1..=256).contains(&refinement_limit));
@@ -1911,55 +1970,70 @@ impl GpuHairLinearSolver {
         let mut prefixes: Vec<_> = (0..requests.len()).map(|_| None).collect();
         let mut error = None;
         let mut workspaces = std::mem::take(&mut self.joint_workspaces);
-        let output =
-            HairResponseSystem::solve_contact_coordinate_batch_with_proposals(&requests, |ready| {
-                let mut selected: Vec<_> = ready
-                    .iter()
-                    .map(|r| prefixes[r.operator_index].take())
-                    .collect();
-                let mut stats = EqualityStats::default();
-                let results = run_equality_tasks(
-                    &self.device,
-                    &self.queue,
-                    qr,
-                    solve,
-                    ready,
-                    &mut selected,
-                    &mut workspaces,
-                    options,
-                    &mut stats,
-                );
-                for (r, prefix) in ready.iter().zip(selected) {
-                    prefixes[r.operator_index] = prefix;
-                }
-                self.joint_workspace_creations += stats.workspace_creations;
-                self.joint_workspace_reuses += stats.workspace_reuses;
-                self.joint_equality_dispatches += stats.dispatches;
-                self.joint_equality_submissions += stats.submissions;
-                self.joint_qr_columns_reused += stats.reused;
-                self.joint_release_direction_calls += stats.release;
-                self.joint_early_release_direction_calls += stats.early_release;
-                Some(
-                    results
-                        .into_iter()
-                        .map(|r| match r {
-                            Ok(p) => Some(p),
-                            Err(e) => {
-                                error = Some(e);
-                                None
-                            }
-                        })
-                        .collect(),
-                )
-            });
-        self.joint_workspaces = workspaces;
-        if output.is_none() {
-            if let Some(error) = error {
-                return Err(error);
+        let mut propose = |ready: &[physics::hair::HairContactEqualityRequest<'_>]| {
+            let mut selected: Vec<_> = ready
+                .iter()
+                .map(|r| prefixes[r.operator_index].take())
+                .collect();
+            let mut stats = EqualityStats::default();
+            let results = run_equality_tasks(
+                &self.device,
+                &self.queue,
+                qr,
+                solve,
+                ready,
+                &mut selected,
+                &mut workspaces,
+                options,
+                &mut stats,
+            );
+            for (r, prefix) in ready.iter().zip(selected) {
+                prefixes[r.operator_index] = prefix;
             }
+            self.joint_workspace_creations += stats.workspace_creations;
+            self.joint_workspace_reuses += stats.workspace_reuses;
+            self.joint_equality_dispatches += stats.dispatches;
+            self.joint_equality_submissions += stats.submissions;
+            self.joint_qr_columns_reused += stats.reused;
+            self.joint_release_direction_calls += stats.release;
+            self.joint_early_release_direction_calls += stats.early_release;
+            Some(
+                results
+                    .into_iter()
+                    .map(|r| match r {
+                        Ok(p) => Some(p),
+                        Err(e) => {
+                            error = Some(e);
+                            None
+                        }
+                    })
+                    .collect(),
+            )
+        };
+        let output = if keep_siblings {
+            HairResponseSystem::solve_contact_coordinate_candidates_with_proposals(
+                &requests,
+                &mut propose,
+            )
+        } else {
+            HairResponseSystem::solve_contact_coordinate_batch_with_proposals(
+                &requests,
+                &mut propose,
+            )
+            .map(|values| values.into_iter().map(Some).collect())
+        };
+        self.joint_workspaces = workspaces;
+        if output.is_none()
+            && let Some(error) = error
+        {
+            return Err(error);
         }
         Ok(output)
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub(super) fn solve_joint_seeded_checked(
         &mut self,
         columns: &[Vec<f64>],
@@ -1998,11 +2072,11 @@ impl GpuHairLinearSolver {
         if !self.joint_result_reuse {
             self.joint_result_cache = None;
         }
-        if let Some(cached) = &self.joint_result_cache {
-            if cached.matches(columns, bounds, tolerance, self.joint_support_compaction) {
-                self.joint_result_cache_hits += 1;
-                return Ok(Some(cached.output.clone()));
-            }
+        if let Some(cached) = &self.joint_result_cache
+            && cached.matches(columns, bounds, tolerance, self.joint_support_compaction)
+        {
+            self.joint_result_cache_hits += 1;
+            return Ok(Some(cached.output.clone()));
         }
         if self.joint_programs.is_none() {
             let qr =
@@ -2038,8 +2112,7 @@ impl GpuHairLinearSolver {
         #[cfg(test)]
         let refinement_limit = std::env::var("VOXY_HAIR_JOINT_REFINEMENT_LIMIT")
             .ok()
-            .map(|v| v.parse::<usize>().unwrap())
-            .unwrap_or(8);
+            .map_or(8, |v| v.parse::<usize>().unwrap());
         #[cfg(not(test))]
         let refinement_limit = 8;
         assert!((1..=256).contains(&refinement_limit));
@@ -2153,7 +2226,7 @@ impl GpuHairLinearSolver {
                         "bounds_bits":bounds.iter().map(|v|v.to_bits()).collect::<Vec<_>>(),
                         "seeds_bits":seeds.iter().map(|v|v.to_bits()).collect::<Vec<_>>(),
                         "tolerance_bits":tolerance.to_bits(),"support_compaction":self.joint_support_compaction,
-                        "qr_prefix_reuse":self.joint_qr_prefix_reuse,"release_directions":self.joint_release_directions,"early_release_directions":self.joint_early_release_directions,"reason":error.as_ref().map(|e|e.to_string())});
+                        "qr_prefix_reuse":self.joint_qr_prefix_reuse,"release_directions":self.joint_release_directions,"early_release_directions":self.joint_early_release_directions,"reason":error.as_ref().map(std::string::ToString::to_string)});
                     let _ = serde_json::to_writer(std::io::BufWriter::new(file), &report);
                 }
             }
@@ -2189,21 +2262,48 @@ mod tests {
         for bad in [0, 15, 31] {
             let mut calls = Vec::new();
             let mut errors = Vec::new();
-            let values = isolate_failed_batch(0..32, &mut |range: std::ops::Range<usize>| {
-                calls.push(range.clone());
-                if range.contains(&bad) { Err("rejected") } else { Ok(range.collect::<Vec<_>>()) }
-            }, &mut errors);
-            assert_eq!(calls.len(), 11, "one rejected operator needs one root and two groups per level");
-            assert_eq!(values, (0..32).map(|i| (i != bad).then_some(i)).collect::<Vec<_>>());
+            let values = isolate_failed_batch(
+                0..32,
+                &mut |range: std::ops::Range<usize>| {
+                    calls.push(range.clone());
+                    if range.contains(&bad) {
+                        Err("rejected")
+                    } else {
+                        Ok(range.collect::<Vec<_>>())
+                    }
+                },
+                &mut errors,
+            );
+            assert_eq!(
+                calls.len(),
+                11,
+                "one rejected operator needs one root and two groups per level"
+            );
+            assert_eq!(
+                values,
+                (0..32).map(|i| (i != bad).then_some(i)).collect::<Vec<_>>()
+            );
             assert_eq!(errors, vec![format!("operator {bad}: rejected")]);
         }
         let mut errors = Vec::new();
-        let values = isolate_failed_batch(0..4, &mut |range: std::ops::Range<usize>| -> Result<Vec<usize>, &'static str> {
-            if range.len() > 1 { Ok(Vec::new()) } else { Ok(range.collect()) }
-        }, &mut errors);
+        let values = isolate_failed_batch(
+            0..4,
+            &mut |range: std::ops::Range<usize>| -> Result<Vec<usize>, &'static str> {
+                if range.len() > 1 {
+                    Ok(Vec::new())
+                } else {
+                    Ok(range.collect())
+                }
+            },
+            &mut errors,
+        );
         assert_eq!(values, vec![Some(0), Some(1), Some(2), Some(3)]);
         assert!(errors.is_empty());
-        let values = isolate_failed_batch(0..3, &mut |_| -> Result<Vec<usize>, &'static str> { Err("failed") }, &mut errors);
+        let values = isolate_failed_batch(
+            0..3,
+            &mut |_| -> Result<Vec<usize>, &'static str> { Err("failed") },
+            &mut errors,
+        );
         assert_eq!(values, vec![None, None, None]);
         assert_eq!(errors.len(), 3);
     }
@@ -2378,8 +2478,10 @@ mod tests {
         let budget = voxy_render::ComputeMemoryBudget::configure(&device, 16 * mib).unwrap();
         let program =
             pollster::block_on(ComputeProgram::new(&device, JOINT_CONTACT_QR_SHADER)).unwrap();
-        let mut pool = EqualityWorkspacePool::default();
-        pool.prefer_large_completed = true;
+        let mut pool = EqualityWorkspacePool {
+            prefer_large_completed: true,
+            ..EqualityWorkspacePool::default()
+        };
         for size in [4 * mib, 6 * mib] {
             let bytes = vec![0; size as usize];
             let job = pool.acquire(&device, &queue, &program, &bytes).unwrap();
@@ -2438,8 +2540,10 @@ mod tests {
         assert_eq!(budget.stats().allocated_bytes, 0);
         // A 3 MiB incoming job cannot coexist with retained 6 MiB even
         // after removing 1 MiB. An unsuccessful admission must preserve both.
-        let mut pool = EqualityWorkspacePool::default();
-        pool.prefer_large_completed = true;
+        let mut pool = EqualityWorkspacePool {
+            prefer_large_completed: true,
+            ..EqualityWorkspacePool::default()
+        };
         for size in [6 * mib, mib, 3 * mib] {
             let job = program
                 .create_job(&device, &vec![0; size as usize])
@@ -2465,6 +2569,10 @@ mod tests {
     }
     #[test]
     #[ignore = "requires GPU; strict storage budget, oversized backing and explicit retirement"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn gpu_workspace_reuses_larger_storage_and_preserves_budget_after_rejection() {
         let instance = voxy_render::GraphicsOptions::default().create_instance();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
@@ -2481,8 +2589,10 @@ mod tests {
         let qr = pollster::block_on(ComputeProgram::new(&device, JOINT_CONTACT_QR_SHADER)).unwrap();
         let solve = pollster::block_on(ComputeProgram::new(&device, JOINT_CONTACT_EQUALITY_SHADER))
             .unwrap();
-        let mut pool = EqualityWorkspacePool::default();
-        pool.geometric_growth = true;
+        let mut pool = EqualityWorkspacePool {
+            geometric_growth: true,
+            ..EqualityWorkspacePool::default()
+        };
         for full_readback in [true, false] {
             let options = EqualityOptions {
                 resident_columns: false,
@@ -2581,6 +2691,10 @@ mod tests {
     }
     #[test]
     #[ignore = "requires GPU; reused equality storage must reset the full operator"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn gpu_equality_workspace_resets_changed_columns_bounds_and_rejected_input() {
         let instance = voxy_render::GraphicsOptions::default().create_instance();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
@@ -2720,6 +2834,10 @@ mod tests {
             "GPU EQUALITY WORKSPACE changed_operators=24 exact_full_storage=true creations=1 reuses=23 equal_size_different_layouts=true invalid_input_preserves_pool=true scoped_memory_released=true quarantine=0"
         );
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn profile_captured_equality_passes(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -2998,7 +3116,77 @@ mod tests {
         }
     }
     #[test]
+    #[ignore = "requires real GPU to compare full and tail-only equality refinement readbacks"]
+    fn gpu_equality_refinement_tail_matches_full_snapshot() {
+        let instance = voxy_render::GraphicsOptions::default().create_instance();
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        assert_ne!(adapter.get_info().device_type, wgpu::DeviceType::Cpu);
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let qr = pollster::block_on(ComputeProgram::new(&device, JOINT_CONTACT_QR_SHADER)).unwrap();
+        let solve = pollster::block_on(ComputeProgram::new(&device, JOINT_CONTACT_EQUALITY_SHADER))
+            .unwrap();
+        let columns = [vec![1.3, 0.7, 0.2], vec![0.2, 1.1, 0.8]];
+        let request = physics::hair::HairContactEqualityRequest {
+            operator_index: 0,
+            columns: &columns,
+            bounds: &[1.7, 2.4],
+            tolerance: 1e-14,
+        };
+        let run = |full_refinement_readback| {
+            let mut stats = EqualityStats::default();
+            let result = run_equality_tasks(
+                &device,
+                &queue,
+                &qr,
+                &solve,
+                std::slice::from_ref(&request),
+                &mut [None],
+                &mut EqualityWorkspacePool::default(),
+                EqualityOptions {
+                    resident_columns: false,
+                    compact: true,
+                    prefix_reuse: true,
+                    release: false,
+                    early_release: false,
+                    full_refinement_readback,
+                    separate_qr_passes: false,
+                    refinement_limit: 8,
+                    refinement_trace: false,
+                    stage_profile: false,
+                },
+                &mut stats,
+            )
+            .pop()
+            .unwrap()
+            .unwrap();
+            let physics::hair::HairContactEqualityProposal::Solution(coordinates, reactions) =
+                result
+            else {
+                panic!("expected equality solution");
+            };
+            assert!(
+                stats.submissions > 1,
+                "fixture must refine after initial readback"
+            );
+            (
+                coordinates
+                    .into_iter()
+                    .map(f64::to_bits)
+                    .collect::<Vec<_>>(),
+                reactions.into_iter().map(f64::to_bits).collect::<Vec<_>>(),
+                stats.submissions,
+            )
+        };
+        assert_eq!(run(true), run(false));
+    }
+
+    #[test]
     #[ignore = "requires actual GPU; bounded staging across many independent owners"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn gpu_equality_batch_splits_readback_capacity_without_changing_results() {
         let columns = vec![vec![1., 0.], vec![0., 1.]];
         let bounds = [1., 2.];
@@ -3116,6 +3304,10 @@ mod tests {
     }
     #[test]
     #[ignore = "requires actual GPU physical island batching"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn gpu_independent_physical_islands_batch_without_state_drift() {
         use physics::hair::{HairMaterial, HairRod, HairSystem, RootPose, TriangleMesh};
         let instance = voxy_render::GraphicsOptions::default().create_instance();
@@ -3420,7 +3612,11 @@ mod tests {
     fn original_support_products_match_dense_cancellation_and_tiny_terms() {
         let column = [0., 1e16, -0., 1., -1e16, f64::from_bits(1), 1e-300];
         let values = [1., 1., -1., 1., 1., 1e300, 1e200];
-        let ids = original_support(&column);
+        let ids = original_support(&column, 0..column.len());
+        assert_eq!(
+            original_support(&column, [1, 2, 3, 4, 5, 6].into_iter()),
+            ids,
+        );
         assert_eq!(ids, vec![1, 3, 4, 5, 6]);
         assert_eq!(
             original_products(column.iter().copied().zip(values)).to_bits(),
@@ -3450,7 +3646,7 @@ mod tests {
                     });
                 }
             }
-            let ids = original_support(&column);
+            let ids = original_support(&column, 0..column.len());
             for absolute in [false, true] {
                 let product = |a: f64, b: f64| if absolute { (a.abs(), b.abs()) } else { (a, b) };
                 let dense =
@@ -3565,7 +3761,7 @@ mod tests {
                 gpu.joint_equality_submissions - before,
                 expected_submissions
             );
-            if std::ptr::eq(targets, &bounds) {
+            if std::ptr::eq(targets, &raw const bounds) {
                 let bits = responses
                     .iter()
                     .flatten()
@@ -3618,6 +3814,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires actual GPU and original VQC1 systems; triple candidate original physical admission"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn gpu_triple_active_admits_captured_original_physics() {
         let (requests, bounds, tolerance, rows, width, systems) =
             captured_original_physical_fixture();
@@ -3874,6 +4074,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires actual GPU; triple batch complete preflight and atomic decode"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn gpu_triple_batch_preflight_and_complete_decode() {
         let instance = voxy_render::GraphicsOptions::default().create_instance();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
@@ -4287,6 +4491,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires GPU, original VQC1 fixture and completed/warm/parallel factor flags"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn gpu_triple_completed_cache_original_physical_sequence() {
         for flag in [
             "VOXY_HAIR_TRIPLE_COMPLETED_FACTORS",
@@ -4302,8 +4510,7 @@ mod tests {
         }
         let steps = std::env::var("VOXY_HAIR_TRIPLE_SEQUENCE_STEPS")
             .ok()
-            .map(|s| s.parse::<usize>().unwrap())
-            .unwrap_or(32);
+            .map_or(32, |s| s.parse::<usize>().unwrap());
         assert!((16..=256).contains(&steps));
         let (requests, bounds, tolerance, rows, width, systems) =
             captured_original_physical_fixture();
@@ -4471,124 +4678,369 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires real GPU and VOXY_HAIR_QR_INPUT_FIXTURE with original VQC1 inputs"]
+    fn gpu_coupled_batch_admits_captured_original_physics() {
+        let (requests, bounds, tolerance, rows, width, _) = captured_original_physical_fixture();
+        let instance = voxy_render::GraphicsOptions::default().create_instance();
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        assert_ne!(adapter.get_info().device_type, wgpu::DeviceType::Cpu);
+        let (device, queue) = pollster::block_on(
+            adapter.request_device(&super::super::qualification_device_descriptor(&adapter)),
+        )
+        .unwrap();
+        let mut gpu =
+            pollster::block_on(GpuHairLinearSolver::new_coupled(&device, &queue)).unwrap();
+        gpu.joint_full_refinement_readback =
+            std::env::var("VOXY_HAIR_JOINT_TAIL_READBACK").as_deref() != Ok("1");
+        assert!(gpu.joint_contact_coordinate_batches_enabled());
+        let (responses, reactions, accelerated) =
+            HairResponseSystem::solve_joint_load_inequalities_accelerated(
+                &requests,
+                &bounds,
+                tolerance,
+                |columns, bounds, tolerance| {
+                    gpu.solve_joint_coordinates_batch(&[
+                        physics::hair::HairContactCoordinateRequest {
+                            columns,
+                            bounds,
+                            tolerance,
+                            seeds: &[],
+                        },
+                    ])?
+                    .pop()
+                },
+            )
+            .unwrap();
+        assert!(
+            accelerated,
+            "coupled GPU batch rejected {rows}×{width}: {:?}",
+            gpu.last_error
+        );
+        HairResponseSystem::validate_joint_solution(
+            &requests, &bounds, &responses, &reactions, tolerance,
+        )
+        .unwrap();
+        assert!(gpu.joint_equality_submissions > 0);
+    }
+
+    #[test]
+    #[ignore = "requires real GPU, original VQC1 and selective five-component fallback"]
+    fn gpu_five_fallback_admits_original_physical_operator() {
+        let (requests, bounds, tolerance, _, _, _) = captured_original_physical_fixture();
+        let instance = voxy_render::GraphicsOptions::default().create_instance();
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        assert_ne!(adapter.get_info().device_type, wgpu::DeviceType::Cpu);
+        let (device, queue) = pollster::block_on(
+            adapter.request_device(&super::super::qualification_device_descriptor(&adapter)),
+        )
+        .unwrap();
+        let mut gpu =
+            pollster::block_on(GpuHairLinearSolver::new_coupled(&device, &queue)).unwrap();
+        assert!(!gpu.joint_contact_expanded_enabled());
+        assert!(gpu.joint_contact_expanded_fallback_enabled());
+        let (responses, reactions, used) =
+            HairResponseSystem::solve_joint_load_inequalities_expanded(
+                &requests, &bounds, tolerance, &mut gpu,
+            )
+            .unwrap();
+        assert!(used);
+        assert!(gpu.joint_programs.is_some());
+        assert!(gpu.joint_five_programs.is_some());
+        HairResponseSystem::validate_joint_solution(
+            &requests, &bounds, &responses, &reactions, tolerance,
+        )
+        .unwrap();
+    }
+
+    #[test]
     #[ignore = "requires real GPU, original VQC1 physical fixture and five-component opt-in"]
     fn gpu_five_original_physical_projection() {
-        assert_eq!(std::env::var("VOXY_HAIR_FIVE_CONTACT").as_deref(),Ok("1"));
-        let (requests,bounds,tolerance,rows,_,_)=captured_original_physical_fixture();
-        let instance=voxy_render::GraphicsOptions::default().create_instance();
-        let adapter=pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-        assert_ne!(adapter.get_info().device_type,wgpu::DeviceType::Cpu);
-        let(device,queue)=pollster::block_on(adapter.request_device(&super::super::qualification_device_descriptor(&adapter))).unwrap();
-        let mut gpu=pollster::block_on(GpuHairLinearSolver::new(&device,&queue)).unwrap();gpu.joint_contact_qr=true;
-        let(responses,reactions,used)=HairResponseSystem::solve_joint_load_inequalities_expanded(&requests,&bounds,tolerance,&mut gpu).unwrap();
-        HairResponseSystem::validate_joint_solution(&requests,&bounds,&responses,&reactions,tolerance).unwrap();
-        assert!(used,"five-component GPU rejected: {:?}",gpu.last_error);assert!(gpu.last_error.is_none());assert!(gpu.joint_five_programs.is_some());assert!(gpu.joint_equality_submissions>0);assert!(gpu.joint_equality_dispatches>0);
-        let mut columns=vec![Vec::new();rows];
-        for request in &requests {for(column,values) in columns.iter_mut().zip(request.whiten_loads_expanded().unwrap()){column.extend(values);}}
-        let good=physics::hair::HairExpandedCoordinateRequest{columns:&columns,bounds:&bounds,tolerance};
-        let bad=physics::hair::HairExpandedCoordinateRequest{columns:&columns,bounds:&bounds,tolerance:-1.};
-        let candidates=gpu.solve_joint_expanded_candidates(&[good,bad,physics::hair::HairExpandedCoordinateRequest{columns:&columns,bounds:&bounds,tolerance}]).unwrap();
-        assert_eq!(candidates.len(),3);assert!(candidates[0].is_some());assert!(candidates[1].is_none());assert!(candidates[2].is_some());
+        assert_eq!(std::env::var("VOXY_HAIR_FIVE_CONTACT").as_deref(), Ok("1"));
+        let (requests, bounds, tolerance, rows, _, _) = captured_original_physical_fixture();
+        let instance = voxy_render::GraphicsOptions::default().create_instance();
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        assert_ne!(adapter.get_info().device_type, wgpu::DeviceType::Cpu);
+        let (device, queue) = pollster::block_on(
+            adapter.request_device(&super::super::qualification_device_descriptor(&adapter)),
+        )
+        .unwrap();
+        let mut gpu = pollster::block_on(GpuHairLinearSolver::new(&device, &queue)).unwrap();
+        gpu.joint_contact_qr = true;
+        let (responses, reactions, used) =
+            HairResponseSystem::solve_joint_load_inequalities_expanded(
+                &requests, &bounds, tolerance, &mut gpu,
+            )
+            .unwrap();
+        HairResponseSystem::validate_joint_solution(
+            &requests, &bounds, &responses, &reactions, tolerance,
+        )
+        .unwrap();
+        assert!(used, "five-component GPU rejected: {:?}", gpu.last_error);
+        assert!(gpu.last_error.is_none());
+        assert!(gpu.joint_five_programs.is_some());
+        assert!(gpu.joint_equality_submissions > 0);
+        assert!(gpu.joint_equality_dispatches > 0);
+        let mut columns = vec![Vec::new(); rows];
+        for request in &requests {
+            for (column, values) in columns
+                .iter_mut()
+                .zip(request.whiten_loads_expanded().unwrap())
+            {
+                column.extend(values);
+            }
+        }
+        let good = physics::hair::HairExpandedCoordinateRequest {
+            columns: &columns,
+            bounds: &bounds,
+            tolerance,
+        };
+        let bad = physics::hair::HairExpandedCoordinateRequest {
+            columns: &columns,
+            bounds: &bounds,
+            tolerance: -1.,
+        };
+        let candidates = gpu
+            .solve_joint_expanded_candidates(&[
+                good,
+                bad,
+                physics::hair::HairExpandedCoordinateRequest {
+                    columns: &columns,
+                    bounds: &bounds,
+                    tolerance,
+                },
+            ])
+            .unwrap();
+        assert_eq!(candidates.len(), 3);
+        assert!(candidates[0].is_some());
+        assert!(candidates[1].is_none());
+        assert!(candidates[2].is_some());
         assert!(gpu.last_error.as_ref().unwrap().contains("five operator 1"));
-        eprintln!("FIVE INTEGRATED ORIGINAL rows={rows} admitted=true mixed_candidate_isolation=true qr_submissions={} qr_dispatches={}",gpu.joint_equality_submissions,gpu.joint_equality_dispatches);
+        eprintln!(
+            "FIVE INTEGRATED ORIGINAL rows={rows} admitted=true mixed_candidate_isolation=true qr_submissions={} qr_dispatches={}",
+            gpu.joint_equality_submissions, gpu.joint_equality_dispatches
+        );
     }
 
     #[test]
     #[ignore = "requires real GPU, VQC1 physical fixture and expanded contact opt-in"]
     fn gpu_expanded_original_physical_sequence() {
-        assert_eq!(std::env::var("VOXY_HAIR_EXPANDED_CONTACT").as_deref(),Ok("1"));
-        let (requests,bounds,tolerance,rows,_,_)=captured_original_physical_fixture();
-        let instance=voxy_render::GraphicsOptions::default().create_instance();
-        let adapter=pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-        assert_ne!(adapter.get_info().device_type,wgpu::DeviceType::Cpu);
-        let (device,queue)=pollster::block_on(adapter.request_device(&super::super::qualification_device_descriptor(&adapter))).unwrap();
-        let mut gpu=pollster::block_on(GpuHairLinearSolver::new(&device,&queue)).unwrap();
-        gpu.joint_contact_qr=true;
+        assert_eq!(
+            std::env::var("VOXY_HAIR_EXPANDED_CONTACT").as_deref(),
+            Ok("1")
+        );
+        let (requests, bounds, tolerance, rows, _, _) = captured_original_physical_fixture();
+        let instance = voxy_render::GraphicsOptions::default().create_instance();
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        assert_ne!(adapter.get_info().device_type, wgpu::DeviceType::Cpu);
+        let (device, queue) = pollster::block_on(
+            adapter.request_device(&super::super::qualification_device_descriptor(&adapter)),
+        )
+        .unwrap();
+        let mut gpu = pollster::block_on(GpuHairLinearSolver::new(&device, &queue)).unwrap();
+        gpu.joint_contact_qr = true;
         for step in 0..=32 {
-            let phase=if step==0 {0.} else {((step*7)%31) as f64/30.-0.5};
-            let current=bounds.iter().map(|b|b*(1.+phase*2e-6)).collect::<Vec<_>>();
-            let (responses,reactions,used)=HairResponseSystem::solve_joint_load_inequalities_expanded(&requests,&current,tolerance,&mut gpu).unwrap();
-            HairResponseSystem::validate_joint_solution(&requests,&current,&responses,&reactions,tolerance).unwrap();
-            assert!(used,"expanded GPU rejected rows={rows} step={step} error={:?}",gpu.last_error);
+            let phase = if step == 0 {
+                0.
+            } else {
+                ((step * 7) % 31) as f64 / 30. - 0.5
+            };
+            let current = bounds
+                .iter()
+                .map(|b| b * (1. + phase * 2e-6))
+                .collect::<Vec<_>>();
+            let (responses, reactions, used) =
+                HairResponseSystem::solve_joint_load_inequalities_expanded(
+                    &requests, &current, tolerance, &mut gpu,
+                )
+                .unwrap();
+            HairResponseSystem::validate_joint_solution(
+                &requests, &current, &responses, &reactions, tolerance,
+            )
+            .unwrap();
+            assert!(
+                used,
+                "expanded GPU rejected rows={rows} step={step} error={:?}",
+                gpu.last_error
+            );
             eprintln!("EXPANDED ORIGINAL PHYSICAL rows={rows} step={step} admitted=true");
         }
-        if std::env::var("VOXY_HAIR_EXPANDED_FACTOR_REUSE").as_deref()==Ok("1") {assert!(gpu.joint_expanded_factor_reuses>0,"qualification never exercised factor reuse");}
-        eprintln!("EXPANDED FACTOR REUSES {}",gpu.joint_expanded_factor_reuses);
+        if std::env::var("VOXY_HAIR_EXPANDED_FACTOR_REUSE").as_deref() == Ok("1") {
+            assert!(
+                gpu.joint_expanded_factor_reuses > 0,
+                "qualification never exercised factor reuse"
+            );
+        }
+        eprintln!(
+            "EXPANDED FACTOR REUSES {}",
+            gpu.joint_expanded_factor_reuses
+        );
     }
 
     #[test]
     fn expanded_result_key_preserves_low_parts_bounds_and_zero_positions() {
-        use physics::hair::{HairResponseCoefficient as C,HairExpandedCoordinateRequest as R};
-        let mut columns=vec![vec![C::from_parts([1.,2f64.powi(-60)]).unwrap(),C::from_f64(0.).unwrap()]];
-        let key=|c:&[Vec<C>],b:&[f64]|ExpandedCandidateCache::key(&R{columns:c,bounds:b,tolerance:1e-14});
-        let original=key(&columns,&[1.]);
-        assert_eq!(original,key(&columns,&[1.]));
-        assert_ne!(original,key(&columns,&[2.]));
-        columns[0][0]=C::from_parts([1.,2f64.powi(-61)]).unwrap();assert_ne!(original,key(&columns,&[1.]));
-        columns[0].swap(0,1);assert_ne!(original,key(&columns,&[1.]));
+        use physics::hair::{HairExpandedCoordinateRequest as R, HairResponseCoefficient as C};
+        let mut columns = vec![vec![
+            C::from_parts([1., 2f64.powi(-60)]).unwrap(),
+            C::from_f64(0.).unwrap(),
+        ]];
+        let key = |c: &[Vec<C>], b: &[f64]| {
+            ExpandedCandidateCache::key(&R {
+                columns: c,
+                bounds: b,
+                tolerance: 1e-14,
+            })
+        };
+        let original = key(&columns, &[1.]);
+        assert_eq!(original, key(&columns, &[1.]));
+        assert_ne!(original, key(&columns, &[2.]));
+        columns[0][0] = C::from_parts([1., 2f64.powi(-61)]).unwrap();
+        assert_ne!(original, key(&columns, &[1.]));
+        columns[0].swap(0, 1);
+        assert_ne!(original, key(&columns, &[1.]));
     }
 
     #[test]
     #[ignore = "real GPU: exact-zero support must retain low-only coordinates and restore original indexing"]
     fn gpu_expanded_sparse_support_retains_low_parts() {
-        use physics::hair::{HairResponseCoefficient as C, HairExpandedCoordinateRequest};
-        let instance=voxy_render::GraphicsOptions::default().create_instance();
-        let adapter=pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-        assert_ne!(adapter.get_info().device_type,wgpu::DeviceType::Cpu);
-        let (device,queue)=pollster::block_on(adapter.request_device(&Default::default())).unwrap();
-        let mut gpu=pollster::block_on(GpuHairLinearSolver::new(&device,&queue)).unwrap();
-        let zero=C::from_f64(0.).unwrap();
-        let dense=vec![vec![C::from_parts([1.,2f64.powi(-60)]).unwrap(),C::from_f64(2f64.powi(-30)).unwrap()]];
-        let mut sparse=vec![vec![zero;16384]];
-        sparse[0][123]=dense[0][0];sparse[0][16000]=dense[0][1];
-        let bounds=[1.];
-        let result=gpu.solve_joint_expanded_checked(&[
-            HairExpandedCoordinateRequest{columns:&dense,bounds:&bounds,tolerance:1e-14},
-            HairExpandedCoordinateRequest{columns:&sparse,bounds:&bounds,tolerance:1e-14},
-        ]).unwrap();
-        assert_eq!(result[0].0[0],result[1].0[123]);
-        assert_eq!(result[0].0[1],result[1].0[16000]);
-        assert_eq!(result[0].1,result[1].1);
-        assert_ne!(result[0].0[0].parts()[1],0.,"low component was rounded away");
-        assert_ne!(result[1].0[16000],zero);
-        for (i,value) in result[1].0.iter().enumerate() {if i!=123 && i!=16000 {assert_eq!(*value,zero);}}
-        if std::env::var("VOXY_HAIR_EXPANDED_RESULT_REUSE").as_deref()==Ok("1") {
-            let submissions=gpu.joint_equality_submissions;
-            let repeat=gpu.solve_joint_expanded_checked(&[HairExpandedCoordinateRequest{columns:&sparse,bounds:&bounds,tolerance:1e-14}]).unwrap();
-            assert_eq!(repeat[0],result[1]);assert_eq!(gpu.joint_equality_submissions,submissions);
-            let mut changed=dense.clone();changed[0][0]=C::from_parts([1.,2f64.powi(-61)]).unwrap();
-            let changed_result=gpu.solve_joint_expanded_checked(&[HairExpandedCoordinateRequest{columns:&changed,bounds:&bounds,tolerance:1e-14}]).unwrap();
-            assert_eq!(gpu.joint_equality_submissions,submissions+1,"low part change must submit GPU work");
-            assert_ne!(changed_result[0].0[0],result[0].0[0],"low part change returned stale cached coordinates");
+        use physics::hair::{HairExpandedCoordinateRequest, HairResponseCoefficient as C};
+        let instance = voxy_render::GraphicsOptions::default().create_instance();
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        assert_ne!(adapter.get_info().device_type, wgpu::DeviceType::Cpu);
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let mut gpu = pollster::block_on(GpuHairLinearSolver::new(&device, &queue)).unwrap();
+        let zero = C::from_f64(0.).unwrap();
+        let dense = vec![vec![
+            C::from_parts([1., 2f64.powi(-60)]).unwrap(),
+            C::from_f64(2f64.powi(-30)).unwrap(),
+        ]];
+        let mut sparse = vec![vec![zero; 16384]];
+        sparse[0][123] = dense[0][0];
+        sparse[0][16000] = dense[0][1];
+        let bounds = [1.];
+        let result = gpu
+            .solve_joint_expanded_checked(&[
+                HairExpandedCoordinateRequest {
+                    columns: &dense,
+                    bounds: &bounds,
+                    tolerance: 1e-14,
+                },
+                HairExpandedCoordinateRequest {
+                    columns: &sparse,
+                    bounds: &bounds,
+                    tolerance: 1e-14,
+                },
+            ])
+            .unwrap();
+        assert_eq!(result[0].0[0], result[1].0[123]);
+        assert_eq!(result[0].0[1], result[1].0[16000]);
+        assert_eq!(result[0].1, result[1].1);
+        assert_ne!(
+            result[0].0[0].parts()[1],
+            0.,
+            "low component was rounded away"
+        );
+        assert_ne!(result[1].0[16000], zero);
+        for (i, value) in result[1].0.iter().enumerate() {
+            if i != 123 && i != 16000 {
+                assert_eq!(*value, zero);
+            }
+        }
+        if std::env::var("VOXY_HAIR_EXPANDED_RESULT_REUSE").as_deref() == Ok("1") {
+            let submissions = gpu.joint_equality_submissions;
+            let repeat = gpu
+                .solve_joint_expanded_checked(&[HairExpandedCoordinateRequest {
+                    columns: &sparse,
+                    bounds: &bounds,
+                    tolerance: 1e-14,
+                }])
+                .unwrap();
+            assert_eq!(repeat[0], result[1]);
+            assert_eq!(gpu.joint_equality_submissions, submissions);
+            let mut changed = dense.clone();
+            changed[0][0] = C::from_parts([1., 2f64.powi(-61)]).unwrap();
+            let changed_result = gpu
+                .solve_joint_expanded_checked(&[HairExpandedCoordinateRequest {
+                    columns: &changed,
+                    bounds: &bounds,
+                    tolerance: 1e-14,
+                }])
+                .unwrap();
+            assert_eq!(
+                gpu.joint_equality_submissions,
+                submissions + 1,
+                "low part change must submit GPU work"
+            );
+            assert_ne!(
+                changed_result[0].0[0], result[0].0[0],
+                "low part change returned stale cached coordinates"
+            );
         }
     }
 
     #[test]
     #[ignore = "real GPU: one rejected independent operator must not discard sibling candidates"]
     fn gpu_expanded_batch_failure_preserves_independent_siblings() {
-        use physics::hair::{HairLinearSolver, HairResponseCoefficient as C, HairExpandedCoordinateRequest as R};
+        use physics::hair::{
+            HairExpandedCoordinateRequest as R, HairLinearSolver, HairResponseCoefficient as C,
+        };
         let instance = voxy_render::GraphicsOptions::default().create_instance();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
         assert_ne!(adapter.get_info().device_type, wgpu::DeviceType::Cpu);
-        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
         let mut gpu = pollster::block_on(GpuHairLinearSolver::new(&device, &queue)).unwrap();
         let good = vec![vec![C::from_parts([1., 2f64.powi(-60)]).unwrap()]];
-        let bad = vec![vec![C::from_f64(1.).unwrap(); 2], vec![C::from_f64(-1.).unwrap(); 2]];
+        let bad = vec![
+            vec![C::from_f64(1.).unwrap(); 2],
+            vec![C::from_f64(-1.).unwrap(); 2],
+        ];
         let bound = [1.];
         let incompatible = [1., 1.];
-        let valid = R { columns: &good, bounds: &bound, tolerance: 1e-14 };
-        let rejected = R { columns: &bad, bounds: &incompatible, tolerance: 1e-14 };
-        let reference = gpu.solve_joint_expanded_checked(std::slice::from_ref(&valid)).unwrap().remove(0);
+        let valid = R {
+            columns: &good,
+            bounds: &bound,
+            tolerance: 1e-14,
+        };
+        let rejected = R {
+            columns: &bad,
+            bounds: &incompatible,
+            tolerance: 1e-14,
+        };
+        let reference = gpu
+            .solve_joint_expanded_checked(std::slice::from_ref(&valid))
+            .unwrap()
+            .remove(0);
         let submissions = gpu.joint_equality_submissions;
-        assert!(gpu.solve_joint_expanded_checked(std::slice::from_ref(&rejected)).is_err());
-        assert!(gpu.joint_equality_submissions > submissions, "rejection must exercise the GPU, not just input validation");
+        assert!(
+            gpu.solve_joint_expanded_checked(std::slice::from_ref(&rejected))
+                .is_err()
+        );
+        assert!(
+            gpu.joint_equality_submissions > submissions,
+            "rejection must exercise the GPU, not just input validation"
+        );
         // Force both successful siblings through this actual mixed dispatch.
         gpu.joint_expanded_candidates.entries.clear();
         gpu.joint_expanded_factors.clear();
         let submissions = gpu.joint_equality_submissions;
         let dispatches = gpu.joint_equality_dispatches;
-        let results = gpu.solve_joint_expanded_candidates(&[valid, rejected, R { columns: &good, bounds: &bound, tolerance: 1e-14 }]).unwrap();
-        assert_eq!(gpu.joint_equality_submissions - submissions, 1, "mixed readback repeated successful GPU work");
+        let results = gpu
+            .solve_joint_expanded_candidates(&[
+                valid,
+                rejected,
+                R {
+                    columns: &good,
+                    bounds: &bound,
+                    tolerance: 1e-14,
+                },
+            ])
+            .unwrap();
+        assert_eq!(
+            gpu.joint_equality_submissions - submissions,
+            1,
+            "mixed readback repeated successful GPU work"
+        );
         assert_eq!(gpu.joint_equality_dispatches - dispatches, 3);
 
         assert_eq!(results.len(), 3);
@@ -4602,22 +5054,59 @@ mod tests {
     #[test]
     #[ignore = "real GPU: a dependent warm active set must retry cold without CPU substitution"]
     fn gpu_expanded_dependent_warm_basis_retries_cold() {
-        assert_eq!(std::env::var("VOXY_HAIR_EXPANDED_CONTACT").as_deref(),Ok("1"));
-        assert_eq!(std::env::var("VOXY_HAIR_EXPANDED_FACTOR_REUSE").as_deref(),Ok("1"));
-        let instance=voxy_render::GraphicsOptions::default().create_instance();
-        let adapter=pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-        assert_ne!(adapter.get_info().device_type,wgpu::DeviceType::Cpu);
-        let (device,queue)=pollster::block_on(adapter.request_device(&Default::default())).unwrap();
-        let mut gpu=pollster::block_on(GpuHairLinearSolver::new(&device,&queue)).unwrap();gpu.joint_contact_qr=true;
-        let mut matrix=vec![0.;12*9];for i in 0..12 {matrix[i*9]=1.;}
-        let mut loads=vec![vec![0.;12];3];loads[0][6]=1.;loads[1][7]=1.;loads[2][6]=1.;loads[2][7]=1.;
-        let requests=[HairResponseSystem {system:physics::hair::HairLinearSystem {band_width:9,matrix,rhs:vec![0.;12],active:6..9},loads}];
-        for bounds in [[1.,1.,0.],[0.,0.,1.]] {
-            let (responses,reactions,used)=HairResponseSystem::solve_joint_load_inequalities_expanded(&requests,&bounds,1e-14,&mut gpu).unwrap();
-            HairResponseSystem::validate_joint_solution(&requests,&bounds,&responses,&reactions,1e-14).unwrap();assert!(used,"{:?}",gpu.last_error);
+        assert_eq!(
+            std::env::var("VOXY_HAIR_EXPANDED_CONTACT").as_deref(),
+            Ok("1")
+        );
+        assert_eq!(
+            std::env::var("VOXY_HAIR_EXPANDED_FACTOR_REUSE").as_deref(),
+            Ok("1")
+        );
+        let instance = voxy_render::GraphicsOptions::default().create_instance();
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        assert_ne!(adapter.get_info().device_type, wgpu::DeviceType::Cpu);
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let mut gpu = pollster::block_on(GpuHairLinearSolver::new(&device, &queue)).unwrap();
+        gpu.joint_contact_qr = true;
+        let mut matrix = vec![0.; 12 * 9];
+        for i in 0..12 {
+            matrix[i * 9] = 1.;
         }
-        assert_eq!(gpu.joint_equality_submissions,3,"expected rejected warm solve followed by cold GPU solve");
-        assert!(gpu.joint_expanded_factors.is_empty(),"rejected warm cache survived cold recovery");
+        let mut loads = vec![vec![0.; 12]; 3];
+        loads[0][6] = 1.;
+        loads[1][7] = 1.;
+        loads[2][6] = 1.;
+        loads[2][7] = 1.;
+        let requests = [HairResponseSystem {
+            system: physics::hair::HairLinearSystem {
+                band_width: 9,
+                matrix,
+                rhs: vec![0.; 12],
+                active: 6..9,
+            },
+            loads,
+        }];
+        for bounds in [[1., 1., 0.], [0., 0., 1.]] {
+            let (responses, reactions, used) =
+                HairResponseSystem::solve_joint_load_inequalities_expanded(
+                    &requests, &bounds, 1e-14, &mut gpu,
+                )
+                .unwrap();
+            HairResponseSystem::validate_joint_solution(
+                &requests, &bounds, &responses, &reactions, 1e-14,
+            )
+            .unwrap();
+            assert!(used, "{:?}", gpu.last_error);
+        }
+        assert_eq!(
+            gpu.joint_equality_submissions, 3,
+            "expected rejected warm solve followed by cold GPU solve"
+        );
+        assert!(
+            gpu.joint_expanded_factors.is_empty(),
+            "rejected warm cache survived cold recovery"
+        );
     }
 
     fn captured_original_physical_fixture()
@@ -4675,6 +5164,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires GPU; exact duplicate operators share one workgroup"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn gpu_resident_batch_deduplicates_exact_inputs_and_preserves_warm_hints() {
         let instance = voxy_render::GraphicsOptions::default().create_instance();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
@@ -4910,6 +5403,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires GPU and full original VQC1 fixture; experimental resident candidate"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn gpu_resident_active_set_admits_original_physical_operator() {
         let (requests, bounds, tolerance, rows, width, systems) =
             captured_original_physical_fixture();
@@ -5446,6 +5943,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires Metal/Vulkan hardware and original VQC1 physical contact fixture"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn gpu_joint_backend_admits_captured_original_physics() {
         let (requests, bounds, tolerance, rows, width, systems) =
             captured_original_physical_fixture();
@@ -6176,7 +6677,9 @@ pub(super) fn isolate_failed_batch<T, E: std::fmt::Display>(
     run: &mut impl FnMut(std::ops::Range<usize>) -> Result<Vec<T>, E>,
     failures: &mut Vec<String>,
 ) -> Vec<Option<T>> {
-    if range.is_empty() { return Vec::new(); }
+    if range.is_empty() {
+        return Vec::new();
+    }
     let error = match run(range.clone()) {
         Ok(values) if values.len() == range.len() => return values.into_iter().map(Some).collect(),
         Ok(_) => "expanded candidate count changed".to_owned(),
@@ -6200,163 +6703,356 @@ pub(super) struct ExpandedCandidateCache {
 }
 impl ExpandedCandidateCache {
     fn key(r: &physics::hair::HairExpandedCoordinateRequest<'_>) -> Vec<u64> {
-        let mut key=vec![r.columns.len() as u64,r.bounds.len() as u64,r.tolerance.to_bits()];
+        let mut key = vec![
+            r.columns.len() as u64,
+            r.bounds.len() as u64,
+            r.tolerance.to_bits(),
+        ];
         for column in r.columns {
             key.push(column.len() as u64);
-            for (i,value) in column.iter().enumerate() {
-                let [hi,lo]=value.parts().map(f64::to_bits);
+            for (i, value) in column.iter().enumerate() {
+                let [hi, lo] = value.parts().map(f64::to_bits);
                 // Only the bit pattern (+0,+0) is implicit; even signed zero
                 // and every low-component bit participate in exact identity.
-                if hi!=0 || lo!=0 {key.extend([i as u64,hi,lo]);}
+                if hi != 0 || lo != 0 {
+                    key.extend([i as u64, hi, lo]);
+                }
             }
             key.push(u64::MAX);
         }
-        key.extend(r.bounds.iter().map(|v|v.to_bits()));key
+        key.extend(r.bounds.iter().map(|v| v.to_bits()));
+        key
     }
-    fn get(&self,key:&[u64])->Option<ExpandedOutput> {
-        self.entries.iter().rev().find(|(old,_)|old==key).map(|(_,value)|value.clone())
+    fn get(&self, key: &[u64]) -> Option<ExpandedOutput> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|(old, _)| old == key)
+            .map(|(_, value)| value.clone())
     }
-    fn insert(&mut self,key:Vec<u64>,value:ExpandedOutput) {
-        let bytes=|k:&Vec<u64>,v:&ExpandedOutput| k.capacity()*8+v.0.capacity()*16+v.1.capacity()*8;
-        if bytes(&key,&value)>16*1024*1024 {return;}
-        if let Some(i)=self.entries.iter().position(|(old,_)|*old==key) {self.entries.remove(i);}
-        self.entries.push((key,value));
-        while self.entries.len()>32 || self.entries.iter().map(|(k,v)|bytes(k,v)).sum::<usize>()>16*1024*1024 {self.entries.remove(0);}
+    fn insert(&mut self, key: Vec<u64>, value: ExpandedOutput) {
+        let bytes = |k: &Vec<u64>, v: &ExpandedOutput| {
+            k.capacity() * 8 + v.0.capacity() * 16 + v.1.capacity() * 8
+        };
+        if bytes(&key, &value) > 16 * 1024 * 1024 {
+            return;
+        }
+        if let Some(i) = self.entries.iter().position(|(old, _)| *old == key) {
+            self.entries.remove(i);
+        }
+        self.entries.push((key, value));
+        while self.entries.len() > 32
+            || self.entries.iter().map(|(k, v)| bytes(k, v)).sum::<usize>() > 16 * 1024 * 1024
+        {
+            self.entries.remove(0);
+        }
     }
 }
 
 impl GpuHairLinearSolver {
     /// Complete expanded requests use a separate checked transport;
     /// legacy result and factor caches cannot alias their discarded low parts.
-    pub(super) fn solve_joint_expanded_checked(&mut self, requests:&[physics::hair::HairExpandedCoordinateRequest<'_>]) -> Result<Vec<(Vec<physics::hair::HairResponseCoefficient>,Vec<f64>)>,Box<dyn std::error::Error>> {
-        self.solve_joint_expanded_partial_checked(requests)?.into_iter().collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    pub(super) fn solve_joint_expanded_checked(
+        &mut self,
+        requests: &[physics::hair::HairExpandedCoordinateRequest<'_>],
+    ) -> Result<
+        Vec<(Vec<physics::hair::HairResponseCoefficient>, Vec<f64>)>,
+        Box<dyn std::error::Error>,
+    > {
+        self.solve_joint_expanded_partial_checked(requests)?
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(Into::into)
     }
-    pub(super) fn solve_joint_expanded_partial_checked(&mut self, requests:&[physics::hair::HairExpandedCoordinateRequest<'_>]) -> Result<ExpandedResults,Box<dyn std::error::Error>> {
-        if std::env::var("VOXY_HAIR_EXPANDED_RESULT_REUSE").as_deref()==Ok("1") {
-            let mut results=Vec::with_capacity(requests.len());
-            let mut pending=Vec::new();let mut keys=Vec::new();
+    pub(super) fn solve_joint_expanded_partial_checked(
+        &mut self,
+        requests: &[physics::hair::HairExpandedCoordinateRequest<'_>],
+    ) -> Result<ExpandedResults, Box<dyn std::error::Error>> {
+        if std::env::var("VOXY_HAIR_EXPANDED_RESULT_REUSE").as_deref() == Ok("1") {
+            let mut results = Vec::with_capacity(requests.len());
+            let mut pending = Vec::new();
+            let mut keys = Vec::new();
             for r in requests {
-                let key=ExpandedCandidateCache::key(r);
-                if let Some(value)=self.joint_expanded_candidates.get(&key) {
-                    self.joint_result_cache_hits+=1;results.push(Some(Ok(value)));
+                let key = ExpandedCandidateCache::key(r);
+                if let Some(value) = self.joint_expanded_candidates.get(&key) {
+                    self.joint_result_cache_hits += 1;
+                    results.push(Some(Ok(value)));
                 } else {
-                    pending.push(physics::hair::HairExpandedCoordinateRequest {columns:r.columns,bounds:r.bounds,tolerance:r.tolerance});
-                    keys.push(key);results.push(None);
+                    pending.push(physics::hair::HairExpandedCoordinateRequest {
+                        columns: r.columns,
+                        bounds: r.bounds,
+                        tolerance: r.tolerance,
+                    });
+                    keys.push(key);
+                    results.push(None);
                 }
             }
             if !pending.is_empty() {
-                let values=self.solve_joint_expanded_uncached(&pending)?;
-                if values.len()!=pending.len() {return Err("expanded candidate batch length changed".into());}
-                let mut values=keys.into_iter().zip(values);
-                for result in &mut results {if result.is_none() {
-                    let (key,value)=values.next().ok_or("expanded candidate missing")?;
-                    if let Ok(candidate)=&value {self.joint_expanded_candidates.insert(key,candidate.clone());} *result=Some(value);
-                }}
+                let values = self.solve_joint_expanded_uncached(&pending)?;
+                if values.len() != pending.len() {
+                    return Err("expanded candidate batch length changed".into());
+                }
+                let mut values = keys.into_iter().zip(values);
+                for result in &mut results {
+                    if result.is_none() {
+                        let (key, value) = values.next().ok_or("expanded candidate missing")?;
+                        if let Ok(candidate) = &value {
+                            self.joint_expanded_candidates
+                                .insert(key, candidate.clone());
+                        }
+                        *result = Some(value);
+                    }
+                }
             }
             // Reused values are GPU candidates only. The caller still executes
             // full physical admission against the current original operator.
-            return results.into_iter().map(|v|v.ok_or_else(||"expanded candidate missing".into())).collect();
+            return results
+                .into_iter()
+                .map(|v| v.ok_or_else(|| "expanded candidate missing".into()))
+                .collect();
         }
         self.solve_joint_expanded_uncached(requests)
     }
-    fn solve_joint_expanded_uncached(&mut self, requests:&[physics::hair::HairExpandedCoordinateRequest<'_>]) -> Result<ExpandedResults,Box<dyn std::error::Error>> {
-        let retry=std::env::var("VOXY_HAIR_EXPANDED_FACTOR_REUSE").as_deref()==Ok("1") && !self.joint_expanded_factors.is_empty();
-        let mut results=match self.solve_joint_expanded_attempt(requests,true) {
-            Err(_) if retry => { self.joint_expanded_factors.clear(); return self.solve_joint_expanded_attempt(requests,false); },
+    fn solve_joint_expanded_uncached(
+        &mut self,
+        requests: &[physics::hair::HairExpandedCoordinateRequest<'_>],
+    ) -> Result<ExpandedResults, Box<dyn std::error::Error>> {
+        let retry = std::env::var("VOXY_HAIR_EXPANDED_FACTOR_REUSE").as_deref() == Ok("1")
+            && !self.joint_expanded_factors.is_empty();
+        let mut results = match self.solve_joint_expanded_attempt(requests, true) {
+            Err(_) if retry => {
+                self.joint_expanded_factors.clear();
+                return self.solve_joint_expanded_attempt(requests, false);
+            }
             result => result?,
         };
         if retry {
-            let failed=results.iter().enumerate().filter_map(|(i,r)|r.is_err().then_some(i)).collect::<Vec<_>>();
+            let failed = results
+                .iter()
+                .enumerate()
+                .filter_map(|(i, r)| r.is_err().then_some(i))
+                .collect::<Vec<_>>();
             if !failed.is_empty() {
                 self.joint_expanded_factors.clear();
-                let pending=failed.iter().map(|&i|physics::hair::HairExpandedCoordinateRequest {columns:requests[i].columns,bounds:requests[i].bounds,tolerance:requests[i].tolerance}).collect::<Vec<_>>();
+                let pending = failed
+                    .iter()
+                    .map(|&i| physics::hair::HairExpandedCoordinateRequest {
+                        columns: requests[i].columns,
+                        bounds: requests[i].bounds,
+                        tolerance: requests[i].tolerance,
+                    })
+                    .collect::<Vec<_>>();
                 // Cold retry only rejected operators; keep every successful readback.
-                match self.solve_joint_expanded_attempt(&pending,false) {
-                    Ok(cold) if cold.len()==failed.len() => {for (i,value) in failed.into_iter().zip(cold) {results[i]=value;}},
+                match self.solve_joint_expanded_attempt(&pending, false) {
+                    Ok(cold) if cold.len() == failed.len() => {
+                        for (i, value) in failed.into_iter().zip(cold) {
+                            results[i] = value;
+                        }
+                    }
                     Ok(_) => return Err("expanded cold candidate count changed".into()),
-                    Err(error) => {for i in failed {results[i]=Err(error.to_string());}},
+                    Err(error) => {
+                        for i in failed {
+                            results[i] = Err(error.to_string());
+                        }
+                    }
                 }
             }
         }
         Ok(results)
     }
-    fn solve_joint_expanded_attempt(&mut self, requests:&[physics::hair::HairExpandedCoordinateRequest<'_>], allow_reuse:bool) -> Result<ExpandedResults,Box<dyn std::error::Error>> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
+    fn solve_joint_expanded_attempt(
+        &mut self,
+        requests: &[physics::hair::HairExpandedCoordinateRequest<'_>],
+        allow_reuse: bool,
+    ) -> Result<ExpandedResults, Box<dyn std::error::Error>> {
         use physics::hair::HairResponseCoefficient;
-        use voxy_render::{ExperimentalTripleActiveContactInput,ExperimentalTripleActiveContactBatch};
-        let reuse=allow_reuse && std::env::var("VOXY_HAIR_EXPANDED_FACTOR_REUSE").as_deref()==Ok("1");
-        let mut reused=0usize;
-        if requests.is_empty() {return Ok(Vec::new());}
+        use voxy_render::{
+            ExperimentalTripleActiveContactBatch, ExperimentalTripleActiveContactInput,
+        };
+        let reuse =
+            allow_reuse && std::env::var("VOXY_HAIR_EXPANDED_FACTOR_REUSE").as_deref() == Ok("1");
+        let mut reused = 0usize;
+        if requests.is_empty() {
+            return Ok(Vec::new());
+        }
         // Remove only coordinates that are exactly zero in every expanded column.
         // Preserve both source components, original order, and the native owner's
         // full-dimensional admission. No threshold or rounded scalar is involved.
-        let supports=requests.iter().map(|r| {
-            let width=r.columns.first().map_or(0,Vec::len);
-            if width==0 || r.columns.iter().any(|c|c.len()!=width) {
-                return Err(voxy_render::JointDotError::Shape);
-            }
-            let mut support=(0..width).filter(|&i|r.columns.iter().any(|c| {
-                let [hi,lo]=c[i].parts(); hi!=0. || lo!=0.
-            })).collect::<Vec<_>>();
-            // Keep a zero coordinate for the codec's nonempty shape contract.
-            if support.is_empty() {support.push(0);}
-            Ok(support)
-        }).collect::<Result<Vec<_>,voxy_render::JointDotError>>()?;
-        let inputs=requests.iter().zip(&supports).map(|(r,support)| {
-            let columns:Vec<Vec<_>>=r.columns.iter().map(|c|support.iter().map(|&i|c[i].parts()).collect()).collect();
-            let mut input=ExperimentalTripleActiveContactInput::new_expanded(&columns,r.bounds,r.tolerance)?;
-            if reuse && self.joint_expanded_factors.iter().rev().any(|f| input.seed_completed_parallel_factors(f).is_ok()) {reused+=1;}
-            Ok::<_,voxy_render::JointDotError>(input)
-        }).collect::<Result<Vec<_>,_>>()?;
-        let batch=ExperimentalTripleActiveContactBatch::new(inputs)?;
+        let supports = requests
+            .iter()
+            .map(|r| {
+                let width = r.columns.first().map_or(0, Vec::len);
+                if width == 0 || r.columns.iter().any(|c| c.len() != width) {
+                    return Err(voxy_render::JointDotError::Shape);
+                }
+                let mut support = (0..width)
+                    .filter(|&i| {
+                        r.columns.iter().any(|c| {
+                            let [hi, lo] = c[i].parts();
+                            hi != 0. || lo != 0.
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                // Keep a zero coordinate for the codec's nonempty shape contract.
+                if support.is_empty() {
+                    support.push(0);
+                }
+                Ok(support)
+            })
+            .collect::<Result<Vec<_>, voxy_render::JointDotError>>()?;
+        let inputs = requests
+            .iter()
+            .zip(&supports)
+            .map(|(r, support)| {
+                let columns: Vec<Vec<_>> = r
+                    .columns
+                    .iter()
+                    .map(|c| support.iter().map(|&i| c[i].parts()).collect())
+                    .collect();
+                let mut input = ExperimentalTripleActiveContactInput::new_expanded(
+                    &columns,
+                    r.bounds,
+                    r.tolerance,
+                )?;
+                if reuse
+                    && self
+                        .joint_expanded_factors
+                        .iter()
+                        .rev()
+                        .any(|f| input.seed_completed_parallel_factors(f).is_ok())
+                {
+                    reused += 1;
+                }
+                Ok::<_, voxy_render::JointDotError>(input)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let batch = ExperimentalTripleActiveContactBatch::new(inputs)?;
         if self.joint_expanded_program.is_none() {
-            self.joint_expanded_program=Some(pollster::block_on(ComputeProgram::new(&self.device,&ExperimentalTripleActiveContactBatch::shader_source()))?);
+            self.joint_expanded_program = Some(pollster::block_on(ComputeProgram::new(
+                &self.device,
+                &ExperimentalTripleActiveContactBatch::shader_source(),
+            ))?);
         }
-        let program=self.joint_expanded_program.as_ref().ok_or("expanded contact program missing")?;
+        let program = self
+            .joint_expanded_program
+            .as_ref()
+            .ok_or("expanded contact program missing")?;
         // Keep larger completed allocations useful for subsequent smaller
         // operators, rather than filling all slots with the earliest tiny jobs.
         // The same 8 MiB / 32-job retention limits and retirement owner apply.
-        self.joint_workspaces.prefer_large_completed=true;
-        let created=self.joint_workspaces.creations;let reused_workspaces=self.joint_workspaces.reuses;
-        let job=self.joint_workspaces.acquire(&self.device,&self.queue,program,batch.bytes())?;
-        self.joint_workspace_creations+=self.joint_workspaces.creations-created;
-        self.joint_workspace_reuses+=self.joint_workspaces.reuses-reused_workspaces;
-        let mut encoder=self.device.create_command_encoder(&Default::default());
-        job.encode_step(&mut encoder,batch.workgroups())?;
+        self.joint_workspaces.prefer_large_completed = true;
+        let created = self.joint_workspaces.creations;
+        let reused_workspaces = self.joint_workspaces.reuses;
+        let job =
+            self.joint_workspaces
+                .acquire(&self.device, &self.queue, program, batch.bytes())?;
+        self.joint_workspace_creations += self.joint_workspaces.creations - created;
+        self.joint_workspace_reuses += self.joint_workspaces.reuses - reused_workspaces;
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        job.encode_step(&mut encoder, batch.workgroups())?;
         // A retained job can be larger than this request. Copy and validate
         // precisely the current complete payload, never stale capacity padding.
-        let snapshot=voxy_render::ComputeDispatch::copy_buffer(&self.device,&mut encoder,job.buffer(),0,batch.bytes().len() as u64)?;
-        let submission=self.queue.submit([encoder.finish()]);
-        self.joint_equality_dispatches+=requests.len(); self.joint_equality_submissions+=1;
-        let mut read=snapshot.begin_read();
-        self.device.poll(wgpu::PollType::Wait {submission_index:Some(submission),timeout:None})?;
-        let bytes=read.try_read()?.ok_or("expanded GPU contact readback incomplete")?;
-        let candidates=batch.expanded_candidate_results(&bytes,false)?;
-        let factors=if reuse {batch.inputs().iter().zip(batch.operator_readbacks(&bytes,false)?).enumerate().filter_map(|(i,(input,bytes))|input.completed_parallel_factors(bytes).ok().map(|f|(i,f))).collect::<Vec<_>>()} else {Vec::new()};
-        fn decode(expansion:voxy_render::ExperimentalTripleExpansion)->Result<Vec<HairResponseCoefficient>, &'static str> {
-            let (words,scales)=expansion.into_parts();
-            words.into_iter().map(|words|HairResponseCoefficient::from_scaled_terms(words.map(|v|f64::from(f32::from_bits(v))),scales)).collect()
+        let snapshot = voxy_render::ComputeDispatch::copy_buffer(
+            &self.device,
+            &mut encoder,
+            job.buffer(),
+            0,
+            batch.bytes().len() as u64,
+        )?;
+        let submission = self.queue.submit([encoder.finish()]);
+        self.joint_equality_dispatches += requests.len();
+        self.joint_equality_submissions += 1;
+        let mut read = snapshot.begin_read();
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: None,
+        })?;
+        let bytes = read
+            .try_read()?
+            .ok_or("expanded GPU contact readback incomplete")?;
+        let candidates = batch.expanded_candidate_results(&bytes, false)?;
+        let factors = if reuse {
+            batch
+                .inputs()
+                .iter()
+                .zip(batch.operator_readbacks(&bytes, false)?)
+                .enumerate()
+                .filter_map(|(i, (input, bytes))| {
+                    input.completed_parallel_factors(bytes).ok().map(|f| (i, f))
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        fn decode(
+            expansion: voxy_render::ExperimentalTripleExpansion,
+        ) -> Result<Vec<HairResponseCoefficient>, &'static str> {
+            let (words, scales) = expansion.into_parts();
+            words
+                .into_iter()
+                .map(|words| {
+                    HairResponseCoefficient::from_scaled_terms(
+                        words.map(|v| f64::from(f32::from_bits(v))),
+                        scales,
+                    )
+                })
+                .collect()
         }
-        let mut output=Vec::with_capacity(candidates.len());
-        for ((candidate,support),request) in candidates.into_iter().zip(&supports).zip(requests) {
-            let value=(|| -> Result<ExpandedOutput, Box<dyn std::error::Error>> {
-            let (coordinates,reactions)=candidate.map_err(|e|e.to_string())?.into_parts();
-            let compact_coordinates=decode(coordinates)?;
-            if compact_coordinates.len()!=support.len() {return Err("expanded support shape changed".into());}
-            let mut coordinates=vec![HairResponseCoefficient::from_f64(0.)?;request.columns[0].len()];
-            for (&index,value) in support.iter().zip(compact_coordinates) {coordinates[index]=value;}
-            let reactions=decode(reactions)?.into_iter().map(|v| {let [hi,lo]=v.parts();hi+lo}).collect();
-            Ok((coordinates,reactions))
+        let mut output = Vec::with_capacity(candidates.len());
+        for ((candidate, support), request) in candidates.into_iter().zip(&supports).zip(requests) {
+            let value = (|| -> Result<ExpandedOutput, Box<dyn std::error::Error>> {
+                let (coordinates, reactions) = candidate.map_err(|e| e.to_string())?.into_parts();
+                let compact_coordinates = decode(coordinates)?;
+                if compact_coordinates.len() != support.len() {
+                    return Err("expanded support shape changed".into());
+                }
+                let mut coordinates =
+                    vec![HairResponseCoefficient::from_f64(0.)?; request.columns[0].len()];
+                for (&index, value) in support.iter().zip(compact_coordinates) {
+                    coordinates[index] = value;
+                }
+                let reactions = decode(reactions)?
+                    .into_iter()
+                    .map(|v| {
+                        let [hi, lo] = v.parts();
+                        hi + lo
+                    })
+                    .collect();
+                Ok((coordinates, reactions))
             })();
-            output.push(value.map_err(|e|e.to_string()));
+            output.push(value.map_err(|e| e.to_string()));
         }
         // Publish factors only for their independently validated, decoded candidate.
-        self.joint_expanded_factor_reuses+=reused;
-        for (i,factor) in factors {
-            if output[i].is_err() {continue;}
-            if factor.retained_bytes()>16*1024*1024 {continue;}
-            if let Some(index)=self.joint_expanded_factors.iter().position(|f|f.same_basis(&factor)) {self.joint_expanded_factors.remove(index);}
+        self.joint_expanded_factor_reuses += reused;
+        for (i, factor) in factors {
+            if output[i].is_err() {
+                continue;
+            }
+            if factor.retained_bytes() > 16 * 1024 * 1024 {
+                continue;
+            }
+            if let Some(index) = self
+                .joint_expanded_factors
+                .iter()
+                .position(|f| f.same_basis(&factor))
+            {
+                self.joint_expanded_factors.remove(index);
+            }
             self.joint_expanded_factors.push(factor);
-            while self.joint_expanded_factors.len()>32 || self.joint_expanded_factors.iter().map(|f|f.retained_bytes()).sum::<usize>()>16*1024*1024 {self.joint_expanded_factors.remove(0);}
+            while self.joint_expanded_factors.len() > 32
+                || self
+                    .joint_expanded_factors
+                    .iter()
+                    .map(voxy_render::ExperimentalTripleActiveFactors::retained_bytes)
+                    .sum::<usize>()
+                    > 16 * 1024 * 1024
+            {
+                self.joint_expanded_factors.remove(0);
+            }
         }
         // All GPU work and the complete readback are finished. Local candidate
         // rejection does not leave pending GPU work in this reusable allocation.

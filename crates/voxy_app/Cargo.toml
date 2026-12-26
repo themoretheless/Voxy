@@ -12,33 +12,42 @@ experimental-reusable-query-workers = ["physics/experimental-reusable-query-work
 cuda = ["voxy_gpu/cuda", "voxy_cuda/cuda", "voxy_demos/cuda"]
 
 [dependencies]
-image = { version = "0.25.10", default-features = false, features = ["png"] }
+voxy_native_player = { path = "../voxy_native_player" }
+accesskit.workspace = true
+bytemuck = { workspace = true, features = ["derive"] }
+image = { workspace = true, features = ["png"] }
 voxy_model = { path = "../voxy_model" }
+voxy_navigation = { path = "../voxy_navigation" }
 voxy_shell = { path = "../voxy_shell" }
 voxy_demos = { path = "../voxy_demos" }
-wgpu = { version = "30.0.1", features = ["noop"] }
+wgpu = { workspace = true, features = ["noop"] }
 voxy_core = { path = "../voxy_core" }
-voxy_editor = { path = "../voxy_editor" }
 voxy_assets = { path = "../voxy_assets" }
+voxy_audio = { path = "../voxy_audio" }
+voxy_audio_device = { path = "../voxy_audio_device" }
+voxy_gameplay = { path = "../voxy_gameplay" }
+voxy_mcp = { path = "../voxy_mcp" }
 voxy_input = { path = "../voxy_input" }
-blake3 = "1.8"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = { version = "1.0", features = ["float_roundtrip"] }
+voxy_player = { path = "../voxy_player", features = ["desktop-input"] }
+voxy_scene = { path = "../voxy_scene" }
+voxy_ui = { path = "../voxy_ui" }
+voxy_gamepad = { path = "../voxy_gamepad" }
+blake3.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 physics = { path = "../physics" }
 physics_voxel = { path = "../physics_voxel" }
-pollster = "1.0.1"
-glam = "0.33.6"
+pollster.workspace = true
+glam.workspace = true
 voxy_animation = { path = "../voxy_animation" }
 voxy_text = { path = "../voxy_text" }
-voxy_rush = { path = "../voxy_rush", features = ["physics-events"] }
-voxy_gameplay = { path = "../voxy_gameplay" }
-voxy_scene = { path = "../voxy_scene" }
 voxy_render = { path = "../voxy_render" }
 voxy_gpu = { path = "../voxy_gpu" }
 voxy_cuda = { path = "../voxy_cuda" }
 voxy_runtime = { path = "../voxy_runtime" }
 voxy_world = { path = "../voxy_world" }
-winit = "0.30.13"
+winit.workspace = true
+arboard = { version = "3.7", default-features = false }
 
 [lints]
 workspace = true
@@ -67,8 +76,13 @@ test = true
 egui = "0.36.2"
 egui-wgpu = { version = "0.36.2", default-features = false }
 egui-winit = { version = "0.36.2", default-features = false }
-half = "2.7.1"
-bytemuck = { version = "1.25.2", features = ["derive"] }
+half.workspace = true
+physics_bio = { path = "../physics_bio" }
+voxy_ui_winit = { path = "../voxy_ui_winit" }
+
+[[example]]
+name = "street_mcp"
+path = "examples/street_mcp.rs"
 
 [[example]]
 name = "street_walk"
@@ -82,3 +96,39 @@ path = "../../tools/scene-research/qualify_bc7_upload.rs"
 [[example]]
 name = "qualify_float_material_upload"
 path = "../../tools/scene-research/qualify_float_material_upload.rs"
+
+[[example]]
+name = "qualify_screen_dda"
+path = "../../tools/scene-research/qualify_screen_dda.rs"
+
+[[example]]
+name = "qualify_ray_projection"
+path = "../../tools/scene-research/qualify_ray_projection.rs"
+
+[[example]]
+name = "qualify_projected_depth_dda"
+path = "../../tools/scene-research/qualify_projected_depth_dda.rs"
+
+[[example]]
+name = "qualify_probe_bake"
+path = "../../tools/scene-research/qualify_probe_bake.rs"
+
+[[example]]
+name = "qualify_ray_schedule"
+path = "../../tools/scene-research/qualify_ray_schedule.rs"
+
+[[example]]
+name = "qualify_projection_scale"
+path = "../../tools/scene-research/qualify_projection_scale.rs"
+
+[[example]]
+name = "replay_ray_capture"
+path = "../../tools/scene-research/replay_ray_capture.rs"
+
+[[example]]
+name = "qualify_projection_plane_bounds"
+path = "../../tools/scene-research/qualify_projection_plane_bounds.rs"
+
+[[example]]
+name = "qualify_far_plane_fallback"
+path = "../../tools/scene-research/qualify_far_plane_fallback.rs"

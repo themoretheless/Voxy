@@ -644,6 +644,8 @@ pub struct Surface {
     render_layer: Mutex<Retained<CAMetalLayer>>,
     swapchain_format: RwLock<Option<wgt::TextureFormat>>,
     extent: RwLock<wgt::Extent3d>,
+    #[cfg(target_os = "macos")]
+    presentation_trace: OnceLock<surface::PresentationTrace>,
 }
 
 unsafe impl Send for Surface {}
@@ -809,6 +811,11 @@ impl crate::Queue for Queue {
             // because we immediately commit this buffer.
             let command_buffer = self.shared.raw.commandBuffer().unwrap();
             command_buffer.setLabel(Some(ns_string!("(wgpu internal) Present")));
+
+            #[cfg(target_os = "macos")]
+            if let Some(trace) = _surface.presentation_trace.get() {
+                trace.observe(&texture.drawable);
+            }
 
             // https://developer.apple.com/documentation/quartzcore/cametallayer/1478157-presentswithtransaction?language=objc
             if !texture.present_with_transaction {

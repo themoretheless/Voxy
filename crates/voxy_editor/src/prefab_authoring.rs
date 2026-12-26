@@ -1,19 +1,25 @@
 //! Scene composition uses the same bounded source observations as model import.
+pub(crate) mod model_insertion;
+pub(crate) mod model_relink;
 use crate::EditorError;
 #[cfg(test)]
 use crate::model_registry;
 use crate::{InputRecipe, scene_limits};
-use std::{
-    io::Write,
-    path::{Path, PathBuf},
+use std::path::{Path, PathBuf};
+use voxy_assets::{
+    AssetId, AssetLocations, AssetSourceProvider, FileInputs, ImportInputs, ImportedAsset,
+    SourcePath,
 };
-use voxy_assets::{AssetId, AssetLocations, FileInputs, ImportInputs, ImportedAsset, SourcePath};
-use voxy_scene::{DocumentError, PrefabLimits, PrefabSceneDocument, SceneDocument};
+#[cfg(test)]
+use voxy_scene::PrefabLimits;
+use voxy_scene::{DocumentError, PrefabSceneDocument, SceneDocument};
+#[derive(Clone)]
 pub(super) struct AuthoringProject {
+    identity: std::sync::Arc<()>,
     pub(super) registry: std::sync::Arc<voxy_scene::ComponentRegistry>,
     root: PathBuf,
-    provider: FileInputs,
-    manifest: Option<AssetId>,
+    pub(crate) provider: AssetSourceProvider,
+    pub(crate) manifest: Option<AssetId>,
 }
 impl std::fmt::Debug for AuthoringProject {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -24,13 +30,24 @@ impl std::fmt::Debug for AuthoringProject {
             .finish_non_exhaustive()
     }
 }
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(super) struct AuthoredScene {
-    pub(super) source: PrefabSceneDocument,
-    pub(super) expanded: SceneDocument,
-    pub(super) dependencies: std::collections::BTreeMap<String, PrefabSceneDocument>,
+pub(super) use voxy_player::AuthoredScene;
+pub(super) struct PreparedLiquidMaterials {
+    materials: Vec<(String, physics::liquid::Material)>,
+    optics: Vec<Option<[f32; 4]>>,
+}
+
+pub(super) struct PreparedLiquidRuntime {
+    pub runtime: voxy_gameplay::SceneLiquidRuntime,
+    pub optics: Vec<Option<[f32; 4]>>,
+    pub inputs: ImportInputs,
 }
 impl AuthoringProject {
+    pub(super) fn root(&self) -> &Path {
+        &self.root
+    }
+    pub(super) fn observation_token(&self) -> std::sync::Arc<()> {
+        self.identity.clone()
+    }
     #[cfg(test)]
     pub(super) fn new(
         root: &Path,
@@ -38,15 +55,30 @@ impl AuthoringProject {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         Self::with_registry(root, recipe, std::sync::Arc::new(model_registry()?))
     }
+    #[cfg(test)]
     pub(super) fn with_registry(
         root: &Path,
         recipe: &InputRecipe,
         registry: std::sync::Arc<voxy_scene::ComponentRegistry>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::with_package(root, recipe, registry, None)
+    }
+
+    pub(super) fn with_package(
+        root: &Path,
+        recipe: &InputRecipe,
+        registry: std::sync::Arc<voxy_scene::ComponentRegistry>,
+        package: Option<std::sync::Arc<voxy_assets::ResourcePackage>>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let provider = match package {
+            Some(package) => AssetSourceProvider::from_package(package),
+            None => FileInputs::new(root)?.into(),
+        };
         Ok(Self {
+            identity: std::sync::Arc::new(()),
             registry,
             root: root.canonicalize()?,
-            provider: FileInputs::new(root)?,
+            provider,
             manifest: match recipe {
                 InputRecipe::Manifest(id) => Some(id.clone()),
                 InputRecipe::Direct => None,
@@ -58,6 +90,39 @@ impl AuthoringProject {
         scene: &voxy_scene::SceneGraph,
     ) -> Result<Option<(voxy_gameplay::SceneLiquidRuntime, Vec<Option<[f32; 4]>>)>, EditorError>
     {
+        self.liquid_runtime_observed(scene)
+            .map(|prepared| prepared.map(|prepared| (prepared.runtime, prepared.optics)))
+    }
+    /// Retains native validated material observations for build publication.
+    pub(super) fn liquid_runtime_observed(
+        &self,
+        scene: &voxy_scene::SceneGraph,
+    ) -> Result<Option<PreparedLiquidRuntime>, EditorError> {
+        let Some(admitted) = self.liquid_materials_observed(scene)? else {
+            return Ok(None);
+        };
+        voxy_gameplay::SceneLiquidRuntime::new(
+            scene,
+            admitted.value().materials.clone(),
+            physics::liquid::Config::default(),
+            128,
+        )
+        .map(|runtime| {
+            Some(PreparedLiquidRuntime {
+                runtime,
+                optics: admitted.value().optics.clone(),
+                inputs: admitted.inputs().clone(),
+            })
+        })
+        .map_err(EditorError::from)
+    }
+
+    /// Admit material files independently of scene-specific runtime ownership.
+    /// A prefab may acquire its body/collider context only after instantiation.
+    pub(super) fn liquid_materials_observed(
+        &self,
+        scene: &voxy_scene::SceneGraph,
+    ) -> Result<Option<ImportedAsset<PreparedLiquidMaterials>>, EditorError> {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct MaterialFile {
@@ -119,29 +184,39 @@ impl AuthoringProject {
             ));
             optics.push(None);
         }
-        let admitted = inputs
-            .finish((materials, optics), |id, limit| {
-                self.provider.read(id, limit)
-            })
-            .map_err(|e| format!("liquid material changed: {e:?}"))?;
-        voxy_gameplay::SceneLiquidRuntime::new(
-            scene,
-            admitted.value().0.clone(),
+        // Reuse native physical-coefficient admission without constructing
+        // scene-specific bodies, colliders or source ownership for a prefab.
+        physics::liquid::Liquid::new(
+            Vec::new(),
+            materials.iter().map(|(_, material)| *material).collect(),
             physics::liquid::Config::default(),
-            128,
         )
-        .map(|runtime| Some((runtime, admitted.value().1.clone())))
-        .map_err(EditorError::from)
+        .map_err(|error| format!("liquid materials: {error:?}"))?;
+        let admitted = inputs
+            .finish(
+                PreparedLiquidMaterials { materials, optics },
+                |id, limit| self.provider.read(id, limit),
+            )
+            .map_err(|e| format!("liquid material changed: {e:?}"))?;
+        Ok(Some(admitted))
     }
 
     pub(super) fn worker_project(&self) -> Result<Self, EditorError> {
         Ok(Self {
+            identity: self.identity.clone(),
             registry: self.registry.clone(),
             root: self.root.clone(),
-            provider: FileInputs::new(&self.root)?,
+            provider: match &self.provider {
+                AssetSourceProvider::Directory(_) => FileInputs::new(&self.root)?.into(),
+                AssetSourceProvider::Package(_) => self.source_provider(),
+            },
             manifest: self.manifest.clone(),
         })
     }
+    pub(super) fn source_provider(&self) -> AssetSourceProvider {
+        self.provider.clone()
+    }
+
     pub(super) fn input_provider(&self) -> Result<FileInputs, EditorError> {
         FileInputs::new(&self.root).map_err(EditorError::from)
     }
@@ -157,7 +232,6 @@ impl AuthoringProject {
         })
         .map_err(Into::into)
     }
-    #[cfg(test)]
     pub(super) fn validate_import_inputs(&self, inputs: &ImportInputs) -> Result<(), EditorError> {
         inputs
             .validate(|id, limit| self.provider.read(id, limit))
@@ -198,6 +272,17 @@ impl AuthoringProject {
     ) -> Result<voxy_assets::SourcePollWorker, EditorError> {
         self.source_watcher(observations, 768, 8 * 1024 * 1024)
     }
+    pub(crate) fn audio_watcher_from_checkpoint(
+        &self,
+        saved: &voxy_assets::SourcePollerCheckpoint,
+    ) -> Result<voxy_assets::SourcePollWorker, EditorError> {
+        Ok(voxy_assets::SourcePollWorker::new_with_checkpoint(
+            self.source_provider(),
+            saved,
+            768,
+            8 * 1024 * 1024,
+        )?)
+    }
     pub(super) fn source_watcher(
         &self,
         observations: &std::collections::BTreeMap<
@@ -208,7 +293,7 @@ impl AuthoringProject {
         max_bytes: usize,
     ) -> Result<voxy_assets::SourcePollWorker, EditorError> {
         voxy_assets::SourcePollWorker::new_with_observations(
-            FileInputs::new(&self.root)?,
+            self.source_provider(),
             capacity,
             max_bytes,
             observations,
@@ -221,8 +306,8 @@ impl AuthoringProject {
         recipes: std::collections::BTreeMap<AssetId, Option<String>>,
     ) -> Result<voxy_assets::AssetImportWorker<voxy_audio::Clip>, EditorError> {
         let project = self.worker_project()?;
-        voxy_assets::AssetImportWorker::new(
-            FileInputs::new(&self.root)?,
+        voxy_assets::AssetImportWorker::new_with_source_provider(
+            self.source_provider(),
             3,
             8 * 1024 * 1024,
             move |id, _, inputs| {
@@ -259,8 +344,15 @@ impl AuthoringProject {
                 max_filter_evaluations: 480_000 * 65,
             }
         };
-        let cache =
-            voxy_assets::ArtifactCache::new(self.root.join(".voxy-cache"), 480_000 * 8 + 16).ok();
+        // A packaged project's root may be a signed installation. Neither
+        // read neighbouring PCM nor create files there when opening an archive.
+        let cache = match &self.provider {
+            AssetSourceProvider::Directory(_) => {
+                voxy_assets::ArtifactCache::new(self.root.join(".voxy-cache"), 480_000 * 8 + 16)
+                    .ok()
+            }
+            AssetSourceProvider::Package(_) => None,
+        };
         voxy_gameplay::decode_wav_observed(
             inputs,
             source.observation_id(),
@@ -374,24 +466,154 @@ impl AuthoringProject {
         draft.config.save_file(&path)?;
         Ok(digest)
     }
+    pub(super) fn model_settings_draft(
+        &self,
+        model_asset: &str,
+    ) -> Result<super::audio_settings::ModelSettingsDraft, EditorError> {
+        let mut inputs = ImportInputs::new(2, 69_632);
+        let locations = self.project_locations(&mut inputs)?;
+        let model_source = Self::resolve_project_input(model_asset, locations.as_ref())?;
+        let sidecar = super::import::model_sidecar_for(&model_source)?;
+        let sidecar_id = sidecar.observation_id();
+        let (config, sidecar_existed) =
+            if let Some(bytes) = self.provider.read_optional(&sidecar_id, 4096)? {
+                let observed = inputs
+                    .read(sidecar_id.clone(), |_, _| Ok(bytes))
+                    .map_err(|e| format!("model import sidecar: {e:?}"))?;
+                (
+                    super::import::ModelImportConfig::from_json(&observed.bytes)?,
+                    true,
+                )
+            } else {
+                (super::import::ModelImportConfig::default(), false)
+            };
+        let mut observations = Vec::new();
+        for (id, input) in inputs.observations() {
+            if let Ok(snap) = input {
+                observations.push((id.0.clone(), snap.digest));
+            }
+        }
+        Ok(super::audio_settings::ModelSettingsDraft {
+            config,
+            source: sidecar_id.0,
+            sidecar_existed,
+            observations,
+            selected_material: 0,
+        })
+    }
+    pub(super) fn save_model_settings(
+        &self,
+        asset: &AssetId,
+        snapshot: &ImportedAsset<crate::import::EditorAsset>,
+        draft: &super::audio_settings::ModelSettingsDraft,
+        written: &std::collections::BTreeMap<String, [u8; 32]>,
+    ) -> Result<[u8; 32], EditorError> {
+        if !matches!(self.provider, AssetSourceProvider::Directory(_)) {
+            return Err("packaged settings are read-only".into());
+        }
+        let fields = super::audio_settings::ModelFields::for_asset(snapshot.value())?;
+        let mut current = self.model_settings_draft(&asset.0)?;
+        if !current.sidecar_existed {
+            current.config = super::audio_settings::model_defaults(snapshot.value());
+        }
+        if current.source != draft.source {
+            return Err("model path changed, reopen settings".into());
+        }
+        fields.validate_change(&current.config, &draft.config)?;
+        for (id, observation) in snapshot.inputs().observations() {
+            if id.0 == draft.source {
+                continue;
+            }
+            let input = observation
+                .as_ref()
+                .map_err(|e| format!("model input: {e:?}"))?;
+            if self.provider.fingerprint(id, input.bytes.len())? != input.digest {
+                return Err("model changed, reload before editing import settings".into());
+            }
+        }
+        for (id, original) in &draft.observations {
+            let limit = if id == &draft.source { 4096 } else { 65_536 };
+            let bytes = self.provider.read(&AssetId(id.clone()), limit)?;
+            let expected = if id == &draft.source {
+                written.get(id).unwrap_or(original)
+            } else {
+                original
+            };
+            if blake3::hash(&bytes).as_bytes() != expected {
+                return Err(format!(
+                    "import settings input {id} changed externally; reopen settings"
+                )
+                .into());
+            }
+        }
+        if !draft.sidecar_existed {
+            let observed = current
+                .observations
+                .iter()
+                .find(|(id, _)| id == &draft.source)
+                .map(|(_, digest)| digest);
+            if observed != written.get(&draft.source) {
+                return Err(
+                    "model import sidecar changed externally, reopen settings before saving".into(),
+                );
+            }
+        }
+        let rel = SourcePath::new(draft.source.clone())?;
+        let target = self.root.join(rel.as_str());
+        let parent = target
+            .parent()
+            .ok_or("model settings sidecar missing parent")?
+            .canonicalize()?;
+        if !parent.starts_with(&self.root) {
+            return Err("settings path escapes project".into());
+        }
+        let bytes = serde_json::to_vec_pretty(&draft.config)?;
+        let digest = *blake3::hash(&bytes).as_bytes();
+        super::import::save_model_settings(&draft.config, &target)?;
+        Ok(digest)
+    }
     pub(super) fn load(
         &self,
         path: &Path,
     ) -> Result<ImportedAsset<AuthoredScene>, Box<dyn std::error::Error>> {
-        let absolute = path.canonicalize()?;
+        let absolute = match &self.provider {
+            AssetSourceProvider::Directory(_) => path.canonicalize()?,
+            AssetSourceProvider::Package(_) => path.to_owned(),
+        };
         // Legacy standalone scene paths remain valid; a composed scene must be
         // project scoped because its dependency observations use project IDs.
         let relative = absolute.strip_prefix(&self.root)?;
-        let id =
-            SourcePath::new(relative.to_str().ok_or("scene path must be UTF-8")?)?.observation_id();
+        let id = SourcePath::new(
+            relative
+                .to_str()
+                .ok_or("scene path must be UTF-8")?
+                .replace(std::path::MAIN_SEPARATOR, "/"),
+        )?
+        .observation_id();
+        self.load_source(id, ImportInputs::new(130, 16 * 1024 * 1024))
+    }
+    pub(super) fn load_prefab(
+        &self,
+        asset: &AssetId,
+    ) -> Result<ImportedAsset<AuthoredScene>, Box<dyn std::error::Error>> {
         let mut inputs = ImportInputs::new(130, 16 * 1024 * 1024);
+        let locations = self.project_locations(&mut inputs)?;
+        let source = Self::resolve_project_input(&asset.0, locations.as_ref())?;
+        self.load_source(source.observation_id(), inputs)
+    }
+    fn load_source(
+        &self,
+        id: AssetId,
+        mut inputs: ImportInputs,
+    ) -> Result<ImportedAsset<AuthoredScene>, Box<dyn std::error::Error>> {
         let snapshot = inputs
             .read(id, |id, limit| {
                 self.provider
                     .read(id, limit.min(scene_limits::DOCUMENT_BYTES))
             })
             .map_err(|error| format!("scene input: {error:?}"))?;
-        let source: PrefabSceneDocument = serde_json::from_slice(&snapshot.bytes)?;
+        let text = std::str::from_utf8(&snapshot.bytes)?;
+        let (source, _) = PrefabSceneDocument::from_json_migrated(text, &self.registry)?;
         self.expand_inputs(source, inputs)
     }
     pub(super) fn prepare(
@@ -403,8 +625,13 @@ impl AuthoringProject {
         if let Some(path) = path.filter(|path| path.exists()) {
             let absolute = path.canonicalize()?;
             let relative = absolute.strip_prefix(&self.root)?;
-            let id = SourcePath::new(relative.to_str().ok_or("scene path must be UTF-8")?)?
-                .observation_id();
+            let id = SourcePath::new(
+                relative
+                    .to_str()
+                    .ok_or("scene path must be UTF-8")?
+                    .replace(std::path::MAIN_SEPARATOR, "/"),
+            )?
+            .observation_id();
             inputs
                 .read(id, |id, limit| {
                     self.provider
@@ -441,36 +668,29 @@ impl AuthoringProject {
                 .transpose()?
         };
         let mut dependencies = std::collections::BTreeMap::new();
-        let expanded = source.expand(
-            &self.registry,
-            PrefabLimits {
-                max_objects: scene_limits::OBJECTS,
-                max_instances: 128,
-                max_depth: 16,
-            },
-            |asset| {
-                let path = if let Some(locations) = &locations {
-                    locations
-                        .source(&AssetId(asset.into()))
-                        .cloned()
-                        .ok_or_else(|| {
-                            DocumentError::Invalid(format!("unknown prefab asset {asset}"))
-                        })?
-                } else {
-                    SourcePath::new(asset)
-                        .map_err(|error| DocumentError::Invalid(error.to_string()))?
-                };
-                let snapshot = inputs
-                    .read(path.observation_id(), |id, limit| {
-                        self.provider
-                            .read(id, limit.min(scene_limits::DOCUMENT_BYTES))
-                    })
-                    .map_err(|error| DocumentError::Invalid(format!("prefab input: {error:?}")))?;
-                let document: PrefabSceneDocument = serde_json::from_slice(&snapshot.bytes)?;
-                dependencies.insert(asset.to_owned(), document.clone());
-                Ok(document)
-            },
-        )?;
+        let expanded = source.expand(&self.registry, scene_limits::PREFABS, |asset| {
+            let path = if let Some(locations) = &locations {
+                locations
+                    .source(&AssetId(asset.into()))
+                    .cloned()
+                    .ok_or_else(|| {
+                        DocumentError::Invalid(format!("unknown prefab asset {asset}"))
+                    })?
+            } else {
+                SourcePath::new(asset).map_err(|error| DocumentError::Invalid(error.to_string()))?
+            };
+            let snapshot = inputs
+                .read(path.observation_id(), |id, limit| {
+                    self.provider
+                        .read(id, limit.min(scene_limits::DOCUMENT_BYTES))
+                })
+                .map_err(|error| DocumentError::Invalid(format!("prefab input: {error:?}")))?;
+            let text = std::str::from_utf8(&snapshot.bytes)
+                .map_err(|error| DocumentError::Invalid(format!("prefab UTF-8: {error}")))?;
+            let (document, _) = PrefabSceneDocument::from_json_migrated(text, &self.registry)?;
+            dependencies.insert(asset.to_owned(), document.clone());
+            Ok(document)
+        })?;
         inputs
             .finish(
                 AuthoredScene {
@@ -526,12 +746,7 @@ impl AuthoringProject {
         if let Some(locations) = &mut locations {
             locations.bind(asset.clone(), SourcePath::new(asset.0.clone())?)?;
         }
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
+        voxy_assets::save_atomic_new_file(&path, &bytes, scene_limits::DOCUMENT_BYTES)?;
         // The new file is an independent asset. A failed manifest publication leaves
         // it recoverable and never overwrites a pre-existing file or the scene.
         if let (Some(locations), Some(manifest)) = (locations, &self.manifest) {
@@ -557,10 +772,52 @@ impl AuthoringProject {
     pub(super) fn prefabs(&self) -> Result<Vec<AssetId>, Box<dyn std::error::Error>> {
         self.asset_choices("prefab")
     }
+    pub(super) fn declared_scenes(&self) -> Result<Vec<AssetId>, Box<dyn std::error::Error>> {
+        let Some(manifest) = &self.manifest else {
+            return Ok(Vec::new());
+        };
+        let input = self
+            .provider
+            .read(manifest, 65_536)
+            .map_err(|error| format!("asset manifest: {error:?}"))?;
+        let locations =
+            AssetLocations::from_json(std::str::from_utf8(&input)?, 128, 65_536, 65_536)?;
+        // `.scene.json` entries are declared scenes: a load failure must fail discovery
+        // (and therefore the package export), not drop the scene silently. Other JSON
+        // files are heuristically probed and only kept when they parse as prefabs.
+        let mut scenes: Vec<AssetId> = Vec::new();
+        for (asset, source) in locations.bindings() {
+            let s = source.as_str();
+            let declared_scene = s.ends_with(".scene.json");
+            let heuristic = std::path::Path::new(s)
+                .extension()
+                .is_some_and(|ext| ext == "json")
+                && !s.ends_with(".import.json")
+                && self.manifest.as_ref() != Some(&source.observation_id());
+            if !declared_scene && !heuristic {
+                continue;
+            }
+            match self.load_prefab(asset) {
+                Ok(_) => scenes.push(asset.clone()),
+                Err(error) if declared_scene => {
+                    return Err(format!("declared scene {}: {error}", asset.0).into());
+                }
+                Err(_) => {}
+            }
+        }
+        if scenes.len() > 128 {
+            return Err("scene discovery capacity exceeded".into());
+        }
+        scenes.sort();
+        Ok(scenes)
+    }
     pub(super) fn audio_assets(&self) -> Result<Vec<AssetId>, Box<dyn std::error::Error>> {
         self.asset_choices("wav")
     }
-    fn asset_choices(&self, extension: &str) -> Result<Vec<AssetId>, Box<dyn std::error::Error>> {
+    pub(super) fn asset_choices(
+        &self,
+        extension: &str,
+    ) -> Result<Vec<AssetId>, Box<dyn std::error::Error>> {
         let mut assets = Vec::new();
         if let Some(manifest) = &self.manifest {
             let input = self
@@ -654,11 +911,7 @@ impl AuthoringProject {
             path,
             source,
             &self.registry,
-            PrefabLimits {
-                max_objects: scene_limits::OBJECTS,
-                max_instances: 128,
-                max_depth: 16,
-            },
+            scene_limits::PREFABS,
             scene_limits::DOCUMENT_BYTES,
             |asset| {
                 snapshot.dependencies.get(asset).cloned().ok_or_else(|| {
@@ -748,19 +1001,13 @@ fn export_linked_subtree(
     registry: &voxy_scene::ComponentRegistry,
 ) -> Result<PrefabSceneDocument, Box<dyn std::error::Error>> {
     let baseline =
-        snapshot.source.instance_baseline(
-            registry,
-            PrefabLimits {
-                max_objects: scene_limits::OBJECTS,
-                max_instances: 128,
-                max_depth: 16,
-            },
-            |asset| {
+        snapshot
+            .source
+            .instance_baseline(registry, scene_limits::PREFABS, |asset| {
                 snapshot.dependencies.get(asset).cloned().ok_or_else(|| {
                     DocumentError::Invalid(format!("missing historical prefab {asset}"))
                 })
-            },
-        )?;
+            })?;
     let mut source =
         snapshot
             .source
@@ -916,19 +1163,14 @@ impl crate::App {
             )?)
         };
         let mut source = if let Some(snapshot) = &snapshot {
-            let baseline = snapshot.source.instance_baseline(
-                &registry,
-                PrefabLimits {
-                    max_objects: scene_limits::OBJECTS,
-                    max_instances: 128,
-                    max_depth: 16,
-                },
-                |asset| {
-                    snapshot.dependencies.get(asset).cloned().ok_or_else(|| {
-                        DocumentError::Invalid(format!("missing historical prefab {asset}"))
-                    })
-                },
-            )?;
+            let baseline =
+                snapshot
+                    .source
+                    .instance_baseline(&registry, scene_limits::PREFABS, |asset| {
+                        snapshot.dependencies.get(asset).cloned().ok_or_else(|| {
+                            DocumentError::Invalid(format!("missing historical prefab {asset}"))
+                        })
+                    })?;
             snapshot
                 .source
                 .capture_edits(&baseline, &edited, &registry, scene_limits::OBJECTS)?
@@ -1042,11 +1284,7 @@ impl crate::App {
             })
             .ok_or("selected object is not a prefab instance")?;
         let registry = self.authoring.authoring_project.registry.clone();
-        let limits = PrefabLimits {
-            max_objects: scene_limits::OBJECTS,
-            max_instances: 128,
-            max_depth: 16,
-        };
+        let limits = scene_limits::PREFABS;
         let resolve =
             |asset: &str| {
                 snapshot.dependencies.get(asset).cloned().ok_or_else(|| {
@@ -1197,6 +1435,10 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn editor_saves_member_override_and_inherits_other_motion_fields_on_reload() {
         let root = std::env::temp_dir().join(format!("voxy-member-save-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -1392,7 +1634,10 @@ mod tests {
 
     // One causal file/history/reload sequence verifies publication across boundaries.
     #[test]
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn editor_nested_prefab_edits_save_undo_and_dependency_failure_retain_scene() {
         let root = std::env::temp_dir().join(format!("voxy-editor-prefabs-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();

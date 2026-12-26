@@ -92,7 +92,7 @@ pub fn step_character_in_field(
     input: CharacterInput,
     dt: f64,
     config: CharacterConfig,
-    field: &impl physics::gravity_field::GravityField,
+    field: &impl physics::gravity::field::GravityField,
 ) -> Result<CharacterStep, CharacterError> {
     let anchor = physics::Origin {
         x: state.body.anchor.x,
@@ -106,7 +106,6 @@ pub fn step_character_in_field(
     step_character_acceleration(view, registry, state, input, dt, config, acceleration)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn step_character_acceleration(
     view: &impl VoxelView,
     registry: &BlockRegistry,
@@ -148,7 +147,10 @@ fn step_character_acceleration(
 /// Applies device-integrated motion with the authoritative voxel sweep controller.
 /// # Errors
 /// Invalid state/motion or world query errors preserve the original character.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub fn step_character_with_motion(
     view: &impl VoxelView,
     registry: &BlockRegistry,
@@ -502,7 +504,6 @@ mod tests {
 /// Shared sweep-and-slide controller using partially worn voxel surfaces.
 /// # Errors
 /// Invalid inputs or stale/unavailable geometry leave character state unchanged.
-#[allow(clippy::too_many_arguments)]
 pub fn step_character_with_wear(
     view: &impl VoxelView,
     registry: &BlockRegistry,
@@ -543,4 +544,41 @@ pub fn step_character_with_wear(
         grounded: general.grounded,
     };
     Ok(report)
+}
+
+/// Evaluates whether a character whose feet are at `foot_y` can step up onto a ledge at
+/// `obstacle_top_y` within `(0, max_step_height]` when `headroom_clear` is true, returning
+/// the positive vertical step-up clearance height.
+#[must_use]
+pub fn stair_step_up_clearance_height(
+    foot_y: f64,
+    obstacle_top_y: f64,
+    max_step_height: f64,
+    headroom_clear: bool,
+) -> Option<f64> {
+    if !headroom_clear
+        || !foot_y.is_finite()
+        || !obstacle_top_y.is_finite()
+        || !max_step_height.is_finite()
+        || max_step_height <= 0.0
+    {
+        return None;
+    }
+    let delta = obstacle_top_y - foot_y;
+    (delta > 1e-6 && delta <= max_step_height).then_some(delta)
+}
+
+#[cfg(test)]
+mod step_up_tests {
+    use super::*;
+
+    #[test]
+    fn stair_step_up_accepts_ledges_within_max_height_when_headroom_is_clear() {
+        assert_eq!(
+            stair_step_up_clearance_height(10.0, 10.5, 0.6, true),
+            Some(0.5)
+        );
+        assert!(stair_step_up_clearance_height(10.0, 10.8, 0.6, true).is_none());
+        assert!(stair_step_up_clearance_height(10.0, 10.5, 0.6, false).is_none());
+    }
 }

@@ -22,6 +22,7 @@ const EDGE_FALLOFF: f32 = 0.25;
 const RIPPLE_EXTENT: f32 = 24.0;
 const RIPPLE_SPEED: f32 = 0.6;
 const UNIFORM_FLOATS: usize = 40;
+const WAVE_SEED: u32 = 1;
 
 #[derive(Debug)]
 struct Body {
@@ -44,8 +45,12 @@ pub(crate) struct ArchiveWater {
     bodies: Vec<Body>,
     depth_copy: wgpu::Texture,
     time: f32,
-    step: f32,
+    pending_seconds: f64,
     size: [u32; 2],
+    drawn_frames: u64,
+    body_draws: u64,
+    last_drawn_bodies: usize,
+    last_submitted_time: f32,
 }
 
 fn layout_entry(binding: u32, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
@@ -127,6 +132,10 @@ fn half_texture(
 }
 
 impl ArchiveWater {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub(crate) fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -135,7 +144,7 @@ impl ArchiveWater {
     ) -> Self {
         let spectrum = world.spectrum;
         use wgpu::{TextureSampleType as S, TextureViewDimension as D};
-        let waves = WaveSimulation::new(device, spectrum, 1);
+        let waves = WaveSimulation::new(device, spectrum, WAVE_SEED);
         let ripples = RippleField::new(device, RIPPLE_EXTENT, RIPPLE_SPEED);
         let float = S::Float { filterable: true };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -412,16 +421,47 @@ impl ArchiveWater {
             bodies,
             depth_copy,
             time: 0.0,
-            step: 0.0,
+            pending_seconds: 0.0,
             size: targets.size,
+            drawn_frames: 0,
+            body_draws: 0,
+            last_drawn_bodies: 0,
+            last_submitted_time: 0.,
         }
     }
 
+    pub(crate) fn drew_last_frame(&self) -> bool {
+        self.last_drawn_bodies > 0
+    }
+
     pub(crate) fn advance(&mut self, dt: f32) {
-        self.step = dt;
+        assert!(
+            dt.is_finite() && dt >= 0.,
+            "finite nonnegative water timestep"
+        );
+        self.pending_seconds += f64::from(dt);
         self.time += dt;
     }
 
+    /// Start a new observation without restarting the simulation or the waves.
+    pub(crate) fn take_render_stats(&mut self) -> serde_json::Value {
+        let stats = self.render_stats();
+        self.drawn_frames = 0;
+        self.body_draws = 0;
+        self.last_drawn_bodies = 0;
+        self.last_submitted_time = 0.;
+        stats
+    }
+
+    /// CPU submission evidence, not a GPU-duration or visible-pixel count.
+    pub(crate) fn render_stats(&self) -> serde_json::Value {
+        serde_json::json!({"registered_bodies":self.bodies.len(),"last_drawn_bodies":self.last_drawn_bodies,
+            "drawn_frames":self.drawn_frames,"body_draws":self.body_draws,"simulation_seconds":self.time,
+            "simulation_time_bits":self.time.to_bits(),"last_submitted_time_bits":self.last_submitted_time.to_bits(),"wave_seed":WAVE_SEED,"ripple_encoded_seconds":self.ripples.encoded_seconds(),
+            "ripple_pending_seconds":self.pending_seconds+self.ripples.pending_seconds(),
+            "ripple_requested_seconds":self.pending_seconds+self.ripples.requested_seconds(),
+            "ripple_encoded_ticks":self.ripples.encoded_ticks(),"ripple_tick_rate":self.ripples.tick_rate()})
+    }
     pub(crate) fn time(&self) -> f32 {
         self.time
     }
@@ -454,6 +494,10 @@ impl ArchiveWater {
 
     /// Encodes the wave and ripple updates, the water surfaces and, with the eye under a
     /// surface, the underwater view. `frame.hdr` holds the opaque radiance on entry.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub(crate) fn encode(
         &mut self,
         queue: &wgpu::Queue,
@@ -477,10 +521,14 @@ impl ArchiveWater {
         let drawn: Vec<usize> = (0..self.bodies.len())
             .filter(|&i| visible(self.bodies[i].bounds) || eye_water.is_some_and(|s| s.body == i))
             .collect();
+        self.last_drawn_bodies = drawn.len();
         // Off-screen water costs nothing; waves and ripples simply resume when it returns.
         if drawn.is_empty() {
             return;
         }
+        self.drawn_frames += 1;
+        self.body_draws += drawn.len() as u64;
+        self.last_submitted_time = self.time;
         let eye_xz = Vec2::new(frame.eye.x, frame.eye.z);
         // ripples reflect off the walls of the basin the eye is over
         let mask = self.world.bodies.iter().find_map(|b| match b.shape {
@@ -494,15 +542,27 @@ impl ArchiveWater {
             }
             _ => None,
         });
-        self.ripples.set_mask(mask);
+        let near_ripples = drawn.iter().any(|&i| {
+            let (lo, hi) = self.bodies[i].bounds;
+            let dx = (lo.x - eye_xz.x).max(0.).max(eye_xz.x - hi.x);
+            let dz = (lo.z - eye_xz.y).max(0.).max(eye_xz.y - hi.z);
+            dx.hypot(dz) <= RIPPLE_EXTENT + 8.0
+        });
+        if near_ripples {
+            self.ripples.set_mask(mask);
+        }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("archive water simulation"),
                 timestamp_writes: None,
             });
-            self.waves.encode(queue, &mut pass, self.time, self.step);
-            self.ripples
-                .encode(queue, &mut pass, eye_xz, self.step.max(1e-4));
+            self.waves
+                .encode(queue, &mut pass, self.time, self.pending_seconds as f32);
+            if near_ripples {
+                self.ripples
+                    .encode_elapsed(queue, &mut pass, eye_xz, self.pending_seconds);
+            }
+            self.pending_seconds = 0.;
         }
         let center = self.ripples.center();
         for &i in &drawn {

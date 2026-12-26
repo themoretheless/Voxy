@@ -170,16 +170,7 @@ impl MotionLoad {
     }
 }
 
-/// Aggregate affine forces on multiple points of one body. Three world-force
-/// columns encode sum_j (R e_j) cross column_j, without an arbitrary point cap.
-/// This descriptor does not prepare motion or solve contacts.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MaterialForceMoment {
-    pub force: [f64; 3],
-    pub force_rate: [f64; 3],
-    pub columns: [[f64; 3]; 3],
-    pub rate_columns: [[f64; 3]; 3],
-}
+pub use crate::rotation::MaterialForceMoment;
 impl MaterialForceMoment {
     pub fn aggregate(forces: impl IntoIterator<Item = MaterialPointForce>) -> Result<Self, Error> {
         let mut sum = CoefficientSum::<8>::new();
@@ -218,12 +209,11 @@ impl MaterialForceMoment {
         for j in 0..3 {
             let mut basis = [0.; 3];
             basis[j] = 1.;
-            let arm = crate::astrophysics_spin::rotate(orientation, basis);
-            let (zero, first) =
-                crate::astrophysics_spin::rotating_arm_integrals(arm, omega, duration)
-                    .map_err(|_| Error::NumericalFailure)?;
-            let constant = crate::astrophysics_spin::cross(zero, self.columns[j]);
-            let changing = crate::astrophysics_spin::cross(first, self.rate_columns[j]);
+            let arm = crate::rotation::rotate(orientation, basis);
+            let (zero, first) = crate::rotation::rotating_arm_integrals(arm, omega, duration)
+                .map_err(|_| Error::NumericalFailure)?;
+            let constant = crate::rotation::cross(zero, self.columns[j]);
+            let changing = crate::rotation::cross(first, self.rate_columns[j]);
             sum.add([constant])?;
             sum.add([changing])?;
         }
@@ -246,12 +236,12 @@ impl MaterialForceMoment {
         for j in 0..3 {
             let mut basis = [0.; 3];
             basis[j] = 1.;
-            let arm = crate::astrophysics_spin::rotate(orientation, basis);
-            let moving_arm = crate::astrophysics_spin::cross(omega, arm);
+            let arm = crate::rotation::rotate(orientation, basis);
+            let moving_arm = crate::rotation::cross(omega, arm);
             let force =
                 std::array::from_fn(|k| self.rate_columns[j][k].mul_add(time, self.columns[j][k]));
-            sum.add([crate::astrophysics_spin::cross(moving_arm, force)])?;
-            sum.add([crate::astrophysics_spin::cross(arm, self.rate_columns[j])])?;
+            sum.add([crate::rotation::cross(moving_arm, force)])?;
+            sum.add([crate::rotation::cross(arm, self.rate_columns[j])])?;
         }
         Ok(sum.finish()?[0])
     }
@@ -275,10 +265,10 @@ impl MaterialForceMoment {
         for j in 0..3 {
             let mut basis = [0.; 3];
             basis[j] = 1.;
-            let arm = crate::astrophysics_spin::rotate(orientation, basis);
+            let arm = crate::rotation::rotate(orientation, basis);
             let force =
                 std::array::from_fn(|k| self.rate_columns[j][k].mul_add(time, self.columns[j][k]));
-            let torque = crate::astrophysics_spin::cross(arm, force);
+            let torque = crate::rotation::cross(arm, force);
             if torque.iter().any(|v| !v.is_finite()) {
                 return Err(Error::NumericalFailure);
             }

@@ -52,6 +52,10 @@ impl Liquid {
         }
         self.impact_spray_geometry(previous_positions, film, model, Some(radii))
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn impact_spray_geometry(
         &mut self,
         previous_positions: &[[f64; 3]],
@@ -71,7 +75,7 @@ impl Liquid {
             return Err("invalid impact spray controls");
         }
         let mut candidate = self.clone();
-        let mut final_radii = radii.map(|r| r.to_vec());
+        let mut final_radii = radii.map(<[f64]>::to_vec);
         let rebound = if let Some(radii) = radii {
             candidate.rebound_spheres_surface_film(
                 previous_positions,

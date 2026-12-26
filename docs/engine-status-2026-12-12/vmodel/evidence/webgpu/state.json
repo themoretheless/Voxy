@@ -1,0 +1,72 @@
+{
+  "package": "browser-vmodel.vpak",
+  "status": "browser-vmodel.vpak",
+  "backend": "BrowserWebGpu",
+  "ticks": 11,
+  "firstTicks": 11,
+  "cameraTarget": [
+    0,
+    0,
+    0
+  ],
+  "models": [
+    {
+      "id": "vmodel-far",
+      "model": "mesh"
+    },
+    {
+      "id": "vmodel-near",
+      "model": "mesh"
+    }
+  ],
+  "objectIds": [
+    "camera",
+    "sun",
+    "vmodel-far",
+    "vmodel-near"
+  ],
+  "lod": {
+    "instances": [
+      {
+        "asset": "mesh",
+        "desired": 1,
+        "level_errors_px": [
+          0,
+          0.7740195288531946
+        ],
+        "object": "vmodel-far",
+        "resident": [
+          true,
+          true
+        ],
+        "selected": 1
+      },
+      {
+        "asset": "mesh",
+        "desired": 0,
+        "level_errors_px": [
+          0,
+          40.944037408687976
+        ],
+        "object": "vmodel-near",
+        "resident": [
+          true,
+          true
+        ],
+        "selected": 0
+      }
+    ],
+    "policy": {
+      "hysteresis": 0.15,
+      "target_pixels": 1
+    }
+  },
+  "canvas": {
+    "backingWidth": 1280,
+    "backingHeight": 699,
+    "cssWidth": 1280,
+    "cssHeight": 699,
+    "devicePixelRatio": 1
+  },
+  "capture": "capture.png"
+}

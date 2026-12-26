@@ -17,6 +17,8 @@ impl std::error::Error for DependencyError {}
 #[derive(Debug)]
 pub struct AssetDependencies {
     edges: BTreeMap<AssetId, BTreeSet<AssetId>>,
+    dependents: BTreeMap<AssetId, BTreeSet<AssetId>>,
+    edge_count: usize,
     max_assets: usize,
     max_edges: usize,
 }
@@ -25,6 +27,8 @@ impl AssetDependencies {
     pub fn new(max_assets: usize, max_edges: usize) -> Self {
         Self {
             edges: BTreeMap::new(),
+            dependents: BTreeMap::new(),
+            edge_count: 0,
             max_assets,
             max_edges,
         }
@@ -39,7 +43,8 @@ impl AssetDependencies {
         if !self.edges.contains_key(&asset) && self.edges.len() >= self.max_assets {
             return Err(DependencyError::Capacity);
         }
-        self.edges.entry(asset).or_default();
+        self.edges.entry(asset.clone()).or_default();
+        self.dependents.entry(asset).or_default();
         Ok(())
     }
     /// Replaces dependencies atomically. All dependency IDs must be declared.
@@ -55,8 +60,8 @@ impl AssetDependencies {
             .get(asset)
             .ok_or_else(|| DependencyError::UnknownAsset(asset.clone()))?;
         let dependencies: BTreeSet<_> = dependencies.into_iter().collect();
-        let total: usize = self.edges.values().map(BTreeSet::len).sum();
-        if total - old.len() + dependencies.len() > self.max_edges {
+        let new_edge_count = self.edge_count - old.len() + dependencies.len();
+        if new_edge_count > self.max_edges {
             return Err(DependencyError::Capacity);
         }
         let mut pending: Vec<_> = dependencies.iter().cloned().collect();
@@ -73,6 +78,22 @@ impl AssetDependencies {
                 pending.extend(next.iter().cloned());
             }
         }
+        for prev_dep in old {
+            if !dependencies.contains(prev_dep)
+                && let Some(children) = self.dependents.get_mut(prev_dep)
+            {
+                children.remove(asset);
+            }
+        }
+        for dep in &dependencies {
+            if !old.contains(dep) {
+                self.dependents
+                    .entry(dep.clone())
+                    .or_default()
+                    .insert(asset.clone());
+            }
+        }
+        self.edge_count = new_edge_count;
         self.edges.insert(asset.clone(), dependencies);
         Ok(())
     }
@@ -90,48 +111,124 @@ impl AssetDependencies {
         &self,
         changed: impl IntoIterator<Item = AssetId>,
     ) -> Result<Vec<AssetId>, DependencyError> {
-        let mut affected: BTreeSet<_> = changed.into_iter().collect();
+        Ok(self
+            .wavefront_layers(changed)?
+            .into_iter()
+            .flatten()
+            .collect())
+    }
+
+    /// Computes wavefront parallel execution layers for the affected rebuild subgraph.
+    /// Assets in layer `k` only depend on unaffected ready assets or assets in layers `< k`.
+    /// # Errors
+    /// Rejects undeclared changed IDs and internal graph cycles.
+    pub fn wavefront_layers(
+        &self,
+        changed: impl IntoIterator<Item = AssetId>,
+    ) -> Result<Vec<Vec<AssetId>>, DependencyError> {
+        let mut affected = BTreeSet::new();
+        let mut stack = Vec::new();
+        for asset in changed {
+            if !self.edges.contains_key(&asset) {
+                return Err(DependencyError::UnknownAsset(asset));
+            }
+            if affected.insert(asset.clone()) {
+                stack.push(asset);
+            }
+        }
+        if affected.is_empty() {
+            return Ok(Vec::new());
+        }
+        while let Some(node) = stack.pop() {
+            if let Some(children) = self.dependents.get(&node) {
+                for child in children {
+                    if affected.insert(child.clone()) {
+                        stack.push(child.clone());
+                    }
+                }
+            }
+        }
+        let mut in_degree: BTreeMap<AssetId, usize> = BTreeMap::new();
+        let mut ready = BTreeSet::new();
         for asset in &affected {
-            if !self.edges.contains_key(asset) {
-                return Err(DependencyError::UnknownAsset(asset.clone()));
-            }
-        }
-        loop {
-            let additions: Vec<_> = self
-                .edges
+            let deg = self.edges[asset]
                 .iter()
-                .filter(|(asset, deps)| {
-                    !affected.contains(*asset) && deps.iter().any(|dep| affected.contains(dep))
-                })
-                .map(|(asset, _)| asset.clone())
-                .collect();
-            if additions.is_empty() {
-                break;
+                .filter(|dep| affected.contains(*dep))
+                .count();
+            if deg == 0 {
+                ready.insert(asset.clone());
             }
-            affected.extend(additions);
+            in_degree.insert(asset.clone(), deg);
         }
-        let mut result = Vec::with_capacity(affected.len());
-        let mut completed = BTreeSet::new();
-        while !affected.is_empty() {
-            let ready: Vec<_> = affected
+        let mut processed = 0_usize;
+        let mut layers = Vec::new();
+        while !ready.is_empty() {
+            let layer: Vec<AssetId> = ready.iter().cloned().collect();
+            ready.clear();
+            processed += layer.len();
+            for asset in &layer {
+                if let Some(children) = self.dependents.get(asset) {
+                    for child in children {
+                        if let Some(deg) = in_degree.get_mut(child) {
+                            *deg -= 1;
+                            if *deg == 0 {
+                                ready.insert(child.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            layers.push(layer);
+        }
+        if processed != affected.len() {
+            return Err(DependencyError::Cycle);
+        }
+        Ok(layers)
+    }
+
+    /// Exports the dependency graph in Mermaid `flowchart TD` syntax for diagnostics.
+    #[must_use]
+    pub fn to_mermaid(&self) -> String {
+        use std::fmt::Write as _;
+        let mut out = String::from("flowchart TD\n");
+        for (asset, deps) in &self.edges {
+            if deps.is_empty() {
+                let _ = writeln!(out, "    [\"{}\"]", asset.0);
+            } else {
+                for dep in deps {
+                    let _ = writeln!(out, "    [\"{}\"] --> [\"{}\"]", dep.0, asset.0);
+                }
+            }
+        }
+        out
+    }
+
+    /// Computes the heaviest dependency chain weight (critical path) across the entire DAG.
+    /// Assets missing from `weights` default to weight `1`.
+    /// # Errors
+    /// Rejects internal cycles if present.
+    pub fn critical_path_weight(
+        &self,
+        weights: &BTreeMap<AssetId, u64>,
+    ) -> Result<u64, DependencyError> {
+        if self.edges.is_empty() {
+            return Ok(0);
+        }
+        let ordered = self.affected(self.edges.keys().cloned())?;
+        let mut best: BTreeMap<AssetId, u64> = BTreeMap::new();
+        let mut max_total = 0u64;
+        for asset in ordered {
+            let own = weights.get(&asset).copied().unwrap_or(1);
+            let prior = self.edges[&asset]
                 .iter()
-                .filter(|asset| {
-                    self.edges[*asset]
-                        .iter()
-                        .all(|dep| !affected.contains(dep) || completed.contains(dep))
-                })
-                .cloned()
-                .collect();
-            if ready.is_empty() {
-                return Err(DependencyError::Cycle);
-            }
-            for asset in ready {
-                affected.remove(&asset);
-                completed.insert(asset.clone());
-                result.push(asset);
-            }
+                .filter_map(|dep| best.get(dep).copied())
+                .max()
+                .unwrap_or(0);
+            let total = prior.saturating_add(own);
+            best.insert(asset, total);
+            max_total = max_total.max(total);
         }
-        Ok(result)
+        Ok(max_total)
     }
 }
 #[cfg(test)]
@@ -188,5 +285,37 @@ mod tests {
             graph.affected([id("a")]).unwrap(),
             vec![id("a"), id("b"), id("c")]
         );
+    }
+    #[test]
+    fn wavefront_layers_group_independent_dependents_and_export_mermaid() {
+        let mut graph = AssetDependencies::new(5, 8);
+        for asset in ["texture", "material", "mesh", "scene", "other"] {
+            graph.declare(id(asset)).unwrap();
+        }
+        graph.set(&id("material"), [id("texture")]).unwrap();
+        graph.set(&id("mesh"), [id("texture")]).unwrap();
+        graph
+            .set(&id("scene"), [id("material"), id("mesh")])
+            .unwrap();
+        let layers = graph.wavefront_layers([id("texture")]).unwrap();
+        assert_eq!(
+            layers,
+            vec![
+                vec![id("texture")],
+                vec![id("material"), id("mesh")],
+                vec![id("scene")],
+            ]
+        );
+        let mermaid = graph.to_mermaid();
+        assert!(mermaid.starts_with("flowchart TD\n"));
+        assert!(mermaid.contains("[\"texture\"] --> [\"material\"]"));
+        let weights = BTreeMap::from([
+            (id("texture"), 10),
+            (id("material"), 25),
+            (id("mesh"), 5),
+            (id("scene"), 15),
+            (id("other"), 3),
+        ]);
+        assert_eq!(graph.critical_path_weight(&weights).unwrap(), 50);
     }
 }

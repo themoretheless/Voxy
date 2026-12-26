@@ -1,0 +1,93 @@
+# command: cargo test --locked -p voxy_demos --lib hair_bsdf -- --nocapture
+# cwd: /Users/themoretheless/Documents/Sources/voxy
+# utc: 2026-12-17T00:00:46Z
+# git head: d20f6f2ba855410108242332782db7bf3f7ba801 (dirty=755)
+
+    Blocking waiting for file lock on build directory
+   Compiling voxy_audio v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_audio)
+   Compiling voxy_gameplay v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_gameplay)
+warning: constant `MAX_LOCALIZATION_FORMAT_DEPTH` is never used
+  --> crates/voxy_gameplay/src/localization.rs:21:11
+   |
+21 | pub const MAX_LOCALIZATION_FORMAT_DEPTH: usize = format::MAX_LOCALIZATION_FORMAT_DEPTH;
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_LOCALIZATION_FORMATTED_BYTES` is never used
+  --> crates/voxy_gameplay/src/localization.rs:23:11
+   |
+23 | pub const MAX_LOCALIZATION_FORMATTED_BYTES: usize = format::MAX_LOCALIZATION_FORMATTED_BYTES;
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `cardinal_plural_category` is never used
+  --> crates/voxy_gameplay/src/localization.rs:27:8
+   |
+27 | pub fn cardinal_plural_category(locale: &str, value: f64) -> PluralCategory {
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `UI_LOCALIZED_TOOLTIP_SCHEMA` is never used
+  --> crates/voxy_gameplay/src/localization.rs:34:11
+   |
+34 | pub const UI_LOCALIZED_TOOLTIP_SCHEMA: &str = "game.ui-localized-tooltip.v1";
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `UI_LOCALIZED_DROPDOWN_OPTIONS_SCHEMA` is never used
+  --> crates/voxy_gameplay/src/localization.rs:35:11
+   |
+35 | pub const UI_LOCALIZED_DROPDOWN_OPTIONS_SCHEMA: &str = "game.ui-localized-dropdown-options.v1";
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `UI_LOCALIZED_INPUT_HINTS_SCHEMA` is never used
+  --> crates/voxy_gameplay/src/localization.rs:36:11
+   |
+36 | pub const UI_LOCALIZED_INPUT_HINTS_SCHEMA: &str = "game.ui-localized-input-hints.v1";
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `switch_scene_locale` is never used
+   --> crates/voxy_gameplay/src/localization.rs:430:8
+    |
+430 | pub fn switch_scene_locale(scene: &mut SceneGraph, locale: &str) -> Result<(), GameplayError> {
+    |        ^^^^^^^^^^^^^^^^^^^
+
+warning: function `cardinal_plural_category` is never used
+  --> crates/voxy_gameplay/src/localization/format.rs:76:8
+   |
+76 | pub fn cardinal_plural_category(locale: &str, value: f64) -> PluralCategory {
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `voxy_gameplay` (lib) generated 8 warnings
+   Compiling voxy_demos v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_demos)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5m 05s
+     Running unittests src/lib.rs (target/debug/deps/voxy_demos-8eaf842f7ca89936)
+
+running 14 tests
+test hair_bsdf::tests::component_profiles_and_shoulder_are_bounded ... ok
+test hair_bsdf::tests::glint_dual_scattering_and_fresnel_match_references ... ok
+test hair_bsdf::tests::melanin_absorption_matches_reference_and_spectral_order ... ok
+test hair_bsdf::tests::pigment_inversion_recovers_published_presets ... ok
+test hair_bsdf::tests::longitudinal_and_azimuthal_lobes_match_cpu_references ... ok
+test hair_bsdf::tests::hair_material_recompile_key_uses_only_shader_constants ... ok
+test hair_bsdf::tests::material_controls_change_shading ... ok
+test hair_bsdf::tests::assembled_shading_orders_pigment_geometry_and_exposure ... ok
+ROUGHNESS ENERGY r=0.12 ratio=1.006
+LIGHTING SWEEP round30_mean=0.0641 peak=0.2435 | new_default_mean=0.0758 peak=0.2584 | rim_off_newsky_mean=0.0604 peak=0.0604
+RIM LIGHT backlit on/off=0.0669/0.0369 front on/off=0.0265/0.0259
+test hair_bsdf::tests::prelit_shader_default_is_byte_identical_and_injects_constants ... ok
+test hair_bsdf::tests::material_mapping_and_composer_are_consistent ... ok
+test hair_bsdf::tests::rim_backlight_and_sky_gradient_are_calibrated_and_bounded ... ok
+ROUGHNESS ENERGY r=0.22 ratio=1.001
+ROUGHNESS ENERGY r=0.35 ratio=1.000
+ROUGHNESS ENERGY r=0.60 ratio=0.772
+ROUGHNESS ENERGY r=0.80 ratio=0.657
+ROUGHNESS ENERGY r=1.00 ratio=0.610
+test hair_bsdf::tests::roughness_does_not_boost_high_r_energy ... ok
+hair BSDF default: 72 outputs, worst relative error 3.19e-4 (hair_shade(vec3<f32>(1,0.2,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),0.25, 0.36) expected 0.11824689 got 0.11856582)
+hair BSDF WGSL/CPU consistency: 162 outputs, worst relative error 8.51e-4 (hair_shade(vec3<f32>(1,0.2,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),1, 0.42000002) expected 0.31324035 got 0.31409138)
+test hair_bsdf::tests::wgsl_bsdf_matches_cpu_reference_on_gpu ... ok
+hair BSDF rough0.85-cuticle0.9: 72 outputs, worst relative error 2.53e-4 (hair_shade(vec3<f32>(0,-1,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),0.6, 0.55) expected 0.13885736 got 0.13910988)
+hair BSDF rough0.1-cuticle0.1-ao-off: 72 outputs, worst relative error 2.06e-3 (hair_shade(vec3<f32>(1,0.2,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),0.25, 0.36) expected 0.29507726 got 0.29713327)
+test hair_bsdf::tests::wgsl_material_parameters_match_cpu_on_gpu ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 437 filtered out; finished in 3.58s
+

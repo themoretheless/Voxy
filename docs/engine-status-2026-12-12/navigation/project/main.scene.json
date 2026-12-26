@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "camera",
+      "parent": null,
+      "name": "Camera",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.camera.v1": {
+          "legacy": false,
+          "perspective": true,
+          "target": [
+            1.5,
+            0.2,
+            1.0
+          ],
+          "distance": 9.0,
+          "yaw": 0.0,
+          "pitch": 0.0
+        }
+      }
+    },
+    {
+      "id": "floor",
+      "parent": null,
+      "name": "Floor",
+      "active": true,
+      "translation": [
+        2.5,
+        -0.25,
+        1.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            2.5,
+            0.25,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "id": "npc",
+      "parent": null,
+      "name": "NPC",
+      "active": true,
+      "translation": [
+        0.5,
+        0.1,
+        0.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.character.v1": {
+          "half_extents": [
+            0.1,
+            0.1,
+            0.1
+          ],
+          "speed": 2.0,
+          "gravity": -9.8,
+          "jump_speed": 3.0
+        },
+        "game.npc-destination.v1": {
+          "origin": [
+            0.0,
+            0.0
+          ],
+          "cells": [
+            5,
+            2
+          ],
+          "cell_size": 1.0,
+          "floor_y": [
+            -0.1,
+            0.2
+          ],
+          "max_step_height": 0.02,
+          "max_slope_tan": 0.6,
+          "min_clearance": 0.4,
+          "goal": [
+            4.5,
+            0.5
+          ]
+        }
+      }
+    }
+  ]
+}

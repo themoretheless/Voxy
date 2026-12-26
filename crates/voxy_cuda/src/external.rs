@@ -51,13 +51,7 @@ impl CudaCompute {
         #[cfg(feature = "cuda")]
         {
             let reservation = self.allocation_budget.reserve(allocation_bytes)?;
-            let module = self
-                .context
-                .load_module(cudarc::nvrtc::Ptx::from_src(include_str!("affine.ptx")))
-                .map_err(CudaError::Driver)?;
-            let function = module
-                .load_function("affine_u32")
-                .map_err(CudaError::Driver)?;
+            let function = self.cached_affine_function()?;
             // SAFETY: Caller guarantees export type, size, GPU identity and exclusive
             // graphics ownership. cudarc consumes the OS handle according to CUDA's ABI.
             let memory = unsafe {

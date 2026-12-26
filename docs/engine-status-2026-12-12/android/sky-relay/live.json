@@ -1,0 +1,1253 @@
+{
+  "game": "sky-relay",
+  "app": "dev.voxy.game.g95f7f5bf80163525d87e.qa",
+  "apk_sha256": "4858eff6df5890d0e64b7e323c2dcb372b5170549d09800ada2c42cc02d6c1bf",
+  "game_sha256": "95f7f5bf80163525d87e1cdd9717194a1adf714551ee4951f3726b4315b79e89",
+  "api": "35",
+  "abi": "arm64-v8a",
+  "model": "sdk_gphone64_arm64",
+  "live": true,
+  "emulator": true,
+  "smoke": false,
+  "start": {
+    "audio_samples": 4054400,
+    "event": "presented",
+    "failure": null,
+    "focused": true,
+    "frames": 3,
+    "hud": [
+      44,
+      44,
+      2252,
+      926
+    ],
+    "observation": {
+      "active_objects": 29,
+      "scene": "main.scene.json",
+      "scene_blake3": "62a398b212d9d272902a1d58faa472128669a656986cf516ce94e14774c3344b",
+      "step": 0,
+      "tick": 2534,
+      "watch": {
+        "hero": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            0.5,
+            3.549999952316284
+          ]
+        }
+      }
+    },
+    "on_resume": {
+      "active_objects": 29,
+      "scene": "main.scene.json",
+      "scene_blake3": "2e2a663624de0783c083b1c16da6f2efcabbdec93de6000aa2f998c34a964b47",
+      "step": 0,
+      "tick": 2522,
+      "watch": {
+        "hero": {
+          "active": true,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            0.5,
+            3.549999952316284
+          ]
+        }
+      }
+    },
+    "pid": 24841,
+    "restored": 2522,
+    "save_failed": false,
+    "scene": "main.scene.json",
+    "size": [
+      2340,
+      1080
+    ],
+    "starts": 1,
+    "tick": 2534,
+    "touch_history": [],
+    "touches": 0,
+    "transitions": 10
+  },
+  "capture": {
+    "size": [
+      2340,
+      1080
+    ],
+    "center_colors": 346,
+    "blank_reads": 0,
+    "raw_sha256": "0b7366c746a0aebf7e2db97465713d908bddf9ce781cdc5e5d95ac042237eab8",
+    "png_sha256": "a367b1790f58104400619e827cf8d1d9a2487d8707742cf7a1982c3a95bf398b"
+  },
+  "interaction": {
+    "podium": {
+      "size": [
+        2340,
+        1080
+      ],
+      "center_colors": 161,
+      "blank_reads": 0,
+      "raw_sha256": "8ff286962fa64abe858235a0d35aeb4a7224f235b6cb27444d2aae3c135a7cd1",
+      "png_sha256": "cd3a9438cd9b6c6ea0b8f052482f19a27ede5ec2faf763e67a3a7fe4b1d691ca"
+    },
+    "checkpoints": [
+      {
+        "audio_samples": 4140800,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 13,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 7,
+          "scene": "victory.scene.json",
+          "scene_blake3": "c1c2ba14206db8a73cfbd2ccce5c8b1b48e6b62880e2e830fcfdd1acf2edd650",
+          "step": 0,
+          "tick": 2588,
+          "watch": {
+            "hero": null
+          }
+        },
+        "on_resume": {
+          "active_objects": 29,
+          "scene": "main.scene.json",
+          "scene_blake3": "2e2a663624de0783c083b1c16da6f2efcabbdec93de6000aa2f998c34a964b47",
+          "step": 0,
+          "tick": 2522,
+          "watch": {
+            "hero": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.549999952316284
+              ]
+            }
+          }
+        },
+        "pid": 24841,
+        "restored": 2522,
+        "save_failed": false,
+        "scene": "victory.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 2588,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 11,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 12,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          }
+        ],
+        "touches": 1,
+        "transitions": 11
+      },
+      {
+        "audio_samples": 4304000,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 30,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 29,
+          "scene": "main.scene.json",
+          "scene_blake3": "0342928c7a4f78aa17bd608ebef786d252d43e0d9919e9c91bfe642ef805c7b0",
+          "step": 0,
+          "tick": 2690,
+          "watch": {
+            "hero": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5099999904632568,
+                4.0
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 29,
+          "scene": "main.scene.json",
+          "scene_blake3": "2e2a663624de0783c083b1c16da6f2efcabbdec93de6000aa2f998c34a964b47",
+          "step": 0,
+          "tick": 2522,
+          "watch": {
+            "hero": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.549999952316284
+              ]
+            }
+          }
+        },
+        "pid": 24841,
+        "restored": 2522,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 2690,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 11,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 12,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 28,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 29,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          }
+        ],
+        "touches": 2,
+        "transitions": 12
+      },
+      {
+        "audio_samples": 4371200,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 37,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 29,
+          "scene": "main.scene.json",
+          "scene_blake3": "e905da68c01ba94196beac6201a23d64876b48be5a80fd60ebc2220789fd465f",
+          "step": 0,
+          "tick": 2732,
+          "watch": {
+            "hero": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.0183333158493042,
+                3.549999952316284
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 29,
+          "scene": "main.scene.json",
+          "scene_blake3": "2e2a663624de0783c083b1c16da6f2efcabbdec93de6000aa2f998c34a964b47",
+          "step": 0,
+          "tick": 2522,
+          "watch": {
+            "hero": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.549999952316284
+              ]
+            }
+          }
+        },
+        "pid": 24841,
+        "restored": 2522,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 2732,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 11,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 12,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 28,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 29,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 31,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.25,
+              0.7494600415229797
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 32,
+            "id": 0,
+            "phase": "Moved",
+            "relative": [
+              0.25,
+              0.7413522601127625
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 33,
+            "id": 0,
+            "phase": "Moved",
+            "relative": [
+              0.25,
+              0.5885581970214844
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 34,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.25,
+              0.5
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 35,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.799733579158783,
+              0.7494600415229797
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 36,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.799733579158783,
+              0.7494600415229797
+            ]
+          }
+        ],
+        "touches": 4,
+        "transitions": 12
+      },
+      {
+        "audio_samples": 4380800,
+        "event": "suspended",
+        "failure": null,
+        "focused": false,
+        "frames": 38,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 29,
+          "scene": "main.scene.json",
+          "scene_blake3": "d9003dbdeb5115a034769eff9b327735b8c314d3611b0a74659f72ab7909df87",
+          "step": 0,
+          "tick": 2738,
+          "watch": {
+            "hero": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.3966666460037231,
+                3.549999952316284
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 29,
+          "scene": "main.scene.json",
+          "scene_blake3": "2e2a663624de0783c083b1c16da6f2efcabbdec93de6000aa2f998c34a964b47",
+          "step": 0,
+          "tick": 2522,
+          "watch": {
+            "hero": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.549999952316284
+              ]
+            }
+          }
+        },
+        "pid": 24841,
+        "restored": 2522,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 2738,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 11,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 12,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 28,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 29,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 31,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.25,
+              0.7494600415229797
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 32,
+            "id": 0,
+            "phase": "Moved",
+            "relative": [
+              0.25,
+              0.7413522601127625
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 33,
+            "id": 0,
+            "phase": "Moved",
+            "relative": [
+              0.25,
+              0.5885581970214844
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 34,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.25,
+              0.5
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 35,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.799733579158783,
+              0.7494600415229797
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 36,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.799733579158783,
+              0.7494600415229797
+            ]
+          }
+        ],
+        "touches": 4,
+        "transitions": 12
+      },
+      {
+        "audio_samples": 4432000,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 45,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 29,
+          "scene": "main.scene.json",
+          "scene_blake3": "2c34769eb9e8ce19473375817337f9d54110edce5ba7fcd8ea7e0bdbdbd487d3",
+          "step": 0,
+          "tick": 2770,
+          "watch": {
+            "hero": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.0499999523162842,
+                3.549999952316284
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 29,
+          "scene": "main.scene.json",
+          "scene_blake3": "d9003dbdeb5115a034769eff9b327735b8c314d3611b0a74659f72ab7909df87",
+          "step": 0,
+          "tick": 2738,
+          "watch": {
+            "hero": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.3966666460037231,
+                3.549999952316284
+              ]
+            }
+          }
+        },
+        "pid": 24841,
+        "restored": 2522,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 2,
+        "tick": 2770,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 11,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 12,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 28,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 29,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 31,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.25,
+              0.7494600415229797
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 32,
+            "id": 0,
+            "phase": "Moved",
+            "relative": [
+              0.25,
+              0.7413522601127625
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 33,
+            "id": 0,
+            "phase": "Moved",
+            "relative": [
+              0.25,
+              0.5885581970214844
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 34,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.25,
+              0.5
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 35,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.799733579158783,
+              0.7494600415229797
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 36,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.799733579158783,
+              0.7494600415229797
+            ]
+          }
+        ],
+        "touches": 4,
+        "transitions": 12
+      },
+      {
+        "audio_samples": 4441600,
+        "event": "suspended",
+        "failure": null,
+        "focused": false,
+        "frames": 46,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 29,
+          "scene": "main.scene.json",
+          "scene_blake3": "28606a98d1e6ad64c3dd418919ec757905dbca3482007cb262f65fbf22cf70dd",
+          "step": 0,
+          "tick": 2776,
+          "watch": {
+            "hero": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5416666865348816,
+                3.549999952316284
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 29,
+          "scene": "main.scene.json",
+          "scene_blake3": "d9003dbdeb5115a034769eff9b327735b8c314d3611b0a74659f72ab7909df87",
+          "step": 0,
+          "tick": 2738,
+          "watch": {
+            "hero": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                1.3966666460037231,
+                3.549999952316284
+              ]
+            }
+          }
+        },
+        "pid": 24841,
+        "restored": 2522,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 2,
+        "tick": 2776,
+        "touch_history": [
+          {
+            "actions": 0,
+            "capture": 0,
+            "frame": 11,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": null,
+            "frame": 12,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 1,
+            "capture": 0,
+            "frame": 28,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 29,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.062166959047317505,
+              0.055075593292713165
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 31,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.25,
+              0.7494600415229797
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 32,
+            "id": 0,
+            "phase": "Moved",
+            "relative": [
+              0.25,
+              0.7413522601127625
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 33,
+            "id": 0,
+            "phase": "Moved",
+            "relative": [
+              0.25,
+              0.5885581970214844
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 34,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.25,
+              0.5
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 35,
+            "id": 0,
+            "phase": "Started",
+            "relative": [
+              0.799733579158783,
+              0.7494600415229797
+            ]
+          },
+          {
+            "actions": 2,
+            "capture": null,
+            "frame": 36,
+            "id": 0,
+            "phase": "Ended",
+            "relative": [
+              0.799733579158783,
+              0.7494600415229797
+            ]
+          }
+        ],
+        "touches": 4,
+        "transitions": 12
+      },
+      {
+        "audio_samples": 4460800,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 3,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 29,
+          "scene": "main.scene.json",
+          "scene_blake3": "ed4e640fd0c4e803da53d860549a5dfe74647e5efc55e78f7e89d4a399818cb8",
+          "step": 0,
+          "tick": 2788,
+          "watch": {
+            "hero": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.549999952316284
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 29,
+          "scene": "main.scene.json",
+          "scene_blake3": "28606a98d1e6ad64c3dd418919ec757905dbca3482007cb262f65fbf22cf70dd",
+          "step": 0,
+          "tick": 2776,
+          "watch": {
+            "hero": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5416666865348816,
+                3.549999952316284
+              ]
+            }
+          }
+        },
+        "pid": 25144,
+        "restored": 2776,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 2788,
+        "touch_history": [],
+        "touches": 0,
+        "transitions": 12
+      },
+      {
+        "audio_samples": 4566400,
+        "event": "presented",
+        "failure": null,
+        "focused": true,
+        "frames": 15,
+        "hud": [
+          44,
+          44,
+          2252,
+          926
+        ],
+        "observation": {
+          "active_objects": 29,
+          "scene": "main.scene.json",
+          "scene_blake3": "b3090277b950d1f51272b2f8e78e52747d64a6f4f5c711395cc78fdce786fae7",
+          "step": 0,
+          "tick": 2854,
+          "watch": {
+            "hero": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.549999952316284
+              ]
+            }
+          }
+        },
+        "on_resume": {
+          "active_objects": 29,
+          "scene": "main.scene.json",
+          "scene_blake3": "28606a98d1e6ad64c3dd418919ec757905dbca3482007cb262f65fbf22cf70dd",
+          "step": 0,
+          "tick": 2776,
+          "watch": {
+            "hero": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5416666865348816,
+                3.549999952316284
+              ]
+            }
+          }
+        },
+        "pid": 25144,
+        "restored": 2776,
+        "save_failed": false,
+        "scene": "main.scene.json",
+        "size": [
+          2340,
+          1080
+        ],
+        "starts": 1,
+        "tick": 2854,
+        "touch_history": [],
+        "touches": 0,
+        "transitions": 12
+      }
+    ],
+    "slot_sha256": "805f77a6e53ae6f1dda01a49ff78118930897bd877152a34771d60f5e609b084",
+    "resumed": {
+      "size": [
+        2340,
+        1080
+      ],
+      "center_colors": 347,
+      "blank_reads": 0,
+      "raw_sha256": "ff42bec658c58cdf231865e9c9f49e93ae850f31086e783905b1f4528145114c",
+      "png_sha256": "2f2f13b70f926f8e81fe3d711efda93d3ffea70fedcf0f9059ebbaed423e0da1"
+    },
+    "native": {
+      "audioRms": 0.011121324511456173,
+      "captureBlake3": null,
+      "completedNpcRoutes": 1,
+      "name": "Reference 3D Action Arena",
+      "objects": 34,
+      "replay": [
+        {
+          "active_objects": 29,
+          "scene": "main.scene.json",
+          "scene_blake3": "28606a98d1e6ad64c3dd418919ec757905dbca3482007cb262f65fbf22cf70dd",
+          "step": 0,
+          "tick": 2776,
+          "watch": {
+            "hero": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5416666865348816,
+                3.549999952316284
+              ]
+            }
+          }
+        },
+        {
+          "active_objects": 29,
+          "scene": "main.scene.json",
+          "scene_blake3": "4074a36269d932be8e54de9aeff06629a7c389a5d3f612d0785c8a8552285d61",
+          "step": 1,
+          "tick": 2777,
+          "watch": {
+            "hero": {
+              "active": true,
+              "rotation": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "translation": [
+                0.0,
+                0.5,
+                3.549999952316284
+              ]
+            }
+          }
+        }
+      ],
+      "scene": "main.scene.json",
+      "sceneTransitions": 12,
+      "ticks": 2777,
+      "triggerEvents": 1
+    }
+  }
+}

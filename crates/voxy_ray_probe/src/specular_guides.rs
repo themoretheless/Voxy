@@ -17,6 +17,10 @@ pub fn probe(
     probe_case(device, adapter, queue, true)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn probe_case(
     device: &wgpu::Device,
     adapter: &wgpu::Adapter,
@@ -724,6 +728,10 @@ fn encode_raster_motion(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn rough_gpu(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -992,6 +1000,10 @@ fn rough_gpu(
 
     Ok(readback)
 }
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn verify_rough_gpu(
     device: &wgpu::Device,
     buffer: &wgpu::Buffer,
@@ -1246,7 +1258,6 @@ fn rough_reference(
     seed: u32,
 ) -> Result<([f64; 3], f64), Box<dyn std::error::Error>> {
     let key = rough_hash(index ^ rough_hash(seed.wrapping_add(0x9e3779b9)));
-    #[allow(clippy::cast_precision_loss)]
     let u = [
         (key >> 8) as f32 / 16777216.0,
         (rough_hash(key) >> 8) as f32 / 16777216.0,
@@ -1275,6 +1286,10 @@ fn rough_reference(
 }
 
 /// Render a static accumulated GGX reflection image using GPU primary surfaces.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub fn render_rough_image(
     device: &wgpu::Device,
     adapter: &wgpu::Adapter,

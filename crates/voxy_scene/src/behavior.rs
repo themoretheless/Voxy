@@ -4,6 +4,15 @@ use crate::{NodeId, SceneGraph, SceneGraphError};
 /// Hooks execute in attachment order. Hooks may edit the scene; activity and handle
 /// validity are checked again before start and update. Panics are not recovered.
 pub trait Behavior: Send + std::fmt::Debug {
+    /// Explicit opt-in state capture. Default refusal prevents silent state loss.
+    /// # Errors
+    /// Reports unsupported behaviors or a behavior-owned codec failure.
+    fn checkpoint(&self) -> Result<crate::BehaviorState, crate::BehaviorCheckpointError> {
+        Err(crate::BehaviorCheckpointError::Unsupported(
+            std::any::type_name::<Self>().into(),
+        ))
+    }
+
     fn awake(&mut self, _scene: &mut SceneGraph, _owner: NodeId) {}
     fn on_enable(&mut self, _scene: &mut SceneGraph, _owner: NodeId) {}
     fn start(&mut self, _scene: &mut SceneGraph, _owner: NodeId) {}
@@ -19,17 +28,33 @@ pub trait Behavior: Send + std::fmt::Debug {
         _phase: f64,
     ) {
     }
+    /// Receives a sampled trigger transition on either active participant.
+    fn trigger_event(&mut self, _scene: &mut SceneGraph, _owner: NodeId, _event: TriggerEvent) {}
     fn on_disable(&mut self, _scene: &mut SceneGraph, _owner: NodeId) {}
     /// Owner may already be invalid when a subtree has been removed.
     fn on_destroy(&mut self, _scene: &mut SceneGraph, _owner: NodeId) {}
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TriggerPhase {
+    Enter,
+    Exit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TriggerEvent {
+    /// Either participant may have been removed before an exit is delivered.
+    pub trigger: NodeId,
+    pub collider: NodeId,
+    pub phase: TriggerPhase,
+}
+
 #[derive(Debug)]
-struct Entry {
-    owner: NodeId,
-    behavior: Box<dyn Behavior>,
-    enabled: bool,
-    started: bool,
+pub(crate) struct Entry {
+    pub(crate) owner: NodeId,
+    pub(crate) behavior: Box<dyn Behavior>,
+    pub(crate) enabled: bool,
+    pub(crate) started: bool,
 }
 
 /// A scheduler owns behavior instances; `SceneGraph` owns data components.
@@ -39,11 +64,12 @@ struct Entry {
 /// destroy callbacks are needed; Rust Drop alone does not dispatch callbacks.
 #[derive(Debug, Default)]
 pub struct BehaviorRunner {
-    entries: Vec<Entry>,
+    pub(crate) entries: Vec<Entry>,
 }
 impl BehaviorRunner {
     /// Awake runs immediately, including for inactive nodes. Enable/start are
-    /// deferred until sync/update. Behaviors added by user code are not serialized.
+    /// deferred until sync/update. Scene documents do not serialize behaviors;
+    /// explicit runtime checkpoints require opt-in behavior codecs.
     /// # Errors
     /// Rejects stale or foreign handles before calling awake.
     pub fn attach<B: Behavior + 'static>(
@@ -142,6 +168,26 @@ impl BehaviorRunner {
         if name.is_empty() || !phase.is_finite() || phase < 0. {
             return;
         }
+        self.deliver_to(scene, owner, |behavior, scene| {
+            behavior.animation_event(scene, owner, name, phase);
+        });
+    }
+
+    /// Delivers to the active trigger and collider, in that order.
+    pub fn trigger_event(&mut self, scene: &mut SceneGraph, event: TriggerEvent) {
+        for owner in [event.trigger, event.collider] {
+            self.deliver_to(scene, owner, |behavior, scene| {
+                behavior.trigger_event(scene, owner, event);
+            });
+        }
+    }
+
+    fn deliver_to(
+        &mut self,
+        scene: &mut SceneGraph,
+        owner: NodeId,
+        mut deliver: impl FnMut(&mut dyn Behavior, &mut SceneGraph),
+    ) {
         self.sync(scene);
         for entry in &mut self.entries {
             if entry.owner != owner
@@ -155,7 +201,7 @@ impl BehaviorRunner {
                 entry.behavior.start(scene, owner);
             }
             if scene.active_in_hierarchy(owner) == Ok(true) {
-                entry.behavior.animation_event(scene, owner, name, phase);
+                deliver(entry.behavior.as_mut(), scene);
             }
         }
         self.sync(scene);

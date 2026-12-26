@@ -1,0 +1,1710 @@
+[
+  {
+    "active_objects": 12,
+    "scene": "main.scene.json",
+    "scene_blake3": "007fde8b563dec51c5d8ecd4329f4caa500469fa65bb544b71ce64640e01e8f3",
+    "step": 0,
+    "tick": 0,
+    "watch": {
+      "closeup-turntable": null,
+      "copper-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.12999999523162842,
+          3.140000104904175,
+          -0.20000000298023224
+        ]
+      },
+      "turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "ui-welcome-banner": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 12,
+    "scene": "main.scene.json",
+    "scene_blake3": "2ae3d00948806dfe9999421e2adcfbbecd290deb9e2c21b1224a862f8156e9f6",
+    "step": 1,
+    "tick": 1,
+    "watch": {
+      "closeup-turntable": null,
+      "copper-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.12783676385879517,
+          3.1548099517822266,
+          -0.20000000298023224
+        ]
+      },
+      "turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0031666613649576902,
+          0.0,
+          0.9999949932098389
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "ui-welcome-banner": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 12,
+    "scene": "main.scene.json",
+    "scene_blake3": "88101346f02b5fb1d12064e3c3e11774df8bbc54fc195db3637f94a07b81e2c5",
+    "step": 6,
+    "tick": 6,
+    "watch": {
+      "closeup-turntable": null,
+      "copper-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.12367507815361023,
+          3.1833012104034424,
+          -0.20000000298023224
+        ]
+      },
+      "turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.018998855724930763,
+          0.0,
+          0.9998195767402649
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "ui-welcome-banner": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 12,
+    "scene": "main.scene.json",
+    "scene_blake3": "725873a596ac8e953ceb06d946408497d565fc0461849ac12d4b2107cf8cadc2",
+    "step": 7,
+    "tick": 7,
+    "watch": {
+      "closeup-turntable": null,
+      "copper-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.1234264075756073,
+          3.1850037574768066,
+          -0.20000000298023224
+        ]
+      },
+      "turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.022164849564433098,
+          0.0,
+          0.9997543096542358
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "ui-welcome-banner": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 11,
+    "scene": "main.scene.json",
+    "scene_blake3": "e1be6510a1a7c87ca8cd11be93b6f852e5ca1f4f4809f17749135410cedd83c3",
+    "step": 17,
+    "tick": 17,
+    "watch": {
+      "closeup-turntable": null,
+      "copper-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.12286920845508575,
+          3.1888186931610107,
+          -0.20000000298023224
+        ]
+      },
+      "turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0538073405623436,
+          0.0,
+          0.9985514283180237
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "ui-welcome-banner": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 11,
+    "scene": "main.scene.json",
+    "scene_blake3": "03e95eb805d3e0399090199d16c1d94ea458be735ab9332f9cf5006e314d331f",
+    "step": 25,
+    "tick": 25,
+    "watch": {
+      "closeup-turntable": null,
+      "copper-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.12285447120666504,
+          3.1889193058013916,
+          -0.20000000298023224
+        ]
+      },
+      "turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.07908400148153305,
+          0.0,
+          0.9968679547309875
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "ui-welcome-banner": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 11,
+    "scene": "main.scene.json",
+    "scene_blake3": "4e75b963cd13c28e723fd31009fe415201807de781b0ec5f960d3e98a244995d",
+    "step": 35,
+    "tick": 35,
+    "watch": {
+      "closeup-turntable": null,
+      "copper-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.12285362184047699,
+          3.18892502784729,
+          -0.20000000298023224
+        ]
+      },
+      "turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.1106066033244133,
+          0.0,
+          0.9938643574714661
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "ui-welcome-banner": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 11,
+    "scene": "main.scene.json",
+    "scene_blake3": "2d6ebbc24ed8c7e131dcc743771fe33bd09b35e556922ee58fabd4fb1600ef69",
+    "step": 42,
+    "tick": 42,
+    "watch": {
+      "closeup-turntable": null,
+      "copper-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.12285353988409042,
+          3.18892502784729,
+          -0.20000000298023224
+        ]
+      },
+      "turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.13260824978351593,
+          0.0,
+          0.9911685585975647
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "ui-welcome-banner": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 11,
+    "scene": "closeup.scene.json",
+    "scene_blake3": "c8341c83f9616683941d671c5382219a31c6ea931fd8b9e9d901fedcbe852a5c",
+    "step": 43,
+    "tick": 43,
+    "watch": {
+      "closeup-turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "copper-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": null,
+      "turntable": null,
+      "ui-welcome-banner": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 11,
+    "scene": "closeup.scene.json",
+    "scene_blake3": "d5e7c772341535fee08472041c2a1ca36208a69c59a21a35378d8c00d661aed1",
+    "step": 51,
+    "tick": 51,
+    "watch": {
+      "closeup-turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.02699672244489193,
+          0.0,
+          0.9996355772018433
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "copper-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": null,
+      "turntable": null,
+      "ui-welcome-banner": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 11,
+    "scene": "closeup.scene.json",
+    "scene_blake3": "c15e8b4f461d4a04824fd1e06a5b104a4acdf31146620237d3bf10b715c71dc9",
+    "step": 60,
+    "tick": 60,
+    "watch": {
+      "closeup-turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.057343535125255585,
+          0.0,
+          0.9983545541763306
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "copper-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": null,
+      "turntable": null,
+      "ui-welcome-banner": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 12,
+    "scene": "main.scene.json",
+    "scene_blake3": "007fde8b563dec51c5d8ecd4329f4caa500469fa65bb544b71ce64640e01e8f3",
+    "step": 61,
+    "tick": 61,
+    "watch": {
+      "closeup-turntable": null,
+      "copper-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.12999999523162842,
+          3.140000104904175,
+          -0.20000000298023224
+        ]
+      },
+      "turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "ui-welcome-banner": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 12,
+    "scene": "main.scene.json",
+    "scene_blake3": "922ef14659c93a0f70d091b3bbb49274ef53cbefe0b6e634c412a6663d2079a4",
+    "step": 69,
+    "tick": 69,
+    "watch": {
+      "closeup-turntable": null,
+      "copper-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.12325301766395569,
+          3.1861908435821533,
+          -0.20000000298023224
+        ]
+      },
+      "turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.025330625474452972,
+          0.0,
+          0.9996792078018188
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "ui-welcome-banner": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 12,
+    "scene": "main.scene.json",
+    "scene_blake3": "67faeb35693dc67c6410cd407e9ea3a7f94873d64a5f95c706400fc3dc608130",
+    "step": 73,
+    "tick": 73,
+    "watch": {
+      "closeup-turntable": null,
+      "copper-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.1229480504989624,
+          3.188278913497925,
+          -0.20000000298023224
+        ]
+      },
+      "turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.03799085319042206,
+          0.0,
+          0.9992780685424805
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "ui-welcome-banner": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 11,
+    "scene": "closeup.scene.json",
+    "scene_blake3": "c8341c83f9616683941d671c5382219a31c6ea931fd8b9e9d901fedcbe852a5c",
+    "step": 74,
+    "tick": 74,
+    "watch": {
+      "closeup-turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "copper-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": null,
+      "turntable": null,
+      "ui-welcome-banner": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 11,
+    "scene": "closeup.scene.json",
+    "scene_blake3": "bd794563ac890e924a10f713e728bfed846bdb5d14810ed1ea2fd7d980c3648f",
+    "step": 84,
+    "tick": 84,
+    "watch": {
+      "closeup-turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.03374360129237175,
+          0.0,
+          0.9994305968284607
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "copper-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": null,
+      "turntable": null,
+      "ui-welcome-banner": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 11,
+    "scene": "closeup.scene.json",
+    "scene_blake3": "d514b385aa62d7d9183fef777b46e580dd8f7e2e887b859c024c211a63bb04bd",
+    "step": 92,
+    "tick": 92,
+    "watch": {
+      "closeup-turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.06071264669299126,
+          0.0,
+          0.9981552958488464
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "copper-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": null,
+      "turntable": null,
+      "ui-welcome-banner": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 12,
+    "scene": "main.scene.json",
+    "scene_blake3": "007fde8b563dec51c5d8ecd4329f4caa500469fa65bb544b71ce64640e01e8f3",
+    "step": 95,
+    "tick": 95,
+    "watch": {
+      "closeup-turntable": null,
+      "copper-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.12999999523162842,
+          3.140000104904175,
+          -0.20000000298023224
+        ]
+      },
+      "turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "ui-welcome-banner": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 12,
+    "scene": "main.scene.json",
+    "scene_blake3": "12e296a233b77e2da0430f0084d03cf4e4cfda944a045795dd60f4d63817b5bd",
+    "step": 111,
+    "tick": 111,
+    "watch": {
+      "closeup-turntable": null,
+      "copper-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "jade-loop": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pearl-loop": {
+        "active": false,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.2799999713897705,
+          0.0
+        ]
+      },
+      "pendant-lamp": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.12287596613168716,
+          3.188772439956665,
+          -0.20000000298023224
+        ]
+      },
+      "turntable": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.05064499005675316,
+          0.0,
+          0.9987167119979858
+        ],
+        "translation": [
+          0.0,
+          0.328000009059906,
+          0.0
+        ]
+      },
+      "ui-welcome-banner": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  }
+]

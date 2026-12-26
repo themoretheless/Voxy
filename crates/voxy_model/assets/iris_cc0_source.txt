@@ -1,0 +1,16 @@
+Photographic iris detail source
+
+Title: blue, eye, eyebrow, iris, close up, macro (photo 1542443)
+Source page: https://pxhere.com/en/photo/1542443
+Original image: https://c.pxhere.com/photos/1f/3b/blue_eyes_close_up_eyeball_eyesight_iris_macro_pupil_sight-1542443.jpg!d
+License: Creative Commons CC0 1.0 Universal (public domain dedication)
+License text: https://creativecommons.org/publicdomain/zero/1.0/
+
+Changes made for Voxy:
+- Cropped and radially remapped to exclude eyelids and sclera.
+- Selectively recolored from blue to green while preserving the warm pupillary zone.
+- Resized and encoded as JPEG.
+- Runtime recoloring, anatomical pupil remapping, rotation and mirroring are performed by voxy_model::eye.
+
+The source page explicitly states that the image is released under CC0 and may be
+modified, distributed and used royalty-free, including commercially, without attribution.

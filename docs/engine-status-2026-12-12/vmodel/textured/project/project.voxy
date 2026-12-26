@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "name": "Browser Textured Vmodel",
+  "asset_manifest": "assets.json",
+  "startup_scene": "main.scene.json"
+}

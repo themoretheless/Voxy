@@ -2,14 +2,7 @@
 use crate::EditorError;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DirectionalShadowFilter {
-    #[default]
-    Hard,
-    Pcf3x3,
-    Pcf5x5,
-}
+pub use voxy_render::{OpaqueShadowCaster, ShadowFilter as DirectionalShadowFilter};
 /// World-space light camera box: X/Y are image width/height, Z is depth along
 /// photon travel. The directional light's vector points toward the source.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -84,54 +77,17 @@ impl DirectionalShadow {
         if !light.valid() {
             return Err("invalid shadow light".into());
         }
-        let d = glam::Vec3::from_array(light.direction);
-        let direction = (d / d.abs().max_element()).normalize();
-        let up = glam::Vec3::from_array(self.up);
-        let up = (up / up.abs().max_element()).normalize();
-        if direction.cross(up).length_squared() < 1e-8 {
-            return Err("shadow camera up is parallel to light direction".into());
-        }
-        let center = glam::Vec3::from_array(self.center);
-        let camera = voxy_render::SceneCamera {
-            eye: center + direction * (self.extent[2] * 0.5),
-            target: center,
-            up,
-            projection: voxy_render::SceneProjection::Orthographic {
-                left: -self.extent[0] * 0.5,
-                right: self.extent[0] * 0.5,
-                bottom: -self.extent[1] * 0.5,
-                top: self.extent[1] * 0.5,
-                near: 0.,
-                far: self.extent[2],
-            },
-        };
-        let light_from_world = camera.view_projection()?;
-        let det = light_from_world.determinant();
-        if !det.is_finite() || det == 0. || !light_from_world.inverse().is_finite() {
-            return Err("unrepresentable shadow projection".into());
-        }
-        Ok(voxy_render::ShadowSettings {
-            light_from_world,
-            bias: self.bias,
+        voxy_render::DirectionalShadowCamera {
             enabled: self.enabled,
-            filter: match self.filter {
-                DirectionalShadowFilter::Hard => voxy_render::ShadowFilter::Hard,
-                DirectionalShadowFilter::Pcf3x3 => voxy_render::ShadowFilter::Pcf3x3,
-                DirectionalShadowFilter::Pcf5x5 => voxy_render::ShadowFilter::Pcf5x5,
-            },
-        })
-    }
-}
-/// Explicit opt-in to opaque triangle shadows. Texture alpha/transmission are
-/// ignored; do not attach to transparent, cutout or liquid materials.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct OpaqueShadowCaster {
-    pub enabled: bool,
-}
-impl Default for OpaqueShadowCaster {
-    fn default() -> Self {
-        Self { enabled: true }
+            center: self.center,
+            extent: self.extent,
+            up: self.up,
+            resolution: self.resolution,
+            bias: self.bias,
+            filter: self.filter,
+        }
+        .settings(glam::Vec3::from_array(light.direction))
+        .map_err(Into::into)
     }
 }
 
@@ -166,6 +122,7 @@ mod tests {
         };
         let light = crate::DirectionalLight {
             direction: [0., 0., 1.],
+            color: [1.; 3],
             intensity: 4.,
         };
         let settings = shadow.settings(light).unwrap();
@@ -203,6 +160,7 @@ mod tests {
             name: id.into(),
             active: true,
             translation: [0.; 3],
+            precise_translation_bits: None,
             rotation: [0., 0., 0., 1.],
             scale: [1.; 3],
             components,

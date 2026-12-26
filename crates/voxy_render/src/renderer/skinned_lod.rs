@@ -23,6 +23,11 @@ impl Renderer {
                 self.skinned
                     .as_ref()
                     .map_or(0, super::GpuSkinnedMesh::allocation_bytes)
+                    .saturating_add(
+                        self.actor_groups
+                            .as_ref()
+                            .map_or(0, super::actor_draws::Groups::bytes),
+                    )
             },
             |lod| lod.bytes,
         );
@@ -40,6 +45,8 @@ impl Renderer {
             joints: lod.pose.joints().to_vec(),
             model: lod.pose.model(),
         };
+        self.skinned_envelope = super::voxel_visibility::actor_envelope(lod.pose.source().mesh());
+        self.actor_groups = None;
         self.skinned = Some(gpu);
         self.skinned_lod = Some(lod);
         self.skinned_motion = Some(motion);
@@ -75,8 +82,16 @@ impl Renderer {
         previous: Option<usize>,
     ) -> Result<usize, RendererError> {
         self.check_device()?;
-        let camera = self.skinned_lod_camera();
-        let viewport = [self.config.width, self.config.height];
+        self.select_skinned_lod_in(self.bodycam_enabled, policy, previous)
+    }
+
+    fn select_skinned_lod_in(
+        &mut self,
+        bodycam: bool,
+        policy: LodPolicy,
+        previous: Option<usize>,
+    ) -> Result<usize, RendererError> {
+        let (camera, viewport) = self.skinned_lod_view(bodycam);
         let lod = self
             .skinned_lod
             .as_ref()
@@ -108,8 +123,7 @@ impl Renderer {
         previous: Option<usize>,
     ) -> Result<usize, RendererError> {
         self.check_device()?;
-        let camera = self.skinned_lod_camera();
-        let viewport = [self.config.width, self.config.height];
+        let (camera, viewport) = self.skinned_lod_view(self.bodycam_enabled);
         let lod = self
             .skinned_lod
             .as_ref()
@@ -175,29 +189,53 @@ impl Renderer {
         self.skinned_lod.as_ref().map(GpuSkinnedLod::residency)
     }
 
-    fn skinned_lod_camera(&self) -> SceneCamera {
-        let [x, y] = super::camera_half_extents(self.config.width, self.config.height, self.camera);
-        SceneCamera {
-            eye: self.camera.eye,
-            target: self.camera.target,
-            up: self.camera.up,
-            projection: crate::SceneProjection::Orthographic {
-                left: -x,
-                right: x,
-                bottom: -y,
-                top: y,
-                near: self.camera.near_plane,
-                far: 512.,
+    // Mirror the projection and resolution of the pass consuming the indices.
+    // Explicit bodycam captures can be requested with a different main camera.
+    fn skinned_lod_view(&self, bodycam: bool) -> (SceneCamera, [u32; 2]) {
+        let (projection, viewport) = if bodycam {
+            let (width, height) = self.bodycam_render_size();
+            let [vertical_fov, aspect, near, far] =
+                super::camera_math::perspective_parameters(width, height, self.camera);
+            (
+                crate::SceneProjection::Perspective {
+                    vertical_fov,
+                    aspect,
+                    near,
+                    far,
+                },
+                [width, height],
+            )
+        } else {
+            let [x, y] =
+                super::camera_half_extents(self.config.width, self.config.height, self.camera);
+            (
+                crate::SceneProjection::Orthographic {
+                    left: -x,
+                    right: x,
+                    bottom: -y,
+                    top: y,
+                    near: self.camera.near_plane,
+                    far: super::camera_math::orthographic_far(self.camera),
+                },
+                [self.config.width, self.config.height],
+            )
+        };
+        (
+            SceneCamera {
+                eye: self.camera.eye,
+                target: self.camera.target,
+                up: self.camera.up,
+                projection,
             },
-        }
+            viewport,
+        )
     }
 
-    pub(super) fn refresh_skinned_lod(&mut self) -> Result<(), RendererError> {
+    pub(super) fn refresh_skinned_lod(&mut self, bodycam: bool) -> Result<(), RendererError> {
         if let Some(lod) = &self.skinned_lod
             && let Some(policy) = lod.policy
         {
-            let previous = Some(lod.selected);
-            self.select_skinned_lod(policy, previous)?;
+            self.select_skinned_lod_in(bodycam, policy, Some(lod.selected))?;
         }
         Ok(())
     }

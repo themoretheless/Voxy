@@ -1,0 +1,39 @@
+{
+  "ok": true,
+  "checks": 124,
+  "failures": [],
+  "res": 2048,
+  "maps": 6,
+  "uv": {
+    "islands": 378,
+    "coverage": 0.664637,
+    "texels": 2787689,
+    "zero_area": 0
+  },
+  "artifacts": {
+    "bsn_865997_albedo_2048.png": {
+      "bytes": 2182779,
+      "sha256": "807fb9ce42e0b817b863bdd8a8c862c8b9496b4743c8b99f3dfcdff83ff8828d"
+    },
+    "bsn_865997_roughness_2048.png": {
+      "bytes": 1391723,
+      "sha256": "4df1cb47ade226dba525e400ba453f6f71ffa5bc8aad3131d5e2367a071fdff3"
+    },
+    "bsn_865997_normal_2048.png": {
+      "bytes": 7107336,
+      "sha256": "2e5444e833601849ff5d6894b53f7e89c294813c13af77790a122491ce523c00"
+    },
+    "bsn_865997_ao_2048.png": {
+      "bytes": 1616867,
+      "sha256": "786bd135e0df5841132e4266e5fa4af76708692cdfce6d21c53bf15493a40468"
+    },
+    "bsn_865997_sss_mask_2048.png": {
+      "bytes": 72119,
+      "sha256": "3facdaf8ccd8a5b655e44cc25bec07b7be6a530c6ac632fa74997b7e65aad907"
+    },
+    "bsn_865997_wet_2048.png": {
+      "bytes": 72403,
+      "sha256": "e28843417d85299a4317cf8efd1300e0afa24dd03529186bd4fdf3e6a359b91c"
+    }
+  }
+}

@@ -1,7 +1,33 @@
 //! Surface-attached brow/lash/fuzz strands and animated oral geometry.
-#![allow(clippy::cast_precision_loss)] // Small fixed tessellation counts fit f32 exactly.
+// Small fixed tessellation counts fit f32 exactly.
 use glam::{Mat3, Mat4, Quat, Vec3};
 use voxy_render::SceneVertex;
+
+/// Brow follicles per side.
+const BROW_STRANDS: usize = 940;
+/// Upper lash rows from the lid margin outwards: count, rise above the margin (m),
+/// length and radius relative to the front row.
+const UPPER_LASH_ROWS: [(usize, f32, f32, f32); 3] = [
+    (58, 0.00015, 1.0, 1.0),
+    (50, 0.00036, 0.84, 0.88),
+    (38, 0.00056, 0.63, 0.72),
+];
+/// Lower lash rows: count, drop below the margin (m), relative length.
+const LOWER_LASH_ROWS: [(usize, f32, f32); 2] = [(34, 0.00015, 1.0), (22, 0.00036, 0.7)];
+/// Lashes grow in tufts whose tips lean together along the lid.
+const LASH_TUFTS: f32 = 17.0;
+/// Length of the lid margin between the canthi.
+const LASH_LINE_M: f32 = 0.028;
+/// Fractions of the margin that carry lashes: none grow beside the tear duct and
+/// the rows stop short of the outer canthus.
+const UPPER_LASH_SPAN: [f32; 2] = [0.13, 0.89];
+const LOWER_LASH_SPAN: [f32; 2] = [0.19, 0.88];
+#[cfg(test)]
+pub(crate) const LASHES_PER_SIDE: usize = UPPER_LASH_ROWS[0].0
+    + UPPER_LASH_ROWS[1].0
+    + UPPER_LASH_ROWS[2].0
+    + LOWER_LASH_ROWS[0].0
+    + LOWER_LASH_ROWS[1].0;
 
 #[derive(Clone, Copy, Debug)]
 enum Kind {
@@ -23,14 +49,17 @@ struct Strand {
 #[derive(Debug)]
 pub struct FaceFeatures {
     strands: Vec<Strand>,
-    lash_motion: Vec<physics::secondary_motion::SecondaryMotion>,
+    lash_motion: Vec<physics_bio::secondary_motion::SecondaryMotion>,
     seams: Vec<([u32; 3], [Vec3; 3])>,
-    rims: Vec<Vec<([usize; 3], Vec3)>>,
+    eye_tissue: crate::female_eye_tissue::EyeTissue,
     lash_skin_vertices: Vec<usize>,
     lash_skin_triangles: Vec<[usize; 3]>,
     lash_contact_cache: std::cell::RefCell<Option<physics::hair::TriangleMesh>>,
 }
 #[allow(dead_code)]
+mod appendages;
+use appendages::*;
+
 impl FaceFeatures {
     pub fn advance_lashes(&mut self, dt: f64, acceleration: [f64; 3]) -> Result<(), &'static str> {
         let candidate = self.prepare_lashes(dt, acceleration)?;
@@ -41,7 +70,7 @@ impl FaceFeatures {
         &self,
         dt: f64,
         acceleration: [f64; 3],
-    ) -> Result<Vec<physics::secondary_motion::SecondaryMotion>, &'static str> {
+    ) -> Result<Vec<physics_bio::secondary_motion::SecondaryMotion>, &'static str> {
         let mut candidate = self.lash_motion.clone();
         for (strand, motion) in self.strands.iter().zip(&mut candidate) {
             if matches!(strand.kind, Kind::Lash | Kind::LowerLash) {
@@ -50,15 +79,45 @@ impl FaceFeatures {
         }
         Ok(candidate)
     }
-    pub fn publish_lashes(&mut self, candidate: Vec<physics::secondary_motion::SecondaryMotion>) {
+    pub fn publish_lashes(
+        &mut self,
+        candidate: Vec<physics_bio::secondary_motion::SecondaryMotion>,
+    ) {
         self.lash_motion = candidate;
     }
+    #[cfg(test)]
+    pub(crate) fn lash_checkpoint(&self) -> Vec<[[f64; 3]; 2]> {
+        self.lash_motion
+            .iter()
+            .map(|motion| [motion.offset(), motion.velocity()])
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prepare_lash_checkpoint(
+        &self,
+        states: Vec<[[f64; 3]; 2]>,
+    ) -> Result<Vec<physics_bio::secondary_motion::SecondaryMotion>, &'static str> {
+        if states.len() != self.lash_motion.len() {
+            return Err("invalid lash checkpoint count");
+        }
+        let mut motions = self.lash_motion.clone();
+        for (motion, state) in motions.iter_mut().zip(states) {
+            motion.restore_kinematics(state)?;
+        }
+        Ok(motions)
+    }
+
     pub fn exchange_lashes(
         &mut self,
-        candidate: &mut Vec<physics::secondary_motion::SecondaryMotion>,
+        candidate: &mut Vec<physics_bio::secondary_motion::SecondaryMotion>,
     ) {
         std::mem::swap(&mut self.lash_motion, candidate);
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn new(body: &[SceneVertex], indices: &[u32]) -> Self {
         let face: Vec<[usize; 3]> = indices
             .chunks_exact(3)
@@ -85,7 +144,7 @@ impl FaceFeatures {
                     let triangle = ids.map(|i| Vec3::from_array(body[i].position));
                     // Preserve aperture XY placement while selecting its front surface.
                     let metric = if matches!(kind, Kind::Lash | Kind::LowerLash) {
-                        Vec3::new(1., 1., 0.25)
+                        Vec3::new(1., 1., 0.12)
                     } else {
                         Vec3::ONE
                     };
@@ -113,64 +172,116 @@ impl FaceFeatures {
             });
         };
         for side in [-1., 1.] {
-            for i in 0..600 {
-                let t = i as f32 / 599.;
-                let x = 0.013 + 0.048 * t;
-                let y = 0.737
-                    + 0.009 * (t * std::f32::consts::PI).sin()
-                    + (((i * 73) % 101) as f32 / 100. - 0.5) * 0.007;
+            for i in 0..BROW_STRANDS {
+                // Stratify along the arch and sample the width independently.
+                // Inner hairs stand up, the two edges converge at the tail.
+                let seed = i + if side > 0. { 8111 } else { 10427 };
+                let t = (i as f32 + groom_noise(seed)) / BROW_STRANDS as f32;
+                let row = (groom_noise(seed + 713) + groom_noise(seed + 1361) - 1.) * 0.72
+                    + (groom_noise(seed + 2311) - 0.5) * 0.56;
+                let arch = (t * (0.81 + 0.19 * t) * std::f32::consts::PI).sin();
+                let tail = t * t;
+                // Stagger the nose-side boundary. The first follicles grow
+                // upwards independently and merge into a lower outer stream.
+                let head = (1. - t / 0.245).max(0.).powi(2);
+                let down = groom_noise(seed + 136) < 0.18 + 0.22 * head;
+                let edge = row.abs().clamp(0., 1.);
+                let width = 0.0052 * (1. - 0.64 * tail) + 0.00025 * arch;
+                let x = 0.0112
+                    + 0.0478 * t
+                    + head * (0.0009 * row + 0.0038 * (groom_noise(seed + 1603) - 0.5));
+                let y = 0.7363 + (0.0070 + 0.00024 * side) * arch - 0.0021 * tail + row * width;
                 let z = 0.144 - 0.035 * t;
+                // Neighbouring follicles share flow, with less alignment at the edges.
+                let flow = (t * 34. + side * 1.7).sin() * (0.06 + 0.09 * edge);
+                let lean = flow + 1.03 * (1. - t).powi(4) + 0.30 - 0.92 * tail - 0.59 * row
+                    + (0.48 + 0.24 * head) * (groom_noise(seed + 333) - 0.5);
+                let length = (0.0031 + 0.0038 * groom_noise(seed + 211))
+                    * (1. - 0.29 * tail - 0.09 * head)
+                    * if down { 0.65 } else { 1. };
+                let taper = (1. - 0.31 * tail - 0.34 * head)
+                    * (1. - 0.51 * edge * edge)
+                    * if down { 0.72 } else { 1. };
                 add(
                     Vec3::new(side * x, y, z),
-                    Vec3::new(side * 0.0035, 0.0025 * (1. - t) + 0.0005, 0.0007),
-                    0.000075,
+                    Vec3::new(side * lean.cos(), lean.sin(), 0.) * length,
+                    (0.000040 + 0.000039 * groom_noise(seed + 1867)) * taper,
                     Kind::Brow,
                 );
             }
-            for i in 0..48 {
-                // Stratified roots preserve ordering while avoiding a comb-like row.
-                // Each side has a different deterministic groom.
-                let seed = i + if side > 0. { 193 } else { 71 };
-                let jitter = groom_noise(seed);
-                let length = 0.72 + 0.52 * groom_noise(seed + 409);
-                let t = (i as f32 + 0.7 * (jitter - 0.5)).clamp(0., 47.) / 47.;
-                let x = 0.019 + 0.028 * t;
-                let arc = (t * std::f32::consts::PI).sin();
-                add(
-                    Vec3::new(
-                        side * x,
-                        lid_contour.aperture_at(side * x)[1] + 0.0002,
-                        0.145,
-                    ),
-                    Vec3::new(
-                        side * (-0.0004 + 0.003 * t + 0.0012 * (jitter - 0.5)),
-                        (0.003 + 0.0022 * arc) * length,
-                        (0.0028 + 0.001 * arc) * length,
-                    ),
-                    0.000035 + 0.000018 * groom_noise(seed + 811),
-                    Kind::Lash,
-                );
+            // Staggered rows leave the anterior lid margin: the front row is the
+            // longest, the rows behind it fill in with shorter and finer hairs.
+            // Each row binds to its own triangles on the moving lid.
+            for (row, (count, rise, row_length, row_radius)) in
+                UPPER_LASH_ROWS.into_iter().enumerate()
+            {
+                for i in 0..count {
+                    // Stratified roots preserve ordering while avoiding a comb-like row.
+                    // Each side and row has a different deterministic groom.
+                    let seed = i + 389 * row + if side > 0. { 193 } else { 71 };
+                    let jitter = groom_noise(seed);
+                    let along =
+                        ((i as f32 + 0.5 + 0.9 * (jitter - 0.5)) / count as f32).clamp(0., 1.);
+                    let t = UPPER_LASH_SPAN[0] + (UPPER_LASH_SPAN[1] - UPPER_LASH_SPAN[0]) * along;
+                    let arc = (t * std::f32::consts::PI).sin();
+                    let lean = lash_tuft_lean(t, row, seed);
+                    // Lashes shorten toward the inner corner.
+                    let inner = 0.70 + 0.30 * (along / 0.14).min(1.);
+                    // Correlated length breaks the uniform tip envelope within each row.
+                    let group = (t * LASH_TUFTS + 0.37 * row as f32).floor() as usize;
+                    let bundle = 0.85
+                        + 0.30 * groom_noise(8101 + group * 13 + row * 71 + usize::from(side > 0.));
+                    let length =
+                        (0.78 + 0.40 * groom_noise(seed + 409)) * row_length * inner * bundle;
+                    let fan = (groom_noise(seed + 523) - 0.5) * 0.0011;
+                    let x = 0.019 + LASH_LINE_M * t;
+                    add(
+                        Vec3::new(
+                            side * x,
+                            lid_contour.aperture_at(side * x)[1] + rise + 0.00009 * jitter,
+                            0.145,
+                        ),
+                        Vec3::new(
+                            side * (-0.0007 + 0.0037 * t + fan + lean),
+                            (0.0029 + 0.0024 * arc) * length,
+                            (0.0033 + 0.0018 * arc) * length,
+                        ),
+                        (0.000046 + 0.000026 * groom_noise(seed + 811)) * row_radius,
+                        Kind::Lash,
+                    );
+                }
             }
-            for i in 0..24 {
-                let seed = i + if side > 0. { 2101 } else { 2503 };
-                let jitter = groom_noise(seed);
-                let t = (i as f32 + 0.9 * (jitter - 0.5)).clamp(0., 23.) / 23.;
-                let arc = (t * std::f32::consts::PI).sin();
-                let length = 0.65 + 0.65 * groom_noise(seed + 409);
-                add(
-                    Vec3::new(
-                        side * (0.019 + 0.028 * t),
-                        lid_contour.aperture_at(side * (0.019 + 0.028 * t))[0] - 0.00015,
-                        0.145,
-                    ),
-                    Vec3::new(
-                        side * (0.0002 + 0.0012 * t),
-                        -(0.0012 + 0.0016 * arc) * length,
-                        (0.0012 + 0.0005 * arc) * length,
-                    ),
-                    0.000024 + 0.000012 * groom_noise(seed + 811),
-                    Kind::LowerLash,
-                );
+            for (row, (count, drop, row_length)) in LOWER_LASH_ROWS.into_iter().enumerate() {
+                for i in 0..count {
+                    let seed = i + 389 * row + if side > 0. { 2101 } else { 2503 };
+                    let jitter = groom_noise(seed);
+                    let along =
+                        ((i as f32 + 0.5 + 0.9 * (jitter - 0.5)) / count as f32).clamp(0., 1.);
+                    let t = LOWER_LASH_SPAN[0] + (LOWER_LASH_SPAN[1] - LOWER_LASH_SPAN[0]) * along;
+                    let arc = (t * std::f32::consts::PI).sin();
+                    let lean = 0.95 * lash_tuft_lean(t, row + UPPER_LASH_ROWS.len(), seed);
+                    let length = (0.44 + 0.76 * groom_noise(seed + 409))
+                        * row_length
+                        * (0.72 + 0.28 * (along / 0.25).min(1.));
+                    let x = 0.019 + LASH_LINE_M * t;
+                    add(
+                        Vec3::new(
+                            side * x,
+                            lid_contour.aperture_at(side * x)[0] - drop - 0.00006 * jitter,
+                            0.145,
+                        ),
+                        Vec3::new(
+                            side * (-0.00065
+                                + 0.0023 * t
+                                + 0.00095 * (groom_noise(seed + 127) - 0.5)
+                                + lean),
+                            -(0.0014 + 0.0017 * arc) * length,
+                            (0.0014 + 0.0006 * arc) * length,
+                        ),
+                        0.000020 + 0.000022 * groom_noise(seed + 811),
+                        Kind::LowerLash,
+                    );
+                }
             }
             for i in 0..110 {
                 let t = i as f32 / 109.;
@@ -196,39 +307,12 @@ impl FaceFeatures {
                 is_seal(rest).then_some(([ids[0], ids[1], ids[2]], rest))
             })
             .collect();
-        let mut rims = Vec::new();
-        for side in [-1., 1.] {
-            for upper in [false, true] {
-                let mut rim = Vec::new();
-                for i in 0..=32 {
-                    let t = i as f32 / 32.;
-                    let arc = (t * std::f32::consts::PI).sin();
-                    let point = Vec3::new(
-                        side * (0.019 + 0.028 * t),
-                        if upper {
-                            0.712 + 0.006 * arc
-                        } else {
-                            0.710 - 0.004 * arc
-                        },
-                        0.130,
-                    );
-                    let (ids, weights, _) = face
-                        .iter()
-                        .map(|&ids| {
-                            let triangle = ids.map(|j| Vec3::from_array(body[j].position));
-                            let weights = closest_triangle_weights(point, triangle);
-                            let projected = triangle[0] * weights.x
-                                + triangle[1] * weights.y
-                                + triangle[2] * weights.z;
-                            (ids, weights, point.distance_squared(projected))
-                        })
-                        .min_by(|a, b| a.2.total_cmp(&b.2))
-                        .expect("lid surface");
-                    rim.push((ids, weights));
-                }
-                rims.push(rim);
-            }
-        }
+        let eye_tissue = crate::female_eye_tissue::EyeTissue::new(
+            body,
+            &face,
+            &lid_contour,
+            closest_triangle_weights,
+        );
         let contact_faces: Vec<_> = face
             .iter()
             .copied()
@@ -258,8 +342,8 @@ impl FaceFeatures {
             lash_motion: strands
                 .iter()
                 .map(|_| {
-                    physics::secondary_motion::SecondaryMotion::new(
-                        physics::secondary_motion::Config {
+                    physics_bio::secondary_motion::SecondaryMotion::new(
+                        physics_bio::secondary_motion::Config {
                             frequency: 24.,
                             damping_ratio: 0.3,
                         },
@@ -269,13 +353,13 @@ impl FaceFeatures {
                 .collect(),
             strands,
             seams,
-            rims,
+            eye_tissue,
             lash_skin_vertices,
             lash_skin_triangles,
             lash_contact_cache: Default::default(),
         }
     }
-    #[allow(clippy::too_many_arguments)] // Surface attachment inputs and existing render buffers.
+    // Surface attachment inputs and existing render buffers.
     pub fn append(
         &self,
         body: &[SceneVertex],
@@ -295,7 +379,10 @@ impl FaceFeatures {
             &crate::face_parameters::FaceParameters::default(),
         );
     }
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn append_configured(
         &self,
         body: &[SceneVertex],
@@ -310,7 +397,11 @@ impl FaceFeatures {
             body, normals, vertices, indices, head, pose, parameters, None,
         );
     }
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_lines,
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn append_configured_with_bindings(
         &self,
         body: &[SceneVertex],
@@ -379,6 +470,9 @@ impl FaceFeatures {
             .collect();
         let omit_lashes = std::env::var("VOXY_FACE_DIAGNOSTIC_NO_LASHES").as_deref() == Ok("1");
         let omit_rims = std::env::var("VOXY_FACE_DIAGNOSTIC_NO_RIMS").as_deref() == Ok("1");
+        let hinge_only =
+            std::env::var("VOXY_FACE_DIAGNOSTIC_LASH_HINGE_ONLY").as_deref() == Ok("1");
+        let mut brow_roots = Vec::new();
         for (index, strand) in self.strands.iter().enumerate() {
             if matches!(strand.kind, Kind::Lash | Kind::LowerLash) && omit_lashes {
                 continue;
@@ -399,6 +493,7 @@ impl FaceFeatures {
             let n = n.try_normalize().unwrap_or(Vec3::Z);
             let root = root + n * 0.00008;
             let blink = pose.blink_for_side(strand.side);
+            let lash = matches!(strand.kind, Kind::Lash | Kind::LowerLash);
             let lower = matches!(strand.kind, Kind::LowerLash);
             let fallback_rotation = if lower {
                 Quat::from_rotation_x(-0.35 * blink.clamp(0., 1.))
@@ -407,11 +502,13 @@ impl FaceFeatures {
             };
             // Transport the complete lash shape with its attachment triangle.
             // The posed frame already includes blink, rig and head movement.
-            let rotation = skin_frame(strand.roots.map(|i| Vec3::from_array(body[i].position)))
+            let rotation = lash
+                .then(|| skin_frame(strand.roots.map(|i| Vec3::from_array(body[i].position))))
+                .flatten()
                 .map(|frame| {
                     let surface = frame * strand.bind_frame.conjugate();
                     let hinge = Quat::from_mat4(&head) * fallback_rotation;
-                    if std::env::var("VOXY_FACE_DIAGNOSTIC_LASH_HINGE_ONLY").as_deref() == Ok("1") {
+                    if hinge_only {
                         hinge
                     } else {
                         constrain_lash_rotation(surface, hinge, blink)
@@ -430,10 +527,23 @@ impl FaceFeatures {
                 direction = head.transform_vector3(direction);
             }
             let mut color = match strand.kind {
-                Kind::Brow => [0.065, 0.038, 0.022, 1.],
+                Kind::Brow => [0.078, 0.043, 0.025, 1.],
                 Kind::Lash | Kind::LowerLash => [0.038, 0.025, 0.02, 1.],
                 Kind::Fuzz => [0.43, 0.31, 0.21, 1.],
             };
+            if !matches!(strand.kind, Kind::Fuzz) {
+                // Narrow pigment variation for dense brows. Keep the sparse
+                // lash rows distinct, with less pigment in the lower lid.
+                let variation = groom_noise(index + 561);
+                let tone = match strand.kind {
+                    Kind::Brow => 0.74 + 0.68 * variation,
+                    Kind::LowerLash => 1.25 + 1.20 * variation,
+                    _ => 0.68 + 0.74 * variation,
+                };
+                for c in &mut color[..3] {
+                    *c *= tone;
+                }
+            }
             if !visible {
                 color[3] = 0.;
             }
@@ -454,56 +564,52 @@ impl FaceFeatures {
                     strand.radius * thickness,
                     color,
                 );
+            } else if matches!(strand.kind, Kind::Brow) {
+                // Follow the moving forehead tangent instead of pointing
+                // straight into space where the temple turns away.
+                let tangent = (direction - n * direction.dot(n)).normalize_or_zero();
+                let sweep = head.transform_vector3(Vec3::new(strand.side, -0.42, 0.));
+                let across = (sweep - n * sweep.dot(n)).normalize_or_zero();
+                let len = direction.length();
+                let tip = root + (0.83 * tangent + 0.17 * across) * len + n * 0.00020;
+                let bow = (tangent - across) * (0.065 * len)
+                    + n * (0.00010 + 0.00018 * groom_noise(index + 978));
+                brow_roots.push(vertices.len() as u32);
+                brow_arc(vertices, [root, tip, bow], strand.radius * thickness, color);
             } else {
                 tube(
                     vertices,
                     indices,
                     root,
                     root + direction,
-                    strand.radius * thickness,
+                    [strand.radius * thickness, strand.radius * thickness * 0.2],
                     color,
                 );
             }
         }
-        mark("strands");
-        for rim in &self.rims {
-            if omit_rims {
-                continue;
-            }
-            let points: Vec<_> = rim
-                .iter()
-                .map(|&(ids, weights)| {
-                    let mut point = Vec3::ZERO;
-                    let mut normal = Vec3::ZERO;
-                    for i in 0..3 {
-                        point += Vec3::from_array(body[ids[i]].position) * weights[i];
-                        normal += normals[ids[i]] * weights[i];
-                    }
-                    point + normal.try_normalize().unwrap_or(Vec3::Z) * 0.00008
-                })
-                .collect();
-            for pair in points.windows(2) {
-                let start = vertices.len();
-                tube(
-                    vertices,
-                    indices,
-                    pair[0],
-                    pair[1],
-                    0.00009,
-                    [0.36, 0.17, 0.16, 1.],
-                );
-                // A wet mucocutaneous edge uses the tissue material, not atlas UV.
-                for vertex in &mut vertices[start..] {
-                    vertex.uv = [-1., 0.24];
+        // Draw the shafts emerging from the skin before any translucent tips.
+        // Preserve fixed topology through brow raises and blinks.
+        for row in 0..4 {
+            for &base in &brow_roots {
+                for k in 0..4 {
+                    let a = base + row * 4 + k;
+                    let b = base + row * 4 + (k + 1) % 4;
+                    indices.extend([a, b, a + 4, b, b + 4, a + 4]);
                 }
             }
         }
-        mark("rims");
+        mark("strands");
+        if !omit_rims {
+            self.eye_tissue
+                .append(body, normals, vertices, indices, head, pose);
+        }
+        mark("eye_tissue");
         self.append_lips_with_bindings(body, vertices, indices, head, pose, inherited_colors);
         mark("lips");
         append_oral_anatomy_pose(vertices, indices, head, pose);
         mark("oral_anatomy");
     }
+    #[cfg(test)]
     fn append_lips(
         &self,
         body: &[SceneVertex],
@@ -514,6 +620,10 @@ impl FaceFeatures {
     ) {
         self.append_lips_with_bindings(body, vertices, indices, head, pose, None);
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn append_lips_with_bindings(
         &self,
         body: &[SceneVertex],
@@ -526,6 +636,22 @@ impl FaceFeatures {
         if std::env::var("VOXY_FACE_DIAGNOSTIC_NO_LIP_REPLACEMENT").as_deref() == Ok("1") {
             return;
         }
+        let debug_bind = std::env::var("VOXY_FACE_DIAGNOSTIC_LIP_BIND").as_deref() == Ok("1");
+        // The two uniform subdivisions are common to all seam triangles.
+        let mut tiles = vec![[Vec3::X, Vec3::Y, Vec3::Z]];
+        for _ in 0..2 {
+            tiles = tiles
+                .into_iter()
+                .flat_map(|[a, b, c]| {
+                    let ab = (a + b) * 0.5;
+                    let bc = (b + c) * 0.5;
+                    let ca = (c + a) * 0.5;
+                    [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]
+                })
+                .collect();
+        }
+        let mut polygon = Vec::with_capacity(6);
+        let mut polygon_weights = Vec::with_capacity(6);
         for &(ids, original) in &self.seams {
             let factor = |p: Vec3| {
                 let smooth = |a: f32, b: f32, x: f32| {
@@ -536,19 +662,7 @@ impl FaceFeatures {
             };
             let source = ids.map(|i| body[i as usize]);
             let factors = original.map(factor);
-            let mut tiles = vec![[Vec3::X, Vec3::Y, Vec3::Z]];
-            for _ in 0..2 {
-                tiles = tiles
-                    .into_iter()
-                    .flat_map(|[a, b, c]| {
-                        let ab = (a + b) * 0.5;
-                        let bc = (b + c) * 0.5;
-                        let ca = (c + a) * 0.5;
-                        [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]
-                    })
-                    .collect();
-            }
-            for weights in tiles {
+            for &weights in &tiles {
                 let rest =
                     weights.map(|w| original[0] * w.x + original[1] * w.y + original[2] * w.z);
                 let inherited =
@@ -567,12 +681,14 @@ impl FaceFeatures {
                             + source[2].color[i] * w.z
                     }),
                 });
+                let displaced = rest.map(factor);
                 for i in 0..3 {
-                    let correction = head.transform_vector3(factor(rest[i]) - inherited[i]);
+                    let correction = head.transform_vector3(displaced[i] - inherited[i]);
                     posed[i].position =
                         (Vec3::from_array(posed[i].position) + correction).to_array();
                 }
-                let inherited = rest.map(factor);
+                let inherited = displaced;
+                let distances = rest.map(seam_distance);
                 let bind_normal = (rest[1] - rest[0])
                     .cross(rest[2] - rest[0])
                     .try_normalize()
@@ -580,19 +696,19 @@ impl FaceFeatures {
                 let inner_lip =
                     rest.iter().map(|p| p.z).sum::<f32>() / 3. < 0.150 && bind_normal.z < 0.35;
                 for upper in [true, false] {
-                    let mut polygon = Vec::new();
-                    let mut polygon_weights = Vec::new();
+                    polygon.clear();
+                    polygon_weights.clear();
                     for edge in 0..3 {
                         let next = (edge + 1) % 3;
                         let inside = if upper {
-                            seam_distance(rest[edge]) >= 0.
+                            distances[edge] >= 0.
                         } else {
-                            seam_distance(rest[edge]) <= 0.
+                            distances[edge] <= 0.
                         };
                         let next_inside = if upper {
-                            seam_distance(rest[next]) >= 0.
+                            distances[next] >= 0.
                         } else {
-                            seam_distance(rest[next]) <= 0.
+                            distances[next] <= 0.
                         };
                         if inside {
                             polygon.push(posed[edge]);
@@ -638,7 +754,7 @@ impl FaceFeatures {
                         }
                     }
                     let base = u32::try_from(vertices.len()).expect("lip vertices");
-                    if std::env::var("VOXY_FACE_DIAGNOSTIC_LIP_BIND").as_deref() == Ok("1")
+                    if debug_bind
                         && [119594_u32, 119588, 114385]
                             .into_iter()
                             .any(|id| id >= base && id < base + polygon.len() as u32)
@@ -770,7 +886,7 @@ pub fn open_mouth_surface(vertices: &[SceneVertex], indices: &mut Vec<u32>) -> u
     *indices = kept;
     (before - indices.len()) / 3
 }
-#[allow(clippy::many_single_char_names)] // Local tube basis and endpoint notation.
+// Local tube basis and endpoint notation.
 fn groom_noise(seed: usize) -> f32 {
     let mut bits = (seed as u32).wrapping_add(0x9e37_79b9);
     bits = (bits ^ (bits >> 16)).wrapping_mul(0x85eb_ca6b);
@@ -778,8 +894,24 @@ fn groom_noise(seed: usize) -> f32 {
     bits ^= bits >> 16;
     (bits >> 8) as f32 / 16_777_215.
 }
+/// Sideways lean of a lash tip toward the middle of its tuft, in metres along the
+/// lid. Rows are offset so tufts of neighbouring rows interleave.
+fn lash_tuft_lean(t: f32, row: usize, seed: usize) -> f32 {
+    let phase = t * LASH_TUFTS + 0.37 * row as f32;
+    let tuft = phase.floor();
+    let from_middle = phase - tuft - 0.5;
+    let gather = 0.22 + 0.34 * groom_noise(tuft as usize * 31 + row * 7 + 4409);
+    // A few strays cross their neighbours instead of joining them.
+    let stray = if groom_noise(seed + 2957) < 0.12 {
+        -0.7
+    } else {
+        1.
+    };
+    -from_middle / LASH_TUFTS * LASH_LINE_M * gather * stray
+}
+
 fn lash_rotation(blink: f32) -> Quat {
-    Quat::from_rotation_x(1.35 * blink.clamp(0., 1.))
+    Quat::from_rotation_x(1.45 * blink.clamp(0., 1.))
 }
 
 // Bound the transverse curl by each strand's own length. The former fixed
@@ -789,18 +921,19 @@ fn lash_bend(direction: Vec3, lower: bool, seed: usize) -> Vec3 {
     let lateral = 0.0005 * (groom_noise(seed + 1601) - 0.5);
     Vec3::new(
         lateral * if lower { 0.5 } else { 1. },
-        -direction.y * (0.14 * curl),
-        direction.z * (0.18 * curl),
+        -direction.y * (0.11 * curl),
+        direction.z * (0.14 * curl),
     )
 }
 
 // The root follows the posed triangle. Near closure, constrain its orientation
 // around a lid hinge to avoid following local fold inversions as a rigid turn.
-// The 0.35 rad allowance is an artistic rig limit, not measured anatomy.
+// The allowance is an artistic rig limit, not measured anatomy.
+const CLOSED_LASH_DEVIATION: f32 = 0.12;
 fn constrain_lash_rotation(surface: Quat, hinge: Quat, blink: f32) -> Quat {
     let angle = surface.angle_between(hinge);
-    let limited = if angle > 0.35 {
-        hinge.slerp(surface, 0.35 / angle)
+    let limited = if angle > CLOSED_LASH_DEVIATION {
+        hinge.slerp(surface, CLOSED_LASH_DEVIATION / angle)
     } else {
         surface
     };
@@ -815,663 +948,6 @@ fn skin_frame(triangle: [Vec3; 3]) -> Option<Quat> {
         .try_normalize()?;
     let bitangent = normal.cross(tangent);
     Some(Quat::from_mat3(&Mat3::from_cols(tangent, bitangent, normal)).normalize())
-}
-/// Eight spans and a stable cross-section frame resolve the curled silhouette.
-fn curved_lash(
-    vertices: &mut Vec<SceneVertex>,
-    indices: &mut Vec<u32>,
-    root: Vec3,
-    direction: Vec3,
-    bend: Vec3,
-    contact: Option<(&physics::hair::TriangleMesh, Vec3, &[[f64; 3]])>,
-    radius: f32,
-    color: [f32; 4],
-) {
-    let base = u32::try_from(vertices.len()).expect("lash vertex count");
-    const SPANS: u32 = 16;
-    const SIDES: u32 = 6;
-    let mut points: Vec<_> = (0..=SPANS)
-        .map(|row| {
-            let t = row as f32 / SPANS as f32;
-            root + direction * t + bend * (4. * t * (1. - t))
-        })
-        .collect();
-    let mut corrected = false;
-    if let Some((skin, forward, normals)) = contact {
-        let trace = (root.x + 0.021336).abs() < 0.00005
-            && std::env::var("VOXY_FACE_DIAGNOSTIC_LASH_CONTACT_TRACE").as_deref() == Ok("1");
-        for pass in 0..3 {
-            for row in 1..points.len() {
-                let point = points[row];
-                let t = row as f32 / SPANS as f32;
-                let clearance = radius * (0.04 + 0.96 * (1. - t).powf(0.65)) + 0.00001;
-                let query = point.to_array().map(f64::from);
-                let nearest = if normals.is_empty() {
-                    skin.closest_surface(query)
-                } else {
-                    skin.closest_surface_interpolated(query, normals)
-                };
-                if let Ok((surface, normal)) = nearest {
-                    let surface = Vec3::from_array(surface.map(|v| v as f32));
-                    let mut normal = Vec3::from_array(normal.map(|v| v as f32));
-                    if normal.dot(forward) < 0. {
-                        normal = -normal;
-                    }
-                    let delta = point - surface;
-                    let gap = delta.dot(normal);
-                    if trace {
-                        eprintln!(
-                            "LASH CONTACT TRACE pass={pass} row={row} query={point:?} surface={surface:?} normal={normal:?} distance={} gap={gap}",
-                            delta.length()
-                        );
-                    }
-                    if delta.length() < 0.002 && gap < clearance {
-                        let correction = normal * (clearance - gap).min(0.0005);
-                        // A contact bends a neighborhood instead of one isolated ring.
-                        // The root remains fixed, including for contacts near it.
-                        for (neighbor, position) in points.iter_mut().enumerate().skip(1) {
-                            let distance = neighbor as f32 - row as f32;
-                            let weight = (-distance * distance / 8.).exp()
-                                * (neighbor as f32 / row as f32).min(1.);
-                            *position += correction * weight;
-                        }
-                        corrected = true;
-                    }
-                }
-            }
-        }
-    }
-    if let Some((skin, forward, _)) = contact {
-        for _ in 0..6 {
-            for span in 0..SPANS as usize {
-                let t = span as f32 / SPANS as f32;
-                let clearance = radius * (0.04 + 0.96 * (1. - t).powf(0.65)) + 0.00001;
-                if let Ok(Some((fraction, correction))) = skin.capsule_contact(
-                    points[span].to_array().map(f64::from),
-                    points[span + 1].to_array().map(f64::from),
-                    f64::from(clearance),
-                    forward.to_array().map(f64::from),
-                ) {
-                    let row = span as f32 + fraction as f32;
-                    let correction = Vec3::from_array(correction.map(|v| v as f32));
-                    for (neighbor, point) in points.iter_mut().enumerate().skip(1) {
-                        let d = neighbor as f32 - row;
-                        *point += correction
-                            * (-d * d / 8.).exp()
-                            * (neighbor as f32 / row.max(0.5)).min(1.);
-                    }
-                    corrected = true;
-                }
-            }
-        }
-    }
-    let initial_tangent = (direction + bend * 4.).normalize();
-    let reference = if initial_tangent.y.abs() < 0.9 {
-        Vec3::Y
-    } else {
-        Vec3::X
-    };
-    let initial_u = initial_tangent.cross(reference).normalize();
-    for row in 0..=SPANS {
-        let t = row as f32 / SPANS as f32;
-        let point = points[row as usize];
-        let tangent = if corrected {
-            (points[(row as usize + 1).min(SPANS as usize)]
-                - points[row.saturating_sub(1) as usize])
-                .try_normalize()
-                .unwrap_or(initial_tangent)
-        } else {
-            (direction + bend * (4. - 8. * t)).normalize()
-        };
-        let u = (initial_u - tangent * initial_u.dot(tangent)).normalize();
-        let v = tangent.cross(u);
-        let r = radius * (0.04 + 0.96 * (1. - t).powf(0.65));
-        for segment in 0..SIDES {
-            let angle = segment as f32 * std::f32::consts::TAU / SIDES as f32;
-            vertices.push(SceneVertex {
-                position: (point + (u * angle.cos() + v * angle.sin()) * r).to_array(),
-                uv: [-0.25, 0.45],
-                color,
-            });
-        }
-    }
-    for row in 0..SPANS {
-        for segment in 0..SIDES {
-            let a = base + row * SIDES + segment;
-            let b = base + row * SIDES + (segment + 1) % SIDES;
-            indices.extend([a, b, a + SIDES, b, b + SIDES, a + SIDES]);
-        }
-    }
-}
-fn tube(
-    vertices: &mut Vec<SceneVertex>,
-    indices: &mut Vec<u32>,
-    a: Vec3,
-    b: Vec3,
-    radius: f32,
-    color: [f32; 4],
-) {
-    let axis = (b - a).try_normalize().unwrap_or(Vec3::Z);
-    let reference = if axis.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
-    let u = axis.cross(reference).normalize();
-    let v = axis.cross(u);
-    let base = u32::try_from(vertices.len()).expect("face vertex count");
-    for row in 0..2 {
-        for segment in 0..4 {
-            let angle = segment as f32 * std::f32::consts::FRAC_PI_2;
-            let point = if row == 0 { a } else { b };
-            let r = if row == 0 { radius } else { radius * 0.2 };
-            vertices.push(SceneVertex {
-                position: (point + (u * angle.cos() + v * angle.sin()) * r).to_array(),
-                uv: [0.; 2],
-                color,
-            });
-        }
-    }
-    for segment in 0..4 {
-        let next = (segment + 1) % 4;
-        indices.extend([
-            base + segment,
-            base + next,
-            base + 4 + segment,
-            base + next,
-            base + 4 + next,
-            base + 4 + segment,
-        ]);
-    }
-}
-/// Two complete dental arches, gingiva, tongue, palate and recessed pharynx.
-/// Lower structures share the same jaw displacement as the lower lip.
-#[cfg(test)]
-fn append_oral_anatomy(
-    vertices: &mut Vec<SceneVertex>,
-    indices: &mut Vec<u32>,
-    head: Mat4,
-    jaw: f32,
-) {
-    append_oral_anatomy_pose(
-        vertices,
-        indices,
-        head,
-        crate::female_face::FacePose {
-            jaw,
-            ..Default::default()
-        },
-    );
-}
-fn append_oral_anatomy_pose(
-    vertices: &mut Vec<SceneVertex>,
-    indices: &mut Vec<u32>,
-    head: Mat4,
-    pose: crate::female_face::FacePose,
-) {
-    let jaw = pose.jaw;
-    let omit_teeth = std::env::var("VOXY_FACE_DIAGNOSTIC_NO_TEETH").as_deref() == Ok("1");
-    let mut crowns = Vec::new();
-    for lower in [false, true] {
-        let drop = if lower { 0.010 * jaw } else { 0. };
-        let gum_y = if lower { 0.637 } else { 0.649 } - drop;
-        if std::env::var("VOXY_FACE_DIAGNOSTIC_NO_GINGIVA").as_deref() != Ok("1") {
-            append_gingival_arch(vertices, indices, head, gum_y, lower);
-        }
-        // Incisors, canines, premolars and molars, mirrored on each side.
-        for side in [-1., 1.] {
-            for tooth in 0..8 {
-                let angle = (tooth as f32 + 0.5) * std::f32::consts::FRAC_PI_2 / 8.;
-                let x = side * 0.025 * angle.sin();
-                let z = 0.105 + 0.043 * angle.cos();
-                let (width, height, depth) = match tooth {
-                    0 | 1 => (0.0023, 0.0034, 0.0016),
-                    2 => (0.0021, 0.0035, 0.0022),
-                    3 | 4 => (0.0025, 0.0028, 0.0028),
-                    _ => (0.0031, 0.0026, 0.0033),
-                };
-                let center_y = gum_y + if lower { height * 0.8 } else { -height * 0.8 };
-                let tooth_frame = head
-                    * Mat4::from_translation(Vec3::new(x, center_y, z))
-                    * Mat4::from_rotation_y(side * angle);
-                crowns.push(CrownEnvelope {
-                    inverse: tooth_frame.inverse(),
-                    radii: Vec3::new(width, height, depth) + Vec3::splat(0.0002),
-                    tooth,
-                    lower,
-                });
-                if !omit_teeth {
-                    tooth_crown(
-                        vertices,
-                        indices,
-                        tooth_frame,
-                        Vec3::new(width, height, depth),
-                        tooth,
-                        lower,
-                    );
-                }
-            }
-        }
-    }
-    let start = vertices.len();
-    append_tongue(vertices, indices, head, jaw);
-    let inverse = head.inverse();
-    let aperture = jaw.clamp(0., 1.);
-    for vertex in &mut vertices[start..] {
-        let mut point = inverse.transform_point3(Vec3::from_array(vertex.position));
-        let anterior = ((point.z - 0.103) / 0.036).clamp(0., 1.);
-        let weight = anterior * anterior * (3. - 2. * anterior);
-        point.y += 0.003 * pose.tongue_lift.clamp(-1., 1.) * aperture * weight;
-        point.z += 0.010 * pose.tongue_forward.clamp(0., 1.) * aperture * weight;
-        let mut world = head.transform_point3(point);
-        if aperture > 0. {
-            let retreat = head.transform_vector3(-Vec3::Z * 0.015);
-            for crown in &crowns {
-                if crown.contains(world) {
-                    let mut lo = 0.;
-                    let mut hi = 1.;
-                    for _ in 0..24 {
-                        let t = (lo + hi) * 0.5;
-                        if crown.contains(world + retreat * t) {
-                            lo = t;
-                        } else {
-                            hi = t;
-                        }
-                    }
-                    world += retreat * hi;
-                }
-            }
-        }
-        vertex.position = world.to_array();
-    }
-    if std::env::var("VOXY_FACE_DIAGNOSTIC_NO_PALATE").as_deref() != Ok("1") {
-        ellipsoid(
-            vertices,
-            indices,
-            head,
-            Vec3::new(0., 0.651, 0.118),
-            Vec3::new(0.020, 0.0028, 0.019),
-            [0.30, 0.09, 0.105, 1.],
-        );
-    }
-    // Buccal lining surrounds the teeth and joins the deeper oral cavity.
-    // An open front preserves the lip aperture; side walls cover the head shell
-    // that would otherwise be seen as beige skin behind the dental arches.
-    if std::env::var("VOXY_FACE_DIAGNOSTIC_NO_BUCCAL").as_deref() != Ok("1") {
-        let lining_base = u32::try_from(vertices.len()).expect("buccal lining vertex count");
-        for ring in 0..=8 {
-            let t = ring as f32 / 8.;
-            for segment in 0..24 {
-                let angle = segment as f32 * std::f32::consts::TAU / 24.;
-                let x = (0.026 - 0.008 * t) * angle.cos();
-                let front_x = 0.026 * angle.cos();
-                let seam = crate::female_face::mouth_seam(front_x);
-                let front_z = 0.148 - 5. * front_x * front_x;
-                let lower_weight =
-                    crate::female_face::jaw_weight(Vec3::new(front_x, seam - 0.000001, front_z));
-                let opening = lower_weight * (-angle.sin()).max(0.) * jaw;
-                let front_y = seam + 0.001 * angle.sin() - 0.010 * opening;
-                let back_y = 0.640 - 0.005 * jaw + (0.009 + 0.003 * jaw) * angle.sin();
-                let point = Vec3::new(
-                    x,
-                    front_y * (1. - t) + back_y * t,
-                    0.148 - 0.040 * t - (5. + 15. * t) * x * x - 0.002 * opening * (1. - t),
-                );
-                vertices.push(SceneVertex {
-                    position: head.transform_point3(point).to_array(),
-                    uv: [-1., 0.42],
-                    color: [0.23, 0.060, 0.078, 1.],
-                });
-            }
-        }
-        for ring in 0..8 {
-            for segment in 0..24 {
-                let a = lining_base + ring * 24 + segment;
-                let b = lining_base + ring * 24 + (segment + 1) % 24;
-                indices.extend([a, b, a + 24, b, b + 24, a + 24]);
-            }
-        }
-    }
-    // A narrowing tunnel avoids a flat black plate immediately behind the teeth.
-    let base = u32::try_from(vertices.len()).expect("pharynx vertex count");
-    for ring in 0..=8 {
-        let t = ring as f32 / 8.;
-        for segment in 0..24 {
-            let angle = segment as f32 * std::f32::consts::TAU / 24.;
-            let x = (0.018 - 0.011 * t) * angle.cos();
-            let point = Vec3::new(
-                x,
-                0.640 - 0.005 * jaw
-                    + (0.009 + 0.003 * jaw - (0.005 + 0.003 * jaw) * t) * angle.sin(),
-                0.108 - 0.023 * t - 20. * x * x * (1. - t),
-            );
-            let light = 1. - 0.85 * t;
-            vertices.push(SceneVertex {
-                position: head.transform_point3(point).to_array(),
-                uv: [-1., 0.55],
-                color: [0.12 * light, 0.026 * light, 0.037 * light, 1.],
-            });
-        }
-    }
-    for ring in 0..8 {
-        for segment in 0..24 {
-            let a = base + ring * 24 + segment;
-            let b = base + ring * 24 + (segment + 1) % 24;
-            indices.extend([a, b, a + 24, b, b + 24, a + 24]);
-        }
-    }
-    ellipsoid(
-        vertices,
-        indices,
-        head,
-        Vec3::new(0., 0.640 - 0.005 * jaw, 0.084),
-        Vec3::new(0.007, 0.004, 0.002),
-        [0.008, 0.002, 0.003, 1.],
-    );
-    ellipsoid(
-        vertices,
-        indices,
-        head,
-        Vec3::new(0., 0.645, 0.106),
-        Vec3::new(0.0018, 0.0037, 0.002),
-        [0.33, 0.095, 0.11, 1.],
-    );
-}
-const CANINE_TAPER: f32 = 0.20;
-// One connected arch replaces overlapping independent collars. Scalloping
-// follows the dental spacing; this remains a procedural approximation.
-fn append_gingival_arch(
-    vertices: &mut Vec<SceneVertex>,
-    indices: &mut Vec<u32>,
-    head: Mat4,
-    gum_y: f32,
-    lower: bool,
-) {
-    const ROWS: u32 = 128;
-    const SIDES: u32 = 16;
-    let base = vertices.len() as u32;
-    for row in 0..=ROWS {
-        let angle = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * row as f32 / ROWS as f32;
-        let radial = Vec3::new(angle.sin() / 0.025, 0., angle.cos() / 0.043).normalize();
-        let center = Vec3::new(0.025 * angle.sin(), gum_y, 0.104 + 0.043 * angle.cos());
-        let width = 0.0025 + 0.0013 * angle.sin().abs();
-        let scallop = 0.0006 * (32. * angle).cos() * if lower { 1. } else { -1. };
-        for side in 0..SIDES {
-            let phi = std::f32::consts::TAU * side as f32 / SIDES as f32;
-            let toward_teeth = phi.sin() * if lower { 1. } else { -1. };
-            let edge_weight = toward_teeth.max(0.).powi(2);
-            let local = center
-                + radial * (width * phi.cos())
-                + Vec3::Y * (0.0024 * phi.sin() + scallop * edge_weight);
-            vertices.push(SceneVertex {
-                position: head.transform_point3(local).to_array(),
-                uv: [-1., 0.36],
-                color: [0.38, 0.105, 0.115, 1.],
-            });
-        }
-    }
-    for row in 0..ROWS {
-        for side in 0..SIDES {
-            let a = base + row * SIDES + side;
-            let b = base + row * SIDES + (side + 1) % SIDES;
-            indices.extend([a, a + SIDES, b, b, a + SIDES, b + SIDES]);
-        }
-    }
-    // Cap both posterior ends without duplicate seam vertices.
-    for row in [0, ROWS] {
-        let center = vertices[base as usize + row as usize * SIDES as usize
-            ..base as usize + (row as usize + 1) * SIDES as usize]
-            .iter()
-            .map(|v| Vec3::from_array(v.position))
-            .sum::<Vec3>()
-            / SIDES as f32;
-        let cap = vertices.len() as u32;
-        vertices.push(SceneVertex {
-            position: center.to_array(),
-            uv: [-1., 0.36],
-            color: [0.38, 0.105, 0.115, 1.],
-        });
-        for side in 0..SIDES {
-            let a = base + row * SIDES + side;
-            let b = base + row * SIDES + (side + 1) % SIDES;
-            if row == 0 {
-                indices.extend([cap, a, b]);
-            } else {
-                indices.extend([cap, b, a]);
-            }
-        }
-    }
-}
-struct CrownEnvelope {
-    inverse: Mat4,
-    radii: Vec3,
-    tooth: usize,
-    lower: bool,
-}
-impl CrownEnvelope {
-    fn contains(&self, point: Vec3) -> bool {
-        let mut p = self.inverse.transform_point3(point) / self.radii;
-        let exponent = crown_exponent(self.tooth);
-        if self.tooth >= 3 {
-            let power = 2. / exponent;
-            let remaining = 1. - p.x.abs().powf(power) - p.z.abs().powf(power);
-            if remaining <= 0. {
-                return false;
-            }
-            let height = remaining.powf(1. / power);
-            let cutting = if self.lower { p.y } else { -p.y };
-            let surface = height - crown_fissure_depth(p.x, p.z, height, self.tooth) / self.radii.y;
-            return cutting > -height && cutting < surface;
-        }
-        if self.tooth == 2 {
-            let cutting = if self.lower { p.y } else { -p.y };
-            p.x /= 1. - CANINE_TAPER * cutting.clamp(0., 1.);
-        }
-        p.abs().map(|v| v.powf(2. / exponent)).element_sum() < 1.
-    }
-}
-fn crown_fissure_depth(x: f32, z: f32, cutting_side: f32, tooth: usize) -> f32 {
-    let longitudinal = (-(x / 0.22).powi(2)).exp();
-    let crossing = if tooth >= 5 {
-        (-(z / 0.24).powi(2)).exp()
-    } else {
-        0.
-    };
-    let exposure = ((cutting_side - 0.45) / 0.55).clamp(0., 1.);
-    0.0005 * longitudinal.max(crossing) * exposure * exposure
-}
-fn crown_exponent(tooth: usize) -> f32 {
-    if tooth == 2 {
-        0.55
-    } else if tooth < 2 {
-        0.38
-    } else {
-        0.5
-    }
-}
-/// One continuous dorsum avoids overlapping lobes and their internal seam.
-fn append_tongue(vertices: &mut Vec<SceneVertex>, indices: &mut Vec<u32>, head: Mat4, jaw: f32) {
-    let start = vertices.len();
-    let center = Vec3::new(0., 0.642 - 0.008 * jaw, 0.121);
-    ellipsoid(
-        vertices,
-        indices,
-        Mat4::IDENTITY,
-        center,
-        Vec3::new(0.016, 0.0035, 0.018),
-        [0.40, 0.13, 0.145, 1.],
-    );
-    for vertex in &mut vertices[start..] {
-        let mut local = Vec3::from_array(vertex.position) - center;
-        let forward = (local.z / 0.018).max(0.);
-        local.x *= 1. - 0.18 * forward * forward;
-        let dorsal = (local.y / 0.0035).max(0.);
-        let groove =
-            (-(local.x / 0.0022).powi(2)).exp() * (1. - (local.z / 0.018).powi(2)).max(0.) * dorsal;
-        let dome = (1. - (local.x / 0.016).powi(2)).max(0.)
-            * (1. - (local.z / 0.018).powi(2)).max(0.)
-            * dorsal;
-        local.y += 0.0015 * jaw.clamp(0., 1.) * dome;
-        local.y -= 0.00055 * groove;
-        vertex.position = head.transform_point3(center + local).to_array();
-        if dorsal > 0. {
-            // Reserved tongue material range, with bind-space X/Z coordinates.
-            vertex.uv = [
-                -1.4 + 0.2 * (0.5 + 0.5 * local.x / 0.016),
-                0.5 + 0.5 * local.z / 0.018,
-            ];
-        }
-        let warmth = 0.035 * dorsal + 0.025 * forward;
-        vertex.color = [0.40 + warmth, 0.13 + warmth * 0.7, 0.145 + warmth * 0.6, 1.];
-    }
-}
-/// Rounded rectangular incisors retain a cutting edge; posterior teeth have
-/// broader occlusal surfaces. Canines retain a tapered crown.
-fn tooth_crown(
-    vertices: &mut Vec<SceneVertex>,
-    indices: &mut Vec<u32>,
-    frame: Mat4,
-    radii: Vec3,
-    tooth: usize,
-    lower: bool,
-) {
-    let start = vertices.len();
-    let resolution = if tooth >= 3 { [32, 48] } else { [16, 32] };
-    ellipsoid_sampled(
-        vertices,
-        indices,
-        frame,
-        Vec3::ZERO,
-        radii,
-        [0.73, 0.70, 0.61, 1.],
-        resolution,
-        tooth >= 3,
-    );
-    let inverse = frame.inverse();
-    let exponent = crown_exponent(tooth);
-    for (sample, vertex) in vertices[start..].iter_mut().enumerate() {
-        let unit = inverse.transform_point3(Vec3::from_array(vertex.position)) / radii;
-        let mut shaped = unit.map(|v| {
-            if v.abs() < 0.00001 {
-                0.
-            } else {
-                v.signum() * v.abs().powf(exponent)
-            }
-        });
-        let cutting_side = if lower { shaped.y } else { -shaped.y };
-        if tooth == 2 {
-            shaped.x *= 1. - CANINE_TAPER * cutting_side.max(0.);
-        }
-        if tooth >= 3 {
-            // Carve the occlusal fissures inward: a longitudinal groove leaves
-            // two premolar cusps; molars also receive a crossing groove.
-            let depth = crown_fissure_depth(shaped.x, shaped.z, cutting_side, tooth);
-            shaped.y -= if lower {
-                depth / radii.y
-            } else {
-                -depth / radii.y
-            };
-        }
-        // Cervical enamel is warmer; the cutting edge has less dentin tint.
-        let row = sample / (resolution[1] as usize + 1);
-        let t = row as f32 / resolution[0] as f32;
-        let latitude = if tooth >= 3 {
-            0.5 * (1. - (t * std::f32::consts::PI).cos())
-        } else {
-            t
-        };
-        let local_y = (latitude * std::f32::consts::PI).cos();
-        let canonical_y = local_y.signum() * local_y.abs().powf(exponent);
-        let canonical_cutting = if lower { canonical_y } else { -canonical_y };
-        let edge = ((canonical_cutting + 1.) * 0.5).clamp(0., 1.);
-        let enamel = Vec3::new(0.66, 0.605, 0.49).lerp(Vec3::new(0.77, 0.765, 0.70), edge);
-        vertex.color = [enamel.x, enamel.y, enamel.z, 1.];
-        // Small labial development lobes give incisors a gently undulating
-        // face. The 80 um displacement stays inside the crown contact margin.
-        // This is an artistic crown model, not patient-specific anatomy.
-        if tooth < 2 && shaped.z > 0. {
-            let lobes = [-0.55_f32, 0., 0.55]
-                .into_iter()
-                .map(|center| (-((shaped.x - center) / 0.22).powi(2)).exp())
-                .sum::<f32>();
-            let taper = (1. - shaped.y * shaped.y).max(0.) * shaped.z;
-            shaped.z += 0.00008 / radii.z * lobes * taper;
-        }
-        vertex.uv[1] = 0.24 + 0.08 * (1. - edge);
-        vertex.position = frame.transform_point3(shaped * radii).to_array();
-    }
-}
-fn ellipsoid(
-    vertices: &mut Vec<SceneVertex>,
-    indices: &mut Vec<u32>,
-    head: Mat4,
-    center: Vec3,
-    radii: Vec3,
-    color: [f32; 4],
-) {
-    ellipsoid_sampled(
-        vertices,
-        indices,
-        head,
-        center,
-        radii,
-        color,
-        [16, 32],
-        false,
-    );
-}
-#[allow(clippy::too_many_arguments)]
-fn ellipsoid_sampled(
-    vertices: &mut Vec<SceneVertex>,
-    indices: &mut Vec<u32>,
-    head: Mat4,
-    center: Vec3,
-    radii: Vec3,
-    color: [f32; 4],
-    resolution: [u32; 2],
-    concentrated_poles: bool,
-) {
-    let base = u32::try_from(vertices.len()).expect("oral vertex count");
-    let [rows, columns] = resolution;
-    // Latitude bands omit degenerate pole triangles.
-    for row in 0..=rows {
-        for column in 0..=columns {
-            let t = row as f32 / rows as f32;
-            // Superellipsoid crowns stretch the first latitude ring away from
-            // the pole. Concentration restores samples inside narrow fissures.
-            let latitude = if concentrated_poles {
-                0.5 * (1. - (t * std::f32::consts::PI).cos())
-            } else {
-                t
-            };
-            let phi = latitude * std::f32::consts::PI;
-            let theta = column as f32 * std::f32::consts::TAU / columns as f32;
-            let n = Vec3::new(phi.sin() * theta.cos(), phi.cos(), phi.sin() * theta.sin());
-            vertices.push(SceneVertex {
-                position: head.transform_point3(center + n * radii).to_array(),
-                // Negative U tags a wet oral surface; V stores roughness.
-                uv: [
-                    -1.,
-                    if color[0] > 0.6 {
-                        0.27
-                    } else if color[0] > 0.2 {
-                        0.36
-                    } else {
-                        0.85
-                    },
-                ],
-                color,
-            });
-        }
-    }
-    for row in 0..rows {
-        for column in 0..columns {
-            let a = base + row * (columns + 1) + column;
-            let b = a + columns + 1;
-            if row != 0 {
-                indices.extend([a, a + 1, b]);
-            }
-            if row != rows - 1 {
-                indices.extend([a + 1, b + 1, b]);
-            }
-        }
-    }
 }
 #[cfg(test)]
 mod tests {
@@ -1591,6 +1067,7 @@ mod tests {
         }
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn actual_lash_curls_never_reverse_the_open_lid_root_tangent() {
         let asset = ObjAsset::parse(
             include_str!("../../../assets/characters/blender-female/body.obj"),
@@ -1622,9 +1099,10 @@ mod tests {
             }
             checked += 1;
         }
-        assert_eq!(checked, 144);
+        assert_eq!(checked, 2 * LASHES_PER_SIDE);
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn actual_closed_lash_contact_does_not_form_sharp_segment_reversals() {
         let mut preview = crate::face_preview::FacePreview::new().unwrap();
         for closure in [0., 0.5, 1.] {
@@ -1636,7 +1114,7 @@ mod tests {
                 .iter()
                 .filter(|v| v.uv == [-0.25, 0.45])
                 .collect();
-            assert_eq!(lashes.len(), 144 * 102);
+            assert_eq!(lashes.len(), 2 * LASHES_PER_SIDE * 102);
             for (strand, vertices) in lashes.chunks_exact(102).enumerate() {
                 let centers: Vec<_> = vertices
                     .chunks_exact(6)
@@ -1659,6 +1137,7 @@ mod tests {
         }
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn actual_upper_lash_tips_point_down_at_full_closure() {
         let asset = ObjAsset::parse(
             include_str!("../../../assets/characters/blender-female/body.obj"),
@@ -1703,7 +1182,7 @@ mod tests {
         let hinge = head * lash_rotation(1.);
         let surface = head * Quat::from_rotation_x(-0.9);
         let closed = constrain_lash_rotation(surface, hinge, 1.);
-        assert!(closed.angle_between(hinge) <= 0.35001);
+        assert!(closed.angle_between(hinge) <= CLOSED_LASH_DEVIATION + 0.00001);
         assert!(constrain_lash_rotation(surface, hinge, 0.).angle_between(surface) < 0.001);
         let local = constrain_lash_rotation(head.conjugate() * surface, lash_rotation(1.), 1.);
         assert!((head * local).angle_between(closed) < 0.001);
@@ -1737,6 +1216,7 @@ mod tests {
     use super::*;
     use voxy_render::{ObjAsset, ObjLimits, SceneMesh};
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn rendered_follicle_follows_animated_triangle_without_vertex_snapping() {
         let asset = ObjAsset::parse(
             include_str!("../../../assets/characters/blender-female/body.obj"),
@@ -1791,6 +1271,7 @@ mod tests {
         assert!(closest_triangle_weights(Vec3::Z, [Vec3::ZERO; 3]).is_finite());
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn actual_follicles_have_distributed_surface_anchors() {
         let asset = ObjAsset::parse(
             include_str!("../../../assets/characters/blender-female/body.obj"),
@@ -1890,7 +1371,11 @@ mod tests {
             ));
             assert_eq!(upper.indices(), lower.indices());
             for mesh in [&upper, &lower] {
-                let sign = if std::ptr::eq(mesh, &upper) { -1. } else { 1. };
+                let sign = if std::ptr::eq(mesh, &raw const upper) {
+                    -1.
+                } else {
+                    1.
+                };
                 let center = mesh
                     .vertices()
                     .iter()
@@ -2054,7 +1539,7 @@ mod tests {
             strands: Vec::new(),
             lash_motion: Vec::new(),
             seams: vec![([0, 1, 2], original)],
-            rims: Vec::new(),
+            eye_tissue: Default::default(),
             lash_skin_vertices: Vec::new(),
             lash_skin_triangles: Vec::new(),
             lash_contact_cache: Default::default(),
@@ -2070,6 +1555,7 @@ mod tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn neutral_lip_split_preserves_original_surface_area() {
         let asset = ObjAsset::parse(
             include_str!("../../../assets/characters/blender-female/body.obj"),
@@ -2123,6 +1609,7 @@ mod tests {
         assert_eq!(open_mouth_surface(asset.mesh.vertices(), &mut indices), 0);
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
     fn attachments_follow_surface_and_topology_is_stable() {
         let asset = ObjAsset::parse(
             include_str!("../../../assets/characters/blender-female/body.obj"),
@@ -2130,13 +1617,19 @@ mod tests {
         )
         .unwrap();
         let features = FaceFeatures::new(asset.mesh.vertices(), asset.mesh.indices());
-        assert_eq!(features.strands.len(), 1564);
+        assert_eq!(
+            features.strands.len(),
+            2 * (BROW_STRANDS + LASHES_PER_SIDE + 110)
+        );
         let lower: Vec<_> = features
             .strands
             .iter()
             .filter(|s| matches!(s.kind, Kind::LowerLash))
             .collect();
-        assert_eq!(lower.len(), 48);
+        assert_eq!(
+            lower.len(),
+            2 * (LOWER_LASH_ROWS[0].0 + LOWER_LASH_ROWS[1].0)
+        );
         for strand in lower {
             assert!(strand.direction.y < 0.);
             assert!(strand.side == -1. || strand.side == 1.);
@@ -2186,10 +1679,18 @@ mod tests {
                     .iter()
                     .filter(|v| v.uv == [-0.25, 0.45])
                     .count(),
-                144 * 102
+                2 * LASHES_PER_SIDE * 102
+            );
+            let brows = mesh.vertices().iter().filter(|v| v.uv == [-0.25, 0.59]);
+            assert_eq!(brows.clone().count(), 2 * BROW_STRANDS * 5 * 4);
+            assert!(
+                brows
+                    .into_iter()
+                    .all(|v| Vec3::from_array(v.position).is_finite())
             );
             assert!(mesh.vertices().iter().all(|v| v.uv == [0.; 2]
                 || v.uv == [-0.25, 0.45]
+                || v.uv == [-0.25, 0.59]
                 || (v.uv[0] == -1. && (0.15..=0.9).contains(&v.uv[1]))
                 || ((-1.4..=-1.2).contains(&v.uv[0]) && (0.0..=1.0).contains(&v.uv[1]))));
         }
@@ -2213,8 +1714,8 @@ mod inertial_lash_regression {
         let mut features = FaceFeatures {
             strands: vec![strand],
             lash_motion: vec![
-                physics::secondary_motion::SecondaryMotion::new(
-                    physics::secondary_motion::Config {
+                physics_bio::secondary_motion::SecondaryMotion::new(
+                    physics_bio::secondary_motion::Config {
                         frequency: 24.,
                         damping_ratio: 0.3,
                     },
@@ -2222,7 +1723,7 @@ mod inertial_lash_regression {
                 .unwrap(),
             ],
             seams: vec![],
-            rims: vec![],
+            eye_tissue: Default::default(),
             lash_skin_vertices: vec![],
             lash_skin_triangles: vec![],
             lash_contact_cache: Default::default(),

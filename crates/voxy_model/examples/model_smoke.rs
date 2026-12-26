@@ -3,7 +3,10 @@ use glam::{Mat4, Vec3};
 use voxy_model::{ModelAsset, ModelLimits};
 use voxy_render::{GraphicsOptions, SceneDraw, SceneRenderer};
 
-#[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let asset = ModelAsset::parse(
         include_bytes!("../../voxy_render/examples/assets/animated-triangle.glb"),

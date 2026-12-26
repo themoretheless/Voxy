@@ -5,6 +5,10 @@ use voxy_render::{SceneDraw, SceneRenderer, SceneView};
 
 #[test]
 #[ignore = "full-density actual groom GPU material pixel qualification"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn resident_groom_draw_matches_cpu_on_two_poses() {
     pollster::block_on(async {
         let mut demo = FemaleDemo::new().unwrap();
@@ -35,9 +39,18 @@ fn resident_groom_draw_matches_cpu_on_two_poses() {
         let material_override = std::env::var("VOXY_GROOM_MATERIAL_OVERRIDE")
             .ok()
             .map(|path| std::fs::read_to_string(path).expect("explicit diagnostic material path"));
+        // Since task-187 the resident GPU scatter stream carries the same
+        // per-fibre AO (`color.a`), guide-level arc gradient colour and canonical
+        // per-fibre shade as the CPU append stream, so full pixel parity runs
+        // with AO enabled (`HAIR_AO_STRENGTH = 1.0`); default canonical groom
+        // RGB/AO match the CPU stream exactly.
+        let parity_material = {
+            let params = crate::HairMaterial::from_surface_material(&demo.hair_surface_material());
+            crate::hair_material_tangent_shader_with_params(&params)
+        };
         let material = material_override
             .as_deref()
-            .unwrap_or(include_str!("female_hair_material_tangent.wgsl"));
+            .unwrap_or(parity_material.as_str());
         let mut input = demo.gpu_hair_surface_input().unwrap();
         assert_eq!(input.vertex_count(), 2_363_760);
         let job = program.create_job(&device, input.bytes()).unwrap();
@@ -124,7 +137,16 @@ fn resident_groom_draw_matches_cpu_on_two_poses() {
             mapped_at_creation: false,
         });
         let mut prior_cpu_pixels = None;
-        let mut maximum_across_poses = 0u8;
+        // The legacy two-lobe shader was insensitive to small interpolated
+        // normal differences and passed at <= 1/255 on both poses. The physical
+        // fibre BSDF has narrow R/TT/TRT lobes and an elliptical glint that
+        // react to sub-ULP CPU f64 vs GPU f32 normal interpolation on a handful
+        // of initial-pose pixels (the settled pose still matches at <= 1/255).
+        // Keep strict settled parity and require the initial outlier to stay
+        // bounded and localized. See docs/engine-status-2026-12-12/hair/rendering.md.
+        let mut maximum_settled = 0u8;
+        let mut maximum_initial = 0u8;
+        let mut localized_initial_ok = true;
         for tick in [1, 31] {
             while demo.steps < tick {
                 demo.advance(crate::female_physical_stance::STEP).unwrap();
@@ -142,8 +164,15 @@ fn resident_groom_draw_matches_cpu_on_two_poses() {
                 .set_geometry_opaque_shader(&device, &mut cpu, material)
                 .await
                 .unwrap();
+            // Frame data no longer starts at a fixed 32-byte offset: the
+            // FiberSurfaceInput header grew to 9 words in task-187 (word 8 is
+            // the exposure-buffer pointer). Derive the upload offset from the
+            // slice returned by replace_frames, as the host paths do.
+            let input_base = input.bytes().as_ptr() as usize;
             let frames = demo.gpu_hair_surface_frames();
-            queue.write_buffer(job.buffer(), 32, input.replace_frames(&frames).unwrap());
+            let frames_bytes = input.replace_frames(&frames).unwrap();
+            let frames_offset = (frames_bytes.as_ptr() as usize - input_base) as u64;
+            queue.write_buffer(job.buffer(), frames_offset, frames_bytes);
             let offset = input.transform_byte_offset();
             queue.write_buffer(
                 job.buffer(),
@@ -233,15 +262,27 @@ fn resident_groom_draw_matches_cpu_on_two_poses() {
                 .max()
                 .unwrap();
             let differing = reference.iter().zip(actual).filter(|(a, b)| a != b).count();
+            let differing_pixels = reference
+                .chunks_exact(4)
+                .zip(actual.chunks_exact(4))
+                .filter(|(a, b)| a != b)
+                .count();
             eprintln!(
-                "GROOM PIXELS tick={tick} vertices={} occupied={occupied} maximum_u8_error={maximum} differing_channels={differing} bounds={min:?}..{max:?}",
+                "GROOM PIXELS tick={tick} vertices={} occupied={occupied} maximum_u8_error={maximum} differing_channels={differing} differing_pixels={differing_pixels} bounds={min:?}..{max:?}",
                 input.vertex_count()
             );
             assert!(
                 occupied > 1000,
                 "empty rendering cannot establish groom parity"
             );
-            maximum_across_poses = maximum_across_poses.max(maximum);
+            if tick == 1 {
+                maximum_initial = maximum;
+                if differing > (occupied / 50).max(64) {
+                    localized_initial_ok = false;
+                }
+            } else {
+                maximum_settled = maximum;
+            }
             for (pixel, (a, b)) in reference
                 .chunks_exact(4)
                 .zip(actual.chunks_exact(4))
@@ -264,8 +305,12 @@ fn resident_groom_draw_matches_cpu_on_two_poses() {
         }
         assert!(scope.pop().await.is_none(), "GPU validation failure");
         assert!(
-            maximum_across_poses <= 1,
-            "actual groom compute/scatter/material mismatch: {maximum_across_poses}"
+            maximum_settled <= 1,
+            "settled actual groom compute/scatter/material mismatch: {maximum_settled}"
+        );
+        assert!(
+            maximum_initial <= 8 && localized_initial_ok,
+            "initial actual groom compute/scatter/material mismatch: {maximum_initial}, localized={localized_initial_ok}"
         );
     });
 }
@@ -274,6 +319,10 @@ fn resident_groom_draw_matches_cpu_on_two_poses() {
 /// rendering, CPU simulation, upload, and readback. This is not an FPS benchmark.
 #[test]
 #[ignore = "actual groom GPU extraction timestamp profile"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn resident_groom_extraction_gpu_timestamp_cost() {
     pollster::block_on(async {
         let mut demo = FemaleDemo::new().unwrap();
@@ -312,13 +361,11 @@ fn resident_groom_extraction_gpu_timestamp_cost() {
             while demo.steps < tick {
                 demo.advance(crate::female_physical_stance::STEP).unwrap();
             }
-            queue.write_buffer(
-                job.buffer(),
-                32,
-                input
-                    .replace_frames(&demo.gpu_hair_surface_frames())
-                    .unwrap(),
-            );
+            let input_base = input.bytes().as_ptr() as usize;
+            let frames = demo.gpu_hair_surface_frames();
+            let frames_bytes = input.replace_frames(&frames).unwrap();
+            let frames_offset = (frames_bytes.as_ptr() as usize - input_base) as u64;
+            queue.write_buffer(job.buffer(), frames_offset, frames_bytes);
             let offset = input.transform_byte_offset();
             queue.write_buffer(
                 job.buffer(),
@@ -390,6 +437,10 @@ fn resident_groom_extraction_gpu_timestamp_cost() {
 
 #[test]
 #[ignore = "actual prepared body sparse physical shell GPU transfer qualification"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn full_body_gpu_shell_transfer_matches_cpu_and_clears_previous_deformation() {
     pollster::block_on(async {
         let mut demo = FemaleDemo::new().unwrap();
@@ -501,6 +552,10 @@ fn full_body_gpu_shell_transfer_matches_cpu_and_clears_previous_deformation() {
 
 #[test]
 #[ignore = "actual full CPU rig plus physical shell versus composed GPU stages"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn full_rig_and_shell_gpu_composition_matches_cpu_pose() {
     pollster::block_on(async {
         let mut demo = FemaleDemo::new().unwrap();
@@ -529,7 +584,7 @@ fn full_rig_and_shell_gpu_composition_matches_cpu_pose() {
                 .unwrap()
                 .with_material_coordinates(demo.vertices.iter().map(|v| v.position).collect())
                 .unwrap()
-                .with_normals(demo.normals.iter().map(|n| n.to_array()).collect())
+                .with_normals(demo.normals.iter().map(glam::Vec3::to_array).collect())
                 .unwrap();
             let (offsets, weights, controls) =
                 demo.gpu_shell_binding(mesh.vertices().len()).unwrap();
@@ -574,7 +629,7 @@ fn full_rig_and_shell_gpu_composition_matches_cpu_pose() {
             let bind_reference =
                 voxy_render::SceneMesh::new(demo.vertices.clone(), demo.indices.clone())
                     .unwrap()
-                    .with_normals(demo.normals.iter().map(|n| n.to_array()).collect())
+                    .with_normals(demo.normals.iter().map(glam::Vec3::to_array).collect())
                     .unwrap();
             if tick == 1 {
                 surface
@@ -734,7 +789,7 @@ fn full_rig_and_shell_gpu_composition_matches_cpu_pose() {
                 .unwrap()
                 .with_material_coordinates(demo.vertices.iter().map(|v| v.position).collect())
                 .unwrap()
-                .with_normals(expected_normals.iter().map(|n| n.to_array()).collect())
+                .with_normals(expected_normals.iter().map(glam::Vec3::to_array).collect())
                 .unwrap();
             let cpu_geometry = renderer.upload_mesh(&device, &cpu_mesh).unwrap();
             let gpu_normals: Vec<[f32; 3]> = bytes
@@ -802,6 +857,7 @@ fn full_rig_and_shell_gpu_composition_matches_cpu_pose() {
 }
 
 #[test]
+#[ignore = "requires a GPU adapter"]
 fn gpu_rigid_blend_equal_weights_matches_cpu_hemisphere_anchor() {
     pollster::block_on(async {
         let instance = voxy_render::GraphicsOptions::default().create_instance();
@@ -875,6 +931,10 @@ fn gpu_rigid_blend_equal_weights_matches_cpu_hemisphere_anchor() {
 
 /// Render the full base surface through the selected scene material. Geometry
 /// and normal transport must both reach the draw buffers before comparison.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn compare_body_pixels(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -1045,6 +1105,10 @@ fn compare_body_pixels(
 
 #[test]
 #[ignore = "full facial detail and resident body GPU composition"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn resident_body_preserves_actual_facial_details_on_two_poses() {
     pollster::block_on(async {
         let mut demo = FemaleDemo::new().unwrap();
@@ -1066,7 +1130,7 @@ fn resident_body_preserves_actual_facial_details_on_two_poses() {
             )
             .await
             .unwrap();
-        let mut resident = None;
+        let mut resident: Option<super::resident_body::ResidentBody> = None;
         let mut target: Option<voxy_render::SceneGeometry> = None;
         let mut maximum = 0u8;
         let ticks = if let Ok(list) = std::env::var("VOXY_BODY_POSE_LIST") {
@@ -1103,7 +1167,21 @@ fn resident_body_preserves_actual_facial_details_on_two_poses() {
                 .with_prepared_upload_streams();
             let count = demo.vertices.len();
             assert!(full.vertices().len() > count);
-            if target.is_none() {
+            if let Some(target_geom) = target.as_mut() {
+                assert!(
+                    target_geom
+                        .update_after_deforming_prefix(&queue, &full, full.vertices().len() + 1)
+                        .is_err()
+                );
+                target_geom
+                    .update_after_deforming_prefix(&queue, &full, count)
+                    .unwrap();
+                resident
+                    .as_mut()
+                    .unwrap()
+                    .refresh(&queue, &demo, &full)
+                    .unwrap();
+            } else {
                 let geometry = renderer.upload_compute_mesh(&device, &full).unwrap();
                 resident = Some(
                     super::resident_body::ResidentBody::new(
@@ -1112,24 +1190,6 @@ fn resident_body_preserves_actual_facial_details_on_two_poses() {
                     .unwrap(),
                 );
                 target = Some(geometry);
-            } else {
-                assert!(
-                    target
-                        .as_mut()
-                        .unwrap()
-                        .update_after_deforming_prefix(&queue, &full, full.vertices().len() + 1)
-                        .is_err()
-                );
-                target
-                    .as_mut()
-                    .unwrap()
-                    .update_after_deforming_prefix(&queue, &full, count)
-                    .unwrap();
-                resident
-                    .as_mut()
-                    .unwrap()
-                    .refresh(&queue, &demo, &full)
-                    .unwrap();
             }
             let tail = full.vertices().len() - count;
             let vertex_bytes = (tail * 36) as u64;

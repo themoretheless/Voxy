@@ -1,0 +1,20 @@
+{
+  "rejected_invalid_bindings": 5,
+  "samples": 8,
+  "split": 13,
+  "ticks": 55,
+  "frozen_joints": 26,
+  "interrupted_slot": "dd6f24d478795ef483648154ebd12be4314738e786639f49836601be54ce3414",
+  "final_slot": "32a57794298e93d151140fc3dc1a8e03949ccba1b43762ea7d05142981fe8c06",
+  "package": "2af22a27c7d59a6249cc3820dffd3a10e9f29d4a2cab6c8b991b389161faaa55",
+  "scene_blake3": "46ade7b029ef7de407211ff76996e4dd6e5993eed34175f5b2f9567fefec1691",
+  "clip_clocks": [
+    4591870180066957721,
+    4591870180066957721,
+    4595274340499790413
+  ],
+  "direct_png": "9ccf077deb0907508e53453a7acf8e9d2ae0fe60d1d3cdb9566d5aabc0043136",
+  "resumed_png": "9ccf077deb0907508e53453a7acf8e9d2ae0fe60d1d3cdb9566d5aabc0043136",
+  "pause_png": "8bc6768424896c790b5011d7b3195d40023355443a05ddc25df8014f0d3ad78c",
+  "play_png": "9ccf077deb0907508e53453a7acf8e9d2ae0fe60d1d3cdb9566d5aabc0043136"
+}

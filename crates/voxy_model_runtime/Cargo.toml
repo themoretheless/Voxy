@@ -1,0 +1,26 @@
+[package]
+name = "voxy_model_runtime"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+glam.workspace = true
+physics = { path = "../physics" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+voxy_animation = { path = "../voxy_animation" }
+voxy_assets = { path = "../voxy_assets" }
+voxy_gameplay = { path = "../voxy_gameplay" }
+voxy_input = { path = "../voxy_input" }
+voxy_model = { path = "../voxy_model" }
+voxy_scene = { path = "../voxy_scene" }
+
+[dev-dependencies]
+gltf = { workspace = true, features = ["utils", "names"] }
+
+[lints]
+workspace = true

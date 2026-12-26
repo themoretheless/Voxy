@@ -116,7 +116,6 @@ impl LiquidFlow {
 ///
 /// Rejects invalid states/budgets, excessive active work, coordinate overflow, missing chunks,
 /// unavailable data, unknown blocks, sample overflow, or write-budget overflow.
-#[allow(clippy::too_many_lines)]
 pub fn step_water(
     view: &impl VoxelView,
     registry: &BlockRegistry,
@@ -142,7 +141,10 @@ pub fn step_water(
 ///
 /// # Errors
 /// Returns the same errors as `step_water`, plus `InvalidFlow` for limits outside 1..=8.
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub fn step_liquid(
     view: &impl VoxelView,
     registry: &BlockRegistry,
@@ -766,6 +768,10 @@ mod tests {
         );
     }
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn density_layers_preserve_partial_volumes_and_stay_stable() {
         use crate::{LiquidMaterial, step_liquid_layers};
         let (mut world, registry, water, _) = fixture();
@@ -891,5 +897,86 @@ mod tests {
             .unwrap(),
             LiquidPlan::Settled
         );
+        let buoy = submerged_aabb_buoyancy(0.0, 2.0, 1.0, 1.5, 1000.0, 9.81).unwrap();
+        assert!((buoy - 1.5 * 1000.0 * 9.81).abs() < 1e-6);
+        assert_eq!(
+            submerged_aabb_buoyancy(2.0, 3.0, 1.0, 1.5, 1000.0, 9.81).unwrap(),
+            0.0
+        );
+    }
+}
+
+/// Computes the upward Archimedes buoyant force (Newtons) on an axis-aligned box spanning
+/// `[min_y, max_y]` with horizontal `footprint_area_m2` partially or fully submerged below
+/// `water_surface_y`.
+///
+/// # Errors
+///
+/// Rejects non-finite inputs, `min_y >= max_y`, or non-positive area, density, or gravity.
+pub fn submerged_aabb_buoyancy(
+    min_y: f64,
+    max_y: f64,
+    water_surface_y: f64,
+    footprint_area_m2: f64,
+    fluid_density_kg_m3: f64,
+    gravity_m_s2: f64,
+) -> Result<f64, &'static str> {
+    if !min_y.is_finite()
+        || !max_y.is_finite()
+        || !water_surface_y.is_finite()
+        || !footprint_area_m2.is_finite()
+        || !fluid_density_kg_m3.is_finite()
+        || !gravity_m_s2.is_finite()
+        || min_y >= max_y
+        || footprint_area_m2 <= 0.0
+        || fluid_density_kg_m3 <= 0.0
+        || gravity_m_s2 <= 0.0
+    {
+        return Err("invalid submerged AABB buoyancy parameters");
+    }
+    let submerged_height = (water_surface_y.min(max_y) - min_y).max(0.0);
+    let displaced_volume = submerged_height * footprint_area_m2;
+    let force = displaced_volume * fluid_density_kg_m3 * gravity_m_s2;
+    if !force.is_finite() {
+        return Err("submerged buoyancy force overflow");
+    }
+    Ok(force)
+}
+
+/// Integrates the cumulative hydrostatic gauge pressure $P = \rho g \Delta y \sum_i f_i$
+/// in Pascals (`Pa`) at the bottom of a vertical voxel water column with fractional fill levels `column_fill_fractions`.
+#[must_use]
+pub fn water_column_hydrostatic_head_pa(
+    column_fill_fractions: &[f32],
+    voxel_size_m: f32,
+    fluid_density: f32,
+    gravity: f32,
+) -> f32 {
+    if !voxel_size_m.is_finite()
+        || !fluid_density.is_finite()
+        || !gravity.is_finite()
+        || voxel_size_m <= 0.0
+        || fluid_density <= 0.0
+        || gravity <= 0.0
+    {
+        return 0.0;
+    }
+    let total_fill: f32 = column_fill_fractions
+        .iter()
+        .copied()
+        .filter(|f| f.is_finite())
+        .map(|f| f.clamp(0.0, 1.0))
+        .sum();
+    fluid_density * gravity * voxel_size_m * total_fill
+}
+
+#[cfg(test)]
+mod hydrostatic_head_tests {
+    use super::*;
+
+    #[test]
+    fn water_column_hydrostatic_head_sums_fractional_voxel_depths() {
+        let p = water_column_hydrostatic_head_pa(&[1.0, 1.0, 0.5], 1.0, 1000.0, 9.81);
+        assert!((p - 2.5 * 9810.0).abs() < 1e-2);
     }
 }

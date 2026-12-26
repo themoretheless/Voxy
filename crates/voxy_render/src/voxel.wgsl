@@ -1,5 +1,6 @@
 struct Camera {
     view_proj: mat4x4<f32>,
+    raster: vec4<f32>,
 };
 
 struct ChunkMeta {
@@ -60,9 +61,16 @@ fn vs_main(input: VertexInput) -> VertexOutput {
         vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0),
         vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0),
     );
-    let corner = select(corners[input.vertex_index], flipped_corners[input.vertex_index],
-        (input.ao_diagonal.w & 0x80u) != 0u);
     let face = input.extent_face.z;
+    var v_idx = input.vertex_index;
+    if (face == 1u || face == 3u || face == 4u) {
+        if (v_idx == 1u) { v_idx = 2u; }
+        else if (v_idx == 2u) { v_idx = 1u; }
+        else if (v_idx == 4u) { v_idx = 5u; }
+        else if (v_idx == 5u) { v_idx = 4u; }
+    }
+    let corner = select(corners[v_idx], flipped_corners[v_idx],
+        (input.ao_diagonal.w & 0x80u) != 0u);
     var axis_u = vec3<f32>(1.0, 0.0, 0.0);
     var axis_v = vec3<f32>(0.0, 1.0, 0.0);
     if (face == 0u || face == 1u) {
@@ -73,10 +81,14 @@ fn vs_main(input: VertexInput) -> VertexOutput {
         axis_v = vec3<f32>(0.0, 0.0, 1.0);
     }
     let extent = vec2<f32>(f32(input.extent_face.x), f32(input.extent_face.y));
+    // Guard only opaque T-junctions. Extend UVs with position to keep
+    // the texture anchored and never blend two layers of water at seams.
+    let guard = select(0.0, camera.raster.x, input.material_layer.y == 0u);
+    let coord = corner * extent + (2.0 * corner - vec2<f32>(1.0)) * guard;
     let local = vec3<f32>(chunk_meta[input.chunk_slot.x].relative_origin.xyz)
         + vec3<f32>(input.origin.xyz)
-        + axis_u * corner.x * extent.x
-        + axis_v * corner.y * extent.y;
+        + axis_u * coord.x
+        + axis_v * coord.y;
     let ao_values = vec4<f32>(input.ao_diagonal & vec4<u32>(0x7fu)) / 3.0;
     let ao = select(
         select(ao_values.x, ao_values.y, corner.x > 0.5),
@@ -85,7 +97,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     );
     var output: VertexOutput;
     output.position = camera.view_proj * vec4<f32>(local, 1.0);
-    output.uv = corner * extent;
+    output.uv = coord;
     output.material = input.material_layer.x;
     output.normal = face_normal(face);
     output.ao = ao;
@@ -93,9 +105,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     return output;
 }
 
-@fragment
-fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    let albedo = textureSample(materials, material_sampler, input.uv, i32(input.material));
+fn shade_voxel(input: VertexOutput, albedo: vec4<f32>) -> vec3<f32> {
     let sun = normalize(vec3<f32>(0.45, 0.82, 0.35));
     let diffuse = 0.18 + 0.82 * max(dot(input.normal, sun), 0.0);
     let illumination = max(0.08, max(input.light.y, input.light.x * diffuse));
@@ -107,6 +117,31 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let level = floor(clamp(source, 0.0, 0.999) * 32.0) / 31.0;
     let lcd_paper = vec3<f32>(0.78, 0.78, 0.76);
     let lcd_ink = vec3<f32>(0.035, 0.035, 0.035);
-    let color = mix(lcd_ink, lcd_paper, level);
-    return vec4<f32>(color, albedo.a);
+    return mix(lcd_ink, lcd_paper, level);
+}
+
+// The built-in 16x16 tiles contain a 4x4 checkerboard. Include
+// diagonal coverage before the repeating cells fall below one pixel.
+// User-supplied single-level textures clamp this bias to level zero.
+const TILE_MIP_BIAS: f32 = 0.82;
+
+@fragment
+fn fs_opaque(input: VertexOutput) -> @location(0) vec4<f32> {
+    let albedo = textureSampleBias(materials, material_sampler, input.uv, i32(input.material), TILE_MIP_BIAS);
+    return vec4<f32>(shade_voxel(input, albedo), 1.0);
+}
+
+@fragment
+fn fs_cutout(input: VertexOutput) -> @location(0) vec4<f32> {
+    let albedo = textureSampleBias(materials, material_sampler, input.uv, i32(input.material), TILE_MIP_BIAS);
+    if (albedo.a < 0.5) {
+        discard;
+    }
+    return vec4<f32>(shade_voxel(input, albedo), 1.0);
+}
+
+@fragment
+fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    let albedo = textureSampleBias(materials, material_sampler, input.uv, i32(input.material), TILE_MIP_BIAS);
+    return vec4<f32>(shade_voxel(input, albedo), albedo.a);
 }

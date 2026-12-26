@@ -1,7 +1,7 @@
 //! Durable behavior configuration binds to the existing simulation lifecycle.
 use crate::GameplayError;
 use crate::{BoxCollider, CharacterBody};
-use glam::{Quat, Vec3};
+use glam::{DQuat, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use voxy_scene::{Behavior, NodeId, SceneGraph, SceneSimulation};
 
@@ -13,6 +13,23 @@ pub struct AngularMotion {
     pub radians_per_second: f64,
 }
 impl AngularMotion {
+    // SIMD f32 quaternions use different reduction and division orders on
+    // ARM and x86. A one-bit difference survives into the next checkpoint
+    // and its presentation history. Round once at the scene boundary.
+    fn advance(self, rotation: Quat, delta: f64) -> Quat {
+        let mut angle = self.radians_per_second * delta;
+        if angle.abs() >= std::f64::consts::PI {
+            angle = angle.rem_euclid(std::f64::consts::TAU);
+            if angle > std::f64::consts::PI {
+                angle -= std::f64::consts::TAU;
+            }
+        }
+        let (sine, cosine) = libm::sincos(0.5 * angle);
+        let v = Vec3::from_array(self.axis).as_dvec3().normalize() * sine;
+        let step = DQuat::from_xyzw(v.x, v.y, v.z, cosine);
+        (step * rotation.as_dquat()).normalize().as_quat()
+    }
+
     #[must_use]
     pub fn valid(self) -> bool {
         let axis = Vec3::from_array(self.axis);
@@ -24,7 +41,6 @@ impl AngularMotion {
     }
 }
 impl Behavior for AngularMotion {
-    #[allow(clippy::cast_possible_truncation)]
     fn fixed_update(&mut self, scene: &mut SceneGraph, owner: NodeId, delta: f64) {
         if scene
             .component::<CharacterBody>(owner)
@@ -35,15 +51,7 @@ impl Behavior for AngularMotion {
             return; // CharacterPhysics is the sole pose writer for this owner.
         }
         if let Ok(mut local) = scene.local(owner) {
-            let mut angle = (self.radians_per_second * delta).rem_euclid(std::f64::consts::TAU);
-            if angle > std::f64::consts::PI {
-                angle -= std::f64::consts::TAU;
-            }
-            let angle = angle as f32;
-            local.rotation =
-                (Quat::from_axis_angle(Vec3::from_array(self.axis).normalize(), angle)
-                    * local.rotation)
-                    .normalize();
+            local.rotation = self.advance(local.rotation, delta);
             scene
                 .set_local(owner, local)
                 .expect("validated authored angular motion");
@@ -69,8 +77,11 @@ impl std::error::Error for GameplayFixedError {}
 #[derive(Debug)]
 pub struct AngularMotionBatch {
     scene: voxy_scene::SceneId,
-    motions: Vec<(NodeId, AngularMotion)>,
-    staging: Vec<(NodeId, AngularMotion)>,
+    /// Structure revision observed by the last successful reconcile.
+    structure_revision: u64,
+    /// Owner, descriptor and cached skip flag (inactive or CharacterBody-owned).
+    motions: Vec<(NodeId, AngularMotion, bool)>,
+    staging: Vec<(NodeId, AngularMotion, bool)>,
     capacity: usize,
     edits: Vec<(NodeId, voxy_scene::Transform)>,
 }
@@ -84,11 +95,14 @@ impl AngularMotionBatch {
             if motions.len() >= capacity {
                 return Err("angular motion capacity exceeded".into());
             }
-            motions.push((owner, *motion));
+            let skip = !scene.active_in_hierarchy(owner).unwrap_or(false)
+                || scene.component::<CharacterBody>(owner)?.is_some();
+            motions.push((owner, *motion, skip));
         }
         let edits = Vec::with_capacity(motions.len());
         Ok(Self {
             scene: scene.identity(),
+            structure_revision: scene.structure_revision(),
             staging: Vec::with_capacity(motions.len()),
             capacity,
             motions,
@@ -102,42 +116,41 @@ impl AngularMotionBatch {
         if scene.identity() != self.scene {
             return Err("foreign angular motion scene".into());
         }
+        // Transform/name edits do not invalidate motion ownership; only structural
+        // mutations require the full descriptor scan and skip re-evaluation.
+        let revision = scene.structure_revision();
+        if revision == self.structure_revision {
+            return Ok(());
+        }
         validate_behavior_descriptors(scene)?;
         self.staging.clear();
         for (owner, motion) in scene.components::<AngularMotion>() {
             if self.staging.len() >= self.capacity {
                 return Err("angular motion capacity exceeded".into());
             }
-            self.staging.push((owner, *motion));
+            let skip = !scene.active_in_hierarchy(owner).unwrap_or(false)
+                || scene.component::<CharacterBody>(owner)?.is_some();
+            self.staging.push((owner, *motion, skip));
         }
         std::mem::swap(&mut self.motions, &mut self.staging);
+        self.structure_revision = revision;
         Ok(())
     }
     /// # Errors
     /// Rejects foreign scenes, invalid ticks or invalid transform publication.
     /// Deleted owners are skipped; inactive owners retain their captured motion.
-    #[allow(clippy::cast_possible_truncation)]
     pub fn fixed_step(&mut self, scene: &mut SceneGraph, delta: f64) -> Result<(), GameplayError> {
         if scene.identity() != self.scene || !delta.is_finite() || delta <= 0.0 || delta > 0.1 {
             return Err("invalid angular motion scene/tick".into());
         }
         self.reconcile(scene)?;
         self.edits.clear();
-        for (owner, motion) in &self.motions {
-            if !scene.active_in_hierarchy(*owner).unwrap_or(false)
-                || scene.component::<CharacterBody>(*owner)?.is_some()
-            {
+        for (owner, motion, skip) in &self.motions {
+            if *skip {
                 continue;
             }
             let mut local = scene.local(*owner)?;
-            let mut angle = (motion.radians_per_second * delta).rem_euclid(std::f64::consts::TAU);
-            if angle > std::f64::consts::PI {
-                angle -= std::f64::consts::TAU;
-            }
-            local.rotation =
-                (Quat::from_axis_angle(Vec3::from_array(motion.axis).normalize(), angle as f32)
-                    * local.rotation)
-                    .normalize();
+            local.rotation = motion.advance(local.rotation, delta);
             self.edits.push((*owner, local));
         }
         scene.set_locals(&self.edits).map_err(GameplayError::from)
@@ -161,24 +174,61 @@ pub fn gameplay_schedule() -> Result<&'static voxy_scene::SchedulePlan, voxy_sce
     PLAN.get_or_init(|| {
         use voxy_scene::{SchedulePlan, SystemAccess, SystemSpec};
         let motion = SchedulePlan::build(
-            &[SystemSpec {
-                name: "angular.step".into(),
-                phase: 0,
-                after: vec![],
-                access: vec![
-                    SystemAccess {
+            &[
+                SystemSpec {
+                    name: "angular.step".into(),
+                    phase: 0,
+                    after: vec![],
+                    access: vec![
+                        SystemAccess {
+                            resource: "scene".into(),
+                            write: true,
+                        },
+                        SystemAccess {
+                            resource: "angular.motion".into(),
+                            write: true,
+                        },
+                    ],
+                },
+                SystemSpec {
+                    name: "kinematic.step".into(),
+                    phase: 1,
+                    after: vec!["angular.step".into()],
+                    access: vec![
+                        SystemAccess {
+                            resource: "scene".into(),
+                            write: true,
+                        },
+                        SystemAccess {
+                            resource: "character.physics".into(),
+                            write: false,
+                        },
+                    ],
+                },
+                SystemSpec {
+                    name: "dynamics.step".into(),
+                    phase: 2,
+                    after: vec!["kinematic.step".into()],
+                    access: ["scene", "scene.dynamics"]
+                        .map(|resource| SystemAccess {
+                            resource: resource.into(),
+                            write: true,
+                        })
+                        .to_vec(),
+                },
+                SystemSpec {
+                    name: "joint.step".into(),
+                    phase: 3,
+                    after: vec!["dynamics.step".into()],
+                    access: vec![SystemAccess {
                         resource: "scene".into(),
                         write: true,
-                    },
-                    SystemAccess {
-                        resource: "angular.motion".into(),
-                        write: true,
-                    },
-                ],
-            }],
-            1,
+                    }],
+                },
+            ],
+            4,
         )?;
-        SchedulePlan::compose(&[&motion, crate::character_schedule()?], 3)
+        SchedulePlan::compose(&[&motion, crate::character_schedule()?], 6)
     })
     .as_ref()
     .map_err(Clone::clone)
@@ -234,6 +284,86 @@ pub fn bind_authored_behaviors(
 mod tests {
     use super::*;
     use voxy_scene::{SimulationLimits, Transform};
+    #[test]
+    fn angular_motion_checkpoint_words_agree_across_hosts_and_runners() {
+        // Independent scalar axis-angle calculation. Round to the stored f32
+        // only after each complete Hamilton product and unit normalization.
+        let mut scene = SceneGraph::new(4);
+        let mut entries = Vec::new();
+        for (axis, rate, ticks, initial, words) in [
+            (
+                Vec3::Y,
+                2.1,
+                16,
+                Quat::IDENTITY,
+                [0, 0x3e8d_7e7d, 0, 0x3f76_07bb],
+            ),
+            (
+                Vec3::Y,
+                -0.82,
+                16,
+                Quat::IDENTITY,
+                [0, 0xbddf_7805, 0, 0x3f7e_78b0],
+            ),
+            (
+                Vec3::Y,
+                0.38,
+                16,
+                Quat::IDENTITY,
+                [0, 0x3d4f_711f, 0, 0x3f7f_abe6],
+            ),
+            (
+                Vec3::new(1., -2., 3.),
+                -3.25,
+                257,
+                Quat::from_xyzw(0.5, 0.5, 0.5, 0.5),
+                [0x3f39_7fde, 0x3ec7_80ef, 0xbde6_f562, 0x3f0e_a024],
+            ),
+        ] {
+            let mut motion = AngularMotion {
+                axis: axis.to_array(),
+                radians_per_second: rate,
+            };
+            let start = Transform {
+                rotation: initial,
+                ..Transform::default()
+            };
+            let node = scene.spawn(None, start).unwrap();
+            scene.insert_component(node, motion).unwrap();
+            for _ in 0..ticks {
+                motion.fixed_update(&mut scene, node, 1. / 60.);
+            }
+            assert_eq!(
+                scene
+                    .local(node)
+                    .unwrap()
+                    .rotation
+                    .to_array()
+                    .map(f32::to_bits),
+                words
+            );
+            scene.set_local(node, start).unwrap();
+            entries.push((node, ticks, words));
+        }
+        let mut batch = AngularMotionBatch::new(&scene, entries.len()).unwrap();
+        for tick in 1..=257 {
+            batch.fixed_step(&mut scene, 1. / 60.).unwrap();
+            for &(node, ticks, words) in &entries {
+                if tick == ticks {
+                    assert_eq!(
+                        scene
+                            .local(node)
+                            .unwrap()
+                            .rotation
+                            .to_array()
+                            .map(f32::to_bits),
+                        words
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn live_motion_and_grant_denial_do_not_double_apply_ticks() {
         use voxy_scene::{SchedulePlan, SystemAccess, SystemSpec};
@@ -479,3 +609,7 @@ mod tests {
         simulation.stop(&mut scene).unwrap();
     }
 }
+
+#[path = "angular_checkpoint.rs"]
+mod checkpoint;
+pub use checkpoint::AngularMotionCheckpoint;

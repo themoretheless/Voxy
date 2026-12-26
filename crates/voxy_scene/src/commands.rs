@@ -8,7 +8,14 @@ pub enum SceneCommand {
     Reparent(NodeId, Option<NodeId>),
     RemoveSubtree(NodeId),
 }
-trait ComponentChange: Send + Sync + std::fmt::Debug {
+pub(crate) struct ComponentIntent<'a> {
+    owner: NodeId,
+    type_id: std::any::TypeId,
+    value: Option<&'a (dyn std::any::Any + Send + Sync)>,
+}
+pub(crate) trait ComponentChange: Send + Sync + std::fmt::Debug {
+    fn intent(&self) -> ComponentIntent<'_>;
+
     fn apply(self: Box<Self>, scene: &mut SceneGraph) -> Result<(), SceneGraphError>;
 }
 struct Insert<T> {
@@ -24,6 +31,13 @@ impl<T> std::fmt::Debug for Insert<T> {
     }
 }
 impl<T: std::any::Any + Send + Sync> ComponentChange for Insert<T> {
+    fn intent(&self) -> ComponentIntent<'_> {
+        ComponentIntent {
+            owner: self.owner,
+            type_id: std::any::TypeId::of::<T>(),
+            value: Some(&self.value),
+        }
+    }
     fn apply(self: Box<Self>, scene: &mut SceneGraph) -> Result<(), SceneGraphError> {
         scene.insert_component(self.owner, self.value).map(|_| ())
     }
@@ -41,13 +55,39 @@ impl<T> std::fmt::Debug for Remove<T> {
     }
 }
 impl<T: std::any::Any + Send + Sync> ComponentChange for Remove<T> {
+    fn intent(&self) -> ComponentIntent<'_> {
+        ComponentIntent {
+            owner: self.owner,
+            type_id: std::any::TypeId::of::<T>(),
+            value: None,
+        }
+    }
     fn apply(self: Box<Self>, scene: &mut SceneGraph) -> Result<(), SceneGraphError> {
         scene.remove_component::<T>(self.owner).map(|_| ())
     }
 }
+pub(crate) fn decoded_insert<T: std::any::Any + Send + Sync>(
+    owner: NodeId,
+    value: T,
+) -> Box<dyn ComponentChange> {
+    Box::new(Insert { owner, value })
+}
+pub(crate) fn decoded_remove<T: std::any::Any + Send + Sync>(
+    owner: NodeId,
+) -> Box<dyn ComponentChange> {
+    Box::new(Remove::<T> {
+        owner,
+        marker: std::marker::PhantomData,
+    })
+}
+#[path = "command_checkpoint.rs"]
+mod checkpoint;
+pub use checkpoint::{CommandCheckpointError, SceneCommandsCheckpoint};
+
 #[derive(Debug)]
 enum Queued {
     Scene(SceneCommand),
+    Activity(Box<[(NodeId, bool)]>),
     Component(Box<dyn ComponentChange>),
     Name(NodeId, String),
 }
@@ -55,6 +95,8 @@ enum Queued {
 pub struct SceneCommands {
     scene: u64,
     capacity: usize,
+    // A grouped activity change still occupies one slot per target.
+    used: usize,
     commands: Vec<Queued>,
     spawned: Vec<(usize, NodeId)>,
 }
@@ -64,6 +106,7 @@ impl SceneCommands {
         Self {
             scene: scene.id,
             capacity,
+            used: 0,
             commands: Vec::new(),
             spawned: Vec::new(),
         }
@@ -80,9 +123,10 @@ impl SceneCommands {
         if self.scene != other.scene {
             return Err(SceneGraphError::InvalidNode);
         }
-        if other.commands.len() > self.capacity.saturating_sub(self.commands.len()) {
+        if other.used > self.capacity.saturating_sub(self.used) {
             return Err(SceneGraphError::Capacity);
         }
+        self.used += std::mem::take(&mut other.used);
         self.commands.append(&mut other.commands);
         Ok(())
     }
@@ -93,11 +137,29 @@ impl SceneCommands {
         self.admit(Queued::Scene(command))
     }
     fn admit(&mut self, command: Queued) -> Result<(), SceneGraphError> {
-        if self.commands.len() >= self.capacity {
+        let cost = match &command {
+            Queued::Activity(changes) => changes.len(),
+            _ => 1,
+        };
+        if cost == 0 || cost > self.capacity.saturating_sub(self.used) {
             return Err(SceneGraphError::Capacity);
         }
+        self.used += cost;
         self.commands.push(command);
         Ok(())
+    }
+    /// Change local activity as one barrier operation. Validate every handle
+    /// before changing any node. Later entries for the same node win.
+    /// # Errors
+    /// Rejects the whole group if one slot per target cannot be reserved.
+    pub fn set_active_group(&mut self, changes: &[(NodeId, bool)]) -> Result<(), SceneGraphError> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        if changes.len() > self.capacity.saturating_sub(self.used) {
+            return Err(SceneGraphError::Capacity);
+        }
+        self.admit(Queued::Activity(changes.into()))
     }
     /// Queues typed insertion/replacement. Payload byte/clone cost belongs to T.
     /// # Errors
@@ -146,6 +208,7 @@ impl SceneCommands {
             return Err(SceneGraphError::InvalidNode);
         }
         self.spawned.clear();
+        self.used = 0;
         let mut commands = self.commands.drain(..).peekable();
         let mut results = Vec::new();
         while let Some(command) = commands.next() {
@@ -182,6 +245,14 @@ impl SceneCommands {
                         })
                     }
                     Queued::Component(change) => change.apply(scene),
+                    Queued::Activity(changes) => changes
+                        .iter()
+                        .try_for_each(|(id, _)| scene.node(*id).map(|_| ()))
+                        .and_then(|()| {
+                            changes
+                                .iter()
+                                .try_for_each(|&(id, active)| scene.set_active(id, active))
+                        }),
                     Queued::Name(owner, name) => scene.set_name(owner, name),
                     Queued::Scene(SceneCommand::SetActive(id, active)) => {
                         scene.set_active(id, active)

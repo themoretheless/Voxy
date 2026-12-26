@@ -124,6 +124,14 @@ impl SpriteBatch {
         self.vertices.len() / 4
     }
     #[must_use]
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+    #[must_use]
+    pub fn remaining(&self) -> usize {
+        self.capacity.saturating_sub(self.len())
+    }
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.vertices.is_empty()
     }
@@ -189,6 +197,67 @@ impl SpriteBatch {
         self.vertices.extend(vertices);
         self.indices
             .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        Ok(())
+    }
+
+    /// Appends one convex polygon already expressed in clip space (the same
+    /// coordinate space as [`SpriteBatch::push`]) with per-vertex UVs and one
+    /// colour. The polygon is expected to be convex and wound like `push`;
+    /// it is fan-triangulated from the first vertex. Capacity is accounted in
+    /// the same four-vertex units as a sprite so a polygon with more vertices
+    /// cannot grow the batch past its vertex budget.
+    ///
+    /// # Errors
+    /// Rejects too-short/mismatched/nonfinite input or capacity overflow
+    /// before mutating the batch.
+    pub fn push_polygon(
+        &mut self,
+        positions: &[[f32; 2]],
+        uvs: &[[f32; 2]],
+        color: [f32; 4],
+    ) -> Result<(), SpriteBatchError> {
+        let vertex_count = positions.len();
+        if vertex_count < 3
+            || vertex_count != uvs.len()
+            || positions.iter().flatten().any(|value| !value.is_finite())
+            || uvs.iter().flatten().any(|value| !value.is_finite())
+            || color.iter().any(|value| !value.is_finite())
+        {
+            return Err(SpriteBatchError::InvalidSprite);
+        }
+        let vertex_end = self
+            .vertices
+            .len()
+            .checked_add(vertex_count)
+            .ok_or(SpriteBatchError::Capacity)?;
+        let vertex_budget = self
+            .capacity
+            .checked_mul(4)
+            .ok_or(SpriteBatchError::Capacity)?;
+        if vertex_end > vertex_budget {
+            return Err(SpriteBatchError::Capacity);
+        }
+        let base = u32::try_from(self.vertices.len()).map_err(|_| SpriteBatchError::Capacity)?;
+        let last = u32::try_from(vertex_count - 1).map_err(|_| SpriteBatchError::Capacity)?;
+        base.checked_add(last).ok_or(SpriteBatchError::Capacity)?;
+        let index_count = (vertex_count - 2) * 3;
+        let index_end = self
+            .indices
+            .len()
+            .checked_add(index_count)
+            .ok_or(SpriteBatchError::Capacity)?;
+        u32::try_from(index_end).map_err(|_| SpriteBatchError::Capacity)?;
+
+        self.vertices
+            .extend(positions.iter().zip(uvs).map(|(position, uv)| SceneVertex {
+                position: [position[0], position[1], 0.0],
+                uv: *uv,
+                color,
+            }));
+        for index in 1..vertex_count - 1 {
+            let index = base + index as u32;
+            self.indices.extend([base, index, index + 1]);
+        }
         Ok(())
     }
 

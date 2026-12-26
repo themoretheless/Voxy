@@ -1,0 +1,55 @@
+{
+  "game": "sky-relay",
+  "app": "dev.voxy.game.g95f7f5bf80163525d87e.replay",
+  "apk_sha256": "f4d1b20c5c219d96998341cbce3760b90113750699b018e6149e74700714444c",
+  "game_sha256": "95f7f5bf80163525d87e1cdd9717194a1adf714551ee4951f3726b4315b79e89",
+  "api": "35",
+  "abi": "arm64-v8a",
+  "model": "sdk_gphone64_arm64",
+  "live": false,
+  "emulator": true,
+  "smoke": false,
+  "start": {
+    "audio_samples": 355200,
+    "event": "presented",
+    "failure": null,
+    "focused": true,
+    "frames": 3,
+    "hud": [
+      44,
+      44,
+      992,
+      2186
+    ],
+    "observation": null,
+    "on_resume": null,
+    "pid": 22696,
+    "restored": null,
+    "save_failed": false,
+    "scene": "main.scene.json",
+    "size": [
+      1080,
+      2340
+    ],
+    "starts": 1,
+    "tick": 222,
+    "touch_history": [],
+    "touches": 0,
+    "transitions": 3
+  },
+  "capture": {
+    "size": [
+      1080,
+      2340
+    ],
+    "center_colors": 245,
+    "blank_reads": 0,
+    "raw_sha256": "4173c0c29c24628f84f6117fb92372eef27229359a6094d5dc6d241e3251ed4d",
+    "png_sha256": "448d48009222b1d186cbda984c1b83a5abbc0f89a858f33e0900a8eda2334b92"
+  },
+  "replay": {
+    "observations": 17,
+    "sample_sha256": "b3dd9536111412313add3c7709d88c7e04f4e7ac95fe063e60b9d31e354c4d60",
+    "equal": true
+  }
+}

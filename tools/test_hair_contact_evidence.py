@@ -128,6 +128,21 @@ class ContactEvidenceTests(unittest.TestCase):
                 with self.subTest(shapes=shapes), self.assertRaises(ValueError):
                     check(record)
 
+    def test_failed_sweeps_are_timed_separately_from_completed_local_solves(self):
+        line = (b'HAIR SWEPT SOLVE PROFILE elapsed_ms=10 initial_setup_ms=1 '
+                b'initial_projection_ms=2 initial_admission_ms=3 refinements=32')
+        result = analyze(b'\n'.join([line, line + b' status=completed',
+                          line + b' status=exhausted contact_only=false dt=0.001',
+                          line + b' status=rejected contact_only=true dt=0.002']))
+        self.assertEqual(result['completed_profile_count'], 2)
+        self.assertEqual(result['profile_stage_totals_ms']['elapsed_ms'], 20)
+        self.assertEqual(result['failed_profile_total_ms'], 20)
+        self.assertEqual([(p['status'], p['contact_only'], p['dt'])
+                          for p in result['failed_profiles']],
+                         [('exhausted', False, 0.001), ('rejected', True, 0.002)])
+        with self.assertRaises(ValueError):
+            analyze(line + b' status=unknown')
+
     def test_prefix_gate_trace_keeps_rejection_and_motion_scope(self):
         trace = (b'HAIR CONTACT PREFIX CHECK admitted=false gate=mesh_path change_j=-1e-20 error="collision"\n'
                  b'HAIR CONTACT PREFIX CHECK admitted=true gate=complete change_j=-1e-21 max_translation_m=1e-12 max_rotation_rad=1e-8\n')

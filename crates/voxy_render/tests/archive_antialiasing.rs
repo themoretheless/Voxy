@@ -69,6 +69,10 @@ fn archive_antialiasing_compiles_on_metal_sdr_and_hdr() {
 
 #[cfg(target_os = "macos")]
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn archive_antialiasing_filters_silhouettes_on_metal() {
     use glam::{Mat4, Vec3};
     use voxy_render::archive_scene::*;
@@ -140,7 +144,27 @@ fn archive_antialiasing_filters_silhouettes_on_metal() {
         voxy_render::ArchiveAntialiasing::MetalFx,
     ] {
         eprintln!("Metal polygon AA mode {mode:?}");
-        renderer.set_antialiasing(mode).unwrap();
+        let previous_mode = renderer.antialiasing();
+        if let Err(error) = renderer.set_antialiasing(mode) {
+            assert_eq!(
+                mode,
+                voxy_render::ArchiveAntialiasing::MetalFx,
+                "non-MetalFX AA mode must always initialize: {error}"
+            );
+            assert!(
+                matches!(error, voxy_render::ComputeError::Unsupported),
+                "unexpected MetalFX initialization error: {error}"
+            );
+            assert_eq!(
+                renderer.antialiasing(),
+                previous_mode,
+                "rejected MetalFX must preserve the current mode"
+            );
+            eprintln!(
+                "MetalFX temporal scaler unsupported on this adapter — MetalFX runtime checks skipped"
+            );
+            continue;
+        }
         // Updating display headroom must preserve the selected AA state.
         renderer.set_display_headroom(1.).unwrap();
         for frame in 0..16 {

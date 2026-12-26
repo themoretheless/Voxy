@@ -1,0 +1,961 @@
+{
+  "generated_at": "2026-12-22T08:39:32+04:00",
+  "host": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "base_commit": "bf989bb13daa7e6772ee2decd6d27d7ae0574d52",
+  "working_tree": {
+    "dirty": true,
+    "status_lines": 477,
+    "status_sha256": "c7cd8f517385d66dc45646d24652f9d7bcf9a4db48b73835a823f49648f769cf"
+  },
+  "binary": "target/release/examples/hair_gallery",
+  "binary_sha256": "c8aff8e6baf800b6a562b28100718ac0db767e1b0304c28a13a05797821ae4ee",
+  "build_command": "cargo build --locked --release -p voxy_app --example hair_gallery",
+  "render_command": "/Users/themoretheless/Documents/Sources/voxy/target/release/examples/hair_gallery --presets-dir /Users/themoretheless/Documents/Sources/voxy/assets/characters/hair-presets --out-dir ... --width 1920 --height 1080 --samples 4 --views front,side,back,close-up --layout sheet --rest-sheet-width 960 --mode both --dynamics-mode motion --motion-start 1.8 --motion-duration 1.0 --motion-phases 0.2,0.5,0.8,1.0 --motion-profile relaxed --motion-image-profiles relaxed --labels /Users/themoretheless/Documents/Sources/voxy/tools/hair-constructor/preset-labels.json",
+  "presets_dir": "assets/characters/hair-presets",
+  "preset_sha256": {
+    "afro-puff": "d9c36758f80469664cb8c478819e88d1c0d376e326f2a237fa4cceef9d8b43da",
+    "auburn-highlights": "f97cba3f7d01d00fd2c537ceabdb77cf38908259946c3b21143b522ad09c6bba",
+    "beach-waves": "97a5dee974e68f88f78c9b8b1497911498f61eaba68bd0471c111252912f4cfb",
+    "bob-with-bangs": "5c046433701a28b512d2b6f775005d800c409c8f9cabf433efaf30f590bafbc1",
+    "bob-with-curtain-bangs": "25143c10a1323fe80cd40778214aed97a3ef150c03294ef641331b47ec7d9a4a",
+    "bob": "55b6bb5dcc74adadaf54f16e6a8ee4a180ee01a7fbd57621c05a4457ec1e497a",
+    "braid": "bb279be24fa54705919ab2b06c6460b46aa8294457657cf39dd514b6309b4b96",
+    "braided-bun": "454f68c675c1e4876656227e33603284eeac8da26c83cb5a12bbe860541292e3",
+    "braided-crown": "ec71715cc0f355212249124681271fad3026aa0a5ecfb8874a74b7acd635c35a",
+    "braided-half-up": "6164fffab1b2a01240a52b62729b058298e0b1f2e3bdc9b04bfab52679dd1a45",
+    "brown-to-blonde-ombre": "58ada4b226c7fb3600e3a1500133ffc3df0fa07b9631f47570379ac11fed10e6",
+    "bubble-ponytail": "7fecb7a46158510b233765ca0085de1a8f4eacb1375417451a238f3bae650bc6",
+    "chignon": "446eddb7903f36b4576bc619a87ad5e3f102f411421ff802c1e42faec390e678",
+    "coily-afro": "09b48680e9dea0d6050774d22688c6b3d2c731ba3330e61be16a9e546d295c6c",
+    "copper-red": "cf16931eddbf656ecbaa7c9015abfae5ff0006138274a6ce9fc098ce15855a44",
+    "curly-fringe": "b609502844a2bbdc2eb335d75152df02139ea95fe8f450164db340b783044ec0",
+    "curly-pixie": "212e3e7b3509b38110db55cdd7296244fca7dddaeb400284e464f0748be74629",
+    "curly": "52515114cebe28a904359b46532ceba4a8b1387a73fd3ae0bc7f45d3e5307772",
+    "dutch-braid": "484e55e01af443d8a424d8090e8ca1750a3ac44d4822c664e2e11d0ebb86a3bc",
+    "fishtail-braid": "b1adc5a205ddf28995a9ed56a1feb4a5a640e383ab300bbd4c64c9b441309bc5",
+    "fishtail-crown": "cd4c2e98b082eaf9e6c957b6b0815ac0e760d3c10fd950d12f53a6d239908ae5",
+    "french-braid": "4877f012d1f87c7f24d74404608df745c906348f98f15d8337b022dc270f71b8",
+    "half-up-bun": "c530e48237d5e2a4e9065d03d97b5b9d0c69738fe09d125be19cb7b43420b466",
+    "half-up": "797e1c72758fb4bb1a4b3aec71a6bdf3f1168d582fa2c6bf789dc2443d85184a",
+    "high-ponytail": "92f86712cd51db6bbf86345b71265cb1e615a840963652d2d6cd950a1c05e9e7",
+    "jet-black": "1711202c258ebe9c31a1b2dd4b264fca8d4ea67e1a584d4d6e4f7d6100684c16",
+    "lob": "7916e0f040adccb91162fdde3d15206be52272792e2a55fca0774931f68e3026",
+    "long-curtain-bangs": "ed26b4e15eda1833072aefcb5b4c680991cf6bf8f0c77bee025c790011d15f2f",
+    "long-layers": "4d150cea90712d100bdf7a7d230d2cd88858fbaa2c2fa12eb7e41e3d40063d0c",
+    "loose-tendrils": "8c1f2c41bf5517936e11beb3c2bd740fc61d15391419d868c539f9c3ddb95690",
+    "low-bun": "bde7b1b398a5246d79f916fda2f51181e3d6cb85b2ebcf80737129d9fe1d0103",
+    "low-twist": "2f2aa8821f6a6b99e69c1f645fbd3b6723a9406aaafc1bbea1132b6e38b84951",
+    "pixie": "e6f1d481d8010024a537b99e84c97692789acf693f362cb68456c73a75f30fea",
+    "platinum-blonde": "1f74ee808d80ec6f76d8faa02a5b969f26c57f42cd86888b711e4db10768562e",
+    "platinum-roots": "fbf46632a1e8f54d6ea15c679fbcf55abb6c2a65953a80ade7e863882b7327e7",
+    "ponytail-wrap": "06ebe2a9a5fdfc4981c02624583f997ba3f68064a8294d73ca4c646123a69f33",
+    "salt-and-pepper": "f3e2efe2f9dd7c1be6c1418f849e2846b0dc51e94fca6216fc2f61694581b0ec",
+    "side-swept-bangs": "ed6f82790a18dedb42ac10cab574adfc5bc35a2634d7652aa58274398f79b708",
+    "silver-gray": "f98cfa8b10db9f562a51a576fa244b0f14e1ccc2f608b4d04c0d3b16fa6aba3c",
+    "sleek-long": "bae2bd41de4552a731214f0d545dd54ea8a0a5e83bc58f9a468e7929ffe7f46b",
+    "soft-waves": "c1a8e1c1dc5e4c79563887adf72082052d65540804e8bcfd5f64366a5e6e8496",
+    "space-buns": "71a597984be562a64c41793a1d401a8ada7859b97cd6f90b3972c757f7eaaf8d",
+    "sun-kissed-balayage": "1ef2e75d78d7e6b3941f64882e377978df4e6a145c5b2c2fda12781f84a3cce6",
+    "twin-tails": "b306af1d3cc30531aafee4fb705b5bcfc1210d680974c217408cdad8b6e6c615",
+    "wavy-bob": "91071790a94c85e3c997f4b9169f1e434203016456e6ea6399389fb2b1197815",
+    "wolf-cut": "daa167be162256314d7b3b1b9d62ddbd894aaa05d06fec234a3ca34fa06adc4d"
+  },
+  "schema_sha256": "582dbcf8789c0cb93e7618a5ae8846ab678aaffda7a027feda2d2794d59fd06a",
+  "labels_sha256": "f0ff3494aab01e02ced3f40bc4e31bcac5d62d9bbb4c39a9034c6f2a8fb58f87",
+  "tool_sha256": "62308d73caa5d70dd74200fd38f9e292c589d6dc7492f6bae6baf428438b8b45",
+  "source_sha256": {
+    "crates/voxy_demos/src/hair_generator.rs": "51088a99ea881d452851a35daa5f120fc74e0a355cb020d6fe92386e64eae42d",
+    "crates/voxy_demos/src/hair_generator_tied.rs": "8f90f89b6b83e528d6a5336d28216313e90f71f2539c1b6e7998f29ddd058773",
+    "crates/voxy_demos/src/hair_parameters.rs": "c05d74b49e8313e0927ba312182e2f93c9eafb07fc7a790a9eca51c5930524d1",
+    "crates/voxy_demos/src/hair_colour.rs": "0162cbcf8fbaaf112aed952556d902244fdbf20441517baaff89f008eaae5c80",
+    "crates/voxy_demos/src/female_hair.rs": "7c3719b889fcd15c37ad553ca19d2b4f01eebb765e44292c231dc8d4a80e8ce5",
+    "crates/voxy_demos/src/lib.rs": "18080f980be8b7c7ebdc38485000ed7697000b36bdb1d49e72b134553f49e3d1",
+    "crates/voxy_demos/src/female_demo/hair_controls.rs": "bdd5951f3291b89dad320b1e6f35193c1e04b0acbf2f9e6f294ee7f816698a71",
+    "crates/voxy_demos/src/female_demo/presentation.rs": "f1991e51208043c2a494716577b94c813aad5f4c61ae4802c65d96beb90f1ec1",
+    "crates/voxy_demos/src/female_demo.rs": "a64d0ea5ec7f7dc7e257b482328f893b5389e83144352e23ff60cfc19889b6fd",
+    "crates/voxy_demos/src/female_rig.rs": "4eb067779a7dbdf666af90a2589a3277d0fc06b6a1b3a8474bb31cebc0b02032",
+    "crates/voxy_demos/src/female_hair_material.wgsl": "739aa5336f6fb8306a68f9e6debb7f1de2fdb135db394115569abf59fa212bc3",
+    "crates/voxy_demos/src/female_hair_material_tangent.wgsl": "c84f19a8f2515946755a4c8751f2af0608f127e2a15551c521a6d444c07137b5",
+    "crates/voxy_demos/src/female_material.wgsl": "e7e3feba3600aca8eb07858ff66b71638d828ec151e664ba30a0deaff4d5e56e",
+    "crates/voxy_demos/src/hair_ribbons.rs": "bf18a83f4e2176751d74d007243a7b6df474af04542e238adfc3d4388ca98172",
+    "crates/voxy_demos/src/hair_ribbons/tip_fray.rs": "da358f05598ed2335ff95af29c85e5eb33822c2a049d3e76fe06295f9aff29ec",
+    "crates/voxy_demos/src/hair_ribbons/root_tufts.rs": "954e6134f7eab0c43953f99dc348b20c1b7cf20d118bf92c9b9f3bf3a42b566a",
+    "crates/voxy_demos/src/hair_scalp.rs": "90f00523af2235a17a0692853ffc6c1a02ad4875e02a5a608c21e02055012383",
+    "crates/voxy_demos/src/hair_ribbons.wgsl": "ee4669f85f55ce8c85af7a294d8c4c89f9512fedec5aa55d3919996521ca28e5",
+    "crates/voxy_demos/src/hair_ribbon_lod.rs": "8d68c95d11df82a78389c93f59c5c93e5220cb81665d19ec0b9bf0650bb85b75",
+    "crates/voxy_demos/src/hair_ribbons/curves.rs": "e1934616c4a3f6d731f4a45ed5323c0ca28fe04273f3ce98bdbd2b1b88332305",
+    "crates/voxy_demos/src/hair_ribbons/density.rs": "449a45f94d2a3318966bd41ec556e0917d520dbcc7bb18594a17961cf8178a10",
+    "crates/voxy_demos/src/hair_ribbons/emit.rs": "266bc2b5129258d52614d8c588ab19e1e7d7327d647dd1abd2c9f8900c4f2399",
+    "crates/voxy_demos/src/hair_ribbons/follower.rs": "3a58e7a15f5f284c9bec18f3dfd721893abb9c238ab2b346ee9b50058c9fcb96",
+    "crates/voxy_demos/src/hair_ribbons/locks.rs": "2751be37794ff57c3390b1209881a1cdf70227ad3156731583e1a5aa0d48ee70",
+    "crates/voxy_demos/src/hair_ribbons/plait.rs": "4fd5e9c0ad2d4a29dfb42cb8b29312a04027a38bc0270ba62e0c768fab24d38c",
+    "crates/voxy_demos/src/female_scene/ribbon_view.rs": "0b0159fca7e007bcbba0039a0a40ac7e06dd2a193fdf0c6c39178c8378c17dbb",
+    "crates/voxy_demos/src/hair_bsdf.wgsl": "14c575ddfedb7e99854ee673955a3d68ecdbf9eaa1319d27430242620aee9270",
+    "crates/voxy_demos/src/hair_bsdf.rs": "d01aede47c01997098792b3ffe4afe4d34f9655d6808107710adcb5e579fcf6b",
+    "crates/voxy_render/src/fiber_surface.rs": "be6766746c5f2386c785517723640f0cd1e3331d67abc9ae0591495b1b72ca08",
+    "crates/voxy_render/src/fiber_surface.wgsl": "cd22ecdbde28c72b009372c0475864606c481a0b91982337feb03836a91838d4",
+    "crates/voxy_app/examples/hair_gallery.rs": "65e1fc6252da5953d87a0749e1f082e4babe310b2bbc932052a734c33eb6cc82",
+    "crates/voxy_app/examples/hair_gallery/sheet.rs": "513497aae2f3340a2cbee4f1b9303d20b942cc212bb8dfffb15ab5ba38b84cfa",
+    "crates/voxy_app/examples/hair_gallery/metrics.rs": "504ed2539e3dd0d5352cda247e1d318f7aa6bb25f8d8b81c573cbc428c8ab675",
+    "crates/voxy_app/examples/hair_gallery/framing.rs": "d3ecc8bb4942389c1bbb1c8bb872f0c000d35242146a8a013e4d0254935a377c",
+    "crates/voxy_app/examples/hair_gallery/dynamics.rs": "33cca7134b69632ba62b16fe2880abee451ae798c8267e40fec6467b8c101e8a",
+    "crates/voxy_app/examples/hair_gallery/motion.rs": "5a586a90f59fa66aef1c85b1d5d918fc3007c1ffd1b2b48dd825570cc9ae4fe2",
+    "crates/voxy_app/examples/hair_gallery/options.rs": "8c55b9d371e67727df59a441a2b726efec195d390c32240e13097633b0eaa9cf",
+    "crates/voxy_app/examples/hair_gallery/outputs.rs": "b2fefeeb156c5fceb1581b3f1210b3b55271f3b8cfd841de9a24adcad85bd0c8",
+    "crates/voxy_app/examples/hair_gallery/util.rs": "bc2005d4496910aedf06f1dd1ca42b12fef9ec4f211797cb908c6b25482d5533",
+    "crates/voxy_app/examples/hair_gallery/tests.rs": "96e720f1694b4b92e585e3b13247d75a7dadfb67103a72a0f6056c14946f1a23",
+    "tools/render_hair_gallery.py": "62308d73caa5d70dd74200fd38f9e292c589d6dc7492f6bae6baf428438b8b45",
+    "tools/hair_gallery_compare.py": "bb9048855b13872f09d374785dbcf6f1e5234e767fd4ae9fe3a29088955a6bd4",
+    "tools/render_hair_gallery_sharded.py": "ee8000683b14df5fbea2648ef268decff13309af04ea7ad905e3e34ae39f1b66"
+  },
+  "layout": "sheet",
+  "rest_sheet_width": 960,
+  "mode": "both",
+  "framing": "auto",
+  "dynamics_config": null,
+  "motion_profiles": [
+    {
+      "profile": "relaxed",
+      "mode": "relaxed_idle_clip",
+      "start_time_seconds": 1.8,
+      "duration_seconds": 1.0,
+      "dt_seconds": 0.008333333333333333,
+      "ticks": 120,
+      "phases": [
+        {
+          "label": "+0.2s",
+          "offset_seconds": 0.2,
+          "time_seconds": 2.0,
+          "ticks": 24
+        },
+        {
+          "label": "+0.5s",
+          "offset_seconds": 0.5,
+          "time_seconds": 2.3,
+          "ticks": 60
+        },
+        {
+          "label": "+0.8s",
+          "offset_seconds": 0.8,
+          "time_seconds": 2.6,
+          "ticks": 96
+        },
+        {
+          "label": "+1.0s",
+          "offset_seconds": 1.0,
+          "time_seconds": 2.8,
+          "ticks": 120
+        }
+      ],
+      "gravity_m_s2": 9.81,
+      "air": "built-in sinusoidal air drag [0.05*sin(1.7t), 0, 0.02*sin(2.3t)] m/s acting on hair (gentle; no separate gust API); gait profiles are in-place and add no world translation",
+      "motion": "relaxed rig idle clip over 1.8..2.8 s: head yaw turns from ~+0.0476 rad (~+2.7 deg) to ~+0.0104 rad (~+0.6 deg) (a ~2.1 deg turn toward centre), right arm raises to its hold, spine/chest sway and shoulder/upper-arm gesture; rest groom is canonical t=0 (head yaw 0)",
+      "solver": "FemaleDemo::advance: Cosserat hair (CPU) + elastic skin solver, contacts/self-contact enabled"
+    }
+  ],
+  "motion_image_profiles": [
+    "relaxed"
+  ],
+  "motion_contact_sheets": {
+    "relaxed": "motion/relaxed/contact-sheet.png"
+  },
+  "motion_strips_dirs": {
+    "relaxed": "motion/relaxed/strips"
+  },
+  "dynamics_mode": "motion",
+  "dynamics_timings": {},
+  "motion_timings": {
+    "relaxed": {
+      "afro-puff": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 25470.0,
+        "avg_step_ms": 212.25,
+        "admitted": true,
+        "phases": 4
+      },
+      "auburn-highlights": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 26696.7,
+        "avg_step_ms": 222.47,
+        "admitted": true,
+        "phases": 4
+      },
+      "beach-waves": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 31457.7,
+        "avg_step_ms": 262.15,
+        "admitted": true,
+        "phases": 4
+      },
+      "bob-with-bangs": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 25937.7,
+        "avg_step_ms": 216.15,
+        "admitted": true,
+        "phases": 4
+      },
+      "bob-with-curtain-bangs": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 23321.3,
+        "avg_step_ms": 194.34,
+        "admitted": true,
+        "phases": 4
+      },
+      "bob": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 27080.1,
+        "avg_step_ms": 225.67,
+        "admitted": true,
+        "phases": 4
+      },
+      "braid": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 35742.7,
+        "avg_step_ms": 297.86,
+        "admitted": true,
+        "phases": 4
+      },
+      "braided-bun": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 41051.1,
+        "avg_step_ms": 342.09,
+        "admitted": true,
+        "phases": 4
+      },
+      "braided-crown": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 21653.5,
+        "avg_step_ms": 180.45,
+        "admitted": true,
+        "phases": 4
+      },
+      "braided-half-up": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 27879.9,
+        "avg_step_ms": 232.33,
+        "admitted": true,
+        "phases": 4
+      },
+      "brown-to-blonde-ombre": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 28874.5,
+        "avg_step_ms": 240.62,
+        "admitted": true,
+        "phases": 4
+      },
+      "bubble-ponytail": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 26922.4,
+        "avg_step_ms": 224.35,
+        "admitted": true,
+        "phases": 4
+      },
+      "chignon": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 25962.3,
+        "avg_step_ms": 216.35,
+        "admitted": true,
+        "phases": 4
+      },
+      "coily-afro": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 33383.1,
+        "avg_step_ms": 278.19,
+        "admitted": true,
+        "phases": 4
+      },
+      "copper-red": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 29128.5,
+        "avg_step_ms": 242.74,
+        "admitted": true,
+        "phases": 4
+      },
+      "curly-fringe": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 26497.3,
+        "avg_step_ms": 220.81,
+        "admitted": true,
+        "phases": 4
+      },
+      "curly-pixie": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 23568.0,
+        "avg_step_ms": 196.4,
+        "admitted": true,
+        "phases": 4
+      },
+      "curly": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 33312.6,
+        "avg_step_ms": 277.61,
+        "admitted": true,
+        "phases": 4
+      },
+      "dutch-braid": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 53796.3,
+        "avg_step_ms": 448.3,
+        "admitted": true,
+        "phases": 4
+      },
+      "fishtail-braid": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 24819.6,
+        "avg_step_ms": 206.83,
+        "admitted": true,
+        "phases": 4
+      },
+      "fishtail-crown": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 25515.1,
+        "avg_step_ms": 212.63,
+        "admitted": true,
+        "phases": 4
+      },
+      "french-braid": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 60223.4,
+        "avg_step_ms": 501.86,
+        "admitted": true,
+        "phases": 4
+      },
+      "half-up-bun": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 39265.1,
+        "avg_step_ms": 327.21,
+        "admitted": true,
+        "phases": 4
+      },
+      "half-up": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 64954.8,
+        "avg_step_ms": 541.29,
+        "admitted": true,
+        "phases": 4
+      },
+      "high-ponytail": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 34722.3,
+        "avg_step_ms": 289.35,
+        "admitted": true,
+        "phases": 4
+      },
+      "jet-black": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 23247.0,
+        "avg_step_ms": 193.73,
+        "admitted": true,
+        "phases": 4
+      },
+      "lob": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 29049.9,
+        "avg_step_ms": 242.08,
+        "admitted": true,
+        "phases": 4
+      },
+      "long-curtain-bangs": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 34348.8,
+        "avg_step_ms": 286.24,
+        "admitted": true,
+        "phases": 4
+      },
+      "long-layers": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 27378.3,
+        "avg_step_ms": 228.15,
+        "admitted": true,
+        "phases": 4
+      },
+      "loose-tendrils": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 18607.8,
+        "avg_step_ms": 155.06,
+        "admitted": true,
+        "phases": 4
+      },
+      "low-bun": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 25696.2,
+        "avg_step_ms": 214.14,
+        "admitted": true,
+        "phases": 4
+      },
+      "low-twist": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 30790.9,
+        "avg_step_ms": 256.59,
+        "admitted": true,
+        "phases": 4
+      },
+      "pixie": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 23075.7,
+        "avg_step_ms": 192.3,
+        "admitted": true,
+        "phases": 4
+      },
+      "platinum-blonde": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 23097.0,
+        "avg_step_ms": 192.47,
+        "admitted": true,
+        "phases": 4
+      },
+      "platinum-roots": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 27960.5,
+        "avg_step_ms": 233.0,
+        "admitted": true,
+        "phases": 4
+      },
+      "ponytail-wrap": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 26687.2,
+        "avg_step_ms": 222.39,
+        "admitted": true,
+        "phases": 4
+      },
+      "salt-and-pepper": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 22533.6,
+        "avg_step_ms": 187.78,
+        "admitted": true,
+        "phases": 4
+      },
+      "side-swept-bangs": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 24640.7,
+        "avg_step_ms": 205.34,
+        "admitted": true,
+        "phases": 4
+      },
+      "silver-gray": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 23089.0,
+        "avg_step_ms": 192.41,
+        "admitted": true,
+        "phases": 4
+      },
+      "sleek-long": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 31880.7,
+        "avg_step_ms": 265.67,
+        "admitted": true,
+        "phases": 4
+      },
+      "soft-waves": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 26051.6,
+        "avg_step_ms": 217.1,
+        "admitted": true,
+        "phases": 4
+      },
+      "space-buns": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 27145.1,
+        "avg_step_ms": 226.21,
+        "admitted": true,
+        "phases": 4
+      },
+      "sun-kissed-balayage": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 26611.1,
+        "avg_step_ms": 221.76,
+        "admitted": true,
+        "phases": 4
+      },
+      "twin-tails": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 22455.5,
+        "avg_step_ms": 187.13,
+        "admitted": true,
+        "phases": 4
+      },
+      "wavy-bob": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 15961.5,
+        "avg_step_ms": 133.01,
+        "admitted": true,
+        "phases": 4
+      },
+      "wolf-cut": {
+        "ticks": 120,
+        "start_s": 1.8,
+        "simulated_s": 1.0,
+        "settle_ms": 13389.6,
+        "avg_step_ms": 111.58,
+        "admitted": true,
+        "phases": 4
+      }
+    }
+  },
+  "adapter": "Apple M4 Max",
+  "backend": "Metal",
+  "target": "1920x1080",
+  "samples": 4,
+  "views": [
+    "front",
+    "side",
+    "back",
+    "close-up"
+  ],
+  "determinism": {
+    "verified": true,
+    "scope": "subset",
+    "subset": [
+      "bob",
+      "curly",
+      "long-layers",
+      "braid",
+      "high-ponytail",
+      "french-braid"
+    ],
+    "skipped_global_files": [
+      "contact-sheet.png",
+      "dynamics/contact-sheet.png",
+      "motion/relaxed/contact-sheet.png"
+    ],
+    "files_compared": 14,
+    "byte_identical": 7,
+    "within_gpu_pixel_tolerance": 6,
+    "json_tolerated": 0,
+    "pixels_compared": 3525048,
+    "differing_pixels": 4925,
+    "max_channel_delta": 2,
+    "metrics_identical": false,
+    "metrics_within_tolerance": true,
+    "metrics_numeric_diffs": 29,
+    "metrics_max_numeric_delta": 0.00362,
+    "thumbnails_identical": true,
+    "thumbnails_within_tolerance": true,
+    "tolerance": {
+      "max_channel_delta": 40,
+      "max_differing_fraction": 0.001,
+      "motion_strips_max_differing_fraction": 0.02,
+      "motion_strips_max_channel_delta": 8,
+      "metrics": {
+        "hair_pixels": 500.0,
+        "coverage": 0.0003,
+        "density": 0.02,
+        "width_px": 6.0,
+        "height_px": 6.0,
+        "frame_margin_px": 6.0,
+        "luminance.mean": 0.004,
+        "luminance.p10": 0.008,
+        "luminance.p50": 0.008,
+        "luminance.p90": 0.008,
+        "luminance.p99": 0.008,
+        "luminance.max": 0.01,
+        "highlights.fraction_over_0_5": 0.003,
+        "highlights.fraction_over_0_8": 0.003,
+        "highlights.clipped_fraction": 0.003
+      },
+      "thumbnails_max_delta": 2
+    },
+    "details": [
+      {
+        "file": "metrics.json",
+        "within_tolerance": true,
+        "numeric_identical": false,
+        "numeric_diffs": 29,
+        "max_numeric_delta": 0.00362,
+        "details": [
+          {
+            "path": "presets[0].motions.relaxed.phases[0].views.side.luminance.p90",
+            "first": 0.10554,
+            "second": 0.10555,
+            "delta": 1e-05
+          },
+          {
+            "path": "presets[0].motions.relaxed.phases[1].views.back.luminance.p90",
+            "first": 0.09373,
+            "second": 0.09374,
+            "delta": 1e-05
+          },
+          {
+            "path": "presets[0].motions.relaxed.phases[1].views.back.luminance.p99",
+            "first": 0.14615,
+            "second": 0.14613,
+            "delta": 2e-05
+          },
+          {
+            "path": "presets[0].motions.relaxed.phases[2].views.back.luminance.p90",
+            "first": 0.09374,
+            "second": 0.09373,
+            "delta": 1e-05
+          },
+          {
+            "path": "presets[0].motions.relaxed.phases[2].views.back.luminance.p99",
+            "first": 0.14395,
+            "second": 0.14396,
+            "delta": 1e-05
+          },
+          {
+            "path": "presets[0].motions.relaxed.phases[2].views.front.luminance.p50",
+            "first": 0.12272,
+            "second": 0.12269,
+            "delta": 3e-05
+          },
+          {
+            "path": "presets[0].motions.relaxed.phases[3].views.back.luminance.max",
+            "first": 0.3974,
+            "second": 0.39378,
+            "delta": 0.00362
+          },
+          {
+            "path": "presets[0].motions.relaxed.phases[3].views.close-up.luminance.p50",
+            "first": 0.09288,
+            "second": 0.09286,
+            "delta": 2e-05
+          },
+          {
+            "path": "presets[1].motions.relaxed.phases[0].views.front.luminance.p10",
+            "first": 0.07257,
+            "second": 0.07258,
+            "delta": 1e-05
+          },
+          {
+            "path": "presets[1].motions.relaxed.phases[1].views.close-up.luminance.p50",
+            "first": 0.20749,
+            "second": 0.20747,
+            "delta": 2e-05
+          },
+          {
+            "path": "presets[1].motions.relaxed.phases[1].views.side.luminance.p90",
+            "first": 0.12054,
+            "second": 0.12056,
+            "delta": 2e-05
+          },
+          {
+            "path": "presets[1].motions.relaxed.phases[3].views.back.luminance.mean",
+            "first": 0.04587,
+            "second": 0.04586,
+            "delta": 1e-05
+          },
+          {
+            "path": "presets[1].motions.relaxed.phases[3].views.side.luminance.p90",
+            "first": 0.11774,
+            "second": 0.11777,
+            "delta": 3e-05
+          },
+          {
+            "path": "presets[2].motions.relaxed.phases[0].views.back.luminance.p90",
+            "first": 0.09196,
+            "second": 0.09195,
+            "delta": 1e-05
+          },
+          {
+            "path": "presets[2].motions.relaxed.phases[0].views.back.luminance.p99",
+            "first": 0.16818,
+            "second": 0.16822,
+            "delta": 4e-05
+          },
+          {
+            "path": "presets[2].motions.relaxed.phases[0].views.close-up.luminance.mean",
+            "first": 0.13275,
+            "second": 0.13274,
+            "delta": 1e-05
+          },
+          {
+            "path": "presets[2].motions.relaxed.phases[0].views.close-up.luminance.p50",
+            "first": 0.08632,
+            "second": 0.08631,
+            "delta": 1e-05
+          },
+          {
+            "path": "presets[2].motions.relaxed.phases[1].views.side.luminance.p10",
+            "first": 0.02707,
+            "second": 0.02708,
+            "delta": 1e-05
+          },
+          {
+            "path": "presets[2].motions.relaxed.phases[2].views.back.luminance.p90",
+            "first": 0.08876,
+            "second": 0.08878,
+            "delta": 2e-05
+          },
+          {
+            "path": "presets[2].motions.relaxed.phases[2].views.back.luminance.p99",
+            "first": 0.16357,
+            "second": 0.1635,
+            "delta": 7e-05
+          }
+        ],
+        "kind": "metrics",
+        "filtered_to": [
+          "bob",
+          "curly",
+          "long-layers",
+          "braid",
+          "high-ponytail",
+          "french-braid"
+        ]
+      },
+      {
+        "file": "motion/relaxed/strips/bob.png",
+        "within_tolerance": true,
+        "pixels_compared": 587508,
+        "differing_pixels": 1895,
+        "max_channel_delta": 1,
+        "allowed_differing_pixels": 11750,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "motion/relaxed/strips/braid.png",
+        "within_tolerance": true,
+        "pixels_compared": 587508,
+        "differing_pixels": 1213,
+        "max_channel_delta": 2,
+        "allowed_differing_pixels": 11750,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "motion/relaxed/strips/curly.png",
+        "within_tolerance": true,
+        "pixels_compared": 587508,
+        "differing_pixels": 601,
+        "max_channel_delta": 1,
+        "allowed_differing_pixels": 11750,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "motion/relaxed/strips/french-braid.png",
+        "within_tolerance": true,
+        "pixels_compared": 587508,
+        "differing_pixels": 438,
+        "max_channel_delta": 1,
+        "allowed_differing_pixels": 11750,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "motion/relaxed/strips/high-ponytail.png",
+        "within_tolerance": true,
+        "pixels_compared": 587508,
+        "differing_pixels": 595,
+        "max_channel_delta": 2,
+        "allowed_differing_pixels": 11750,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "motion/relaxed/strips/long-layers.png",
+        "within_tolerance": true,
+        "pixels_compared": 587508,
+        "differing_pixels": 183,
+        "max_channel_delta": 1,
+        "allowed_differing_pixels": 11750,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "sheets/bob.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/braid.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/curly.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/french-braid.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/high-ponytail.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/long-layers.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "thumbnails.json",
+        "within_tolerance": true,
+        "byte_identical": true,
+        "kind": "thumbnails"
+      }
+    ],
+    "mismatches": []
+  },
+  "contact_sheet_blake3": "9cd63cb1452ef4e56614a99388ff2916269a361bd41014c6c5c011e306f5776f",
+  "motion_contact_sheet_blake3": {
+    "relaxed": "d48cb9051f3cd1e041a9844be803638534436f6aa974ecfc50c691a1cfb3f85c"
+  },
+  "parallel_generation": {
+    "harness": "tools/render_hair_gallery_sharded.py",
+    "harness_sha256": "ee8000683b14df5fbea2648ef268decff13309af04ea7ad905e3e34ae39f1b66",
+    "harness_command": "/opt/homebrew/opt/python@3.15/bin/python3.15 /Users/themoretheless/Documents/Sources/voxy/tools/render_hair_gallery_sharded.py --out-dir docs/engine-status-2026-12-12/hair/gallery --jobs 4 --motion-profiles relaxed --motion-image-profiles relaxed --determinism-presets bob,curly,long-layers,braid,high-ponytail,french-braid --reuse-shards",
+    "jobs": 4,
+    "shards": [
+      {
+        "shard": "shard-0",
+        "presets": [
+          "afro-puff",
+          "auburn-highlights",
+          "beach-waves",
+          "bob-with-bangs",
+          "bob-with-curtain-bangs",
+          "bob",
+          "braid",
+          "braided-bun",
+          "braided-crown",
+          "braided-half-up",
+          "brown-to-blonde-ombre",
+          "bubble-ponytail"
+        ]
+      },
+      {
+        "shard": "shard-1",
+        "presets": [
+          "chignon",
+          "coily-afro",
+          "copper-red",
+          "curly-fringe",
+          "curly-pixie",
+          "curly",
+          "dutch-braid",
+          "fishtail-braid",
+          "fishtail-crown",
+          "french-braid"
+        ]
+      },
+      {
+        "shard": "shard-2",
+        "presets": [
+          "half-up-bun",
+          "half-up",
+          "high-ponytail",
+          "jet-black",
+          "lob",
+          "long-curtain-bangs",
+          "long-layers",
+          "loose-tendrils",
+          "low-bun",
+          "low-twist"
+        ]
+      },
+      {
+        "shard": "shard-3",
+        "presets": [
+          "pixie",
+          "platinum-blonde",
+          "platinum-roots",
+          "ponytail-wrap",
+          "salt-and-pepper",
+          "side-swept-bangs",
+          "silver-gray",
+          "sleek-long",
+          "soft-waves",
+          "space-buns",
+          "sun-kissed-balayage",
+          "twin-tails",
+          "wavy-bob",
+          "wolf-cut"
+        ]
+      }
+    ],
+    "determinism_sample": [
+      "bob",
+      "curly",
+      "long-layers",
+      "braid",
+      "high-ponytail",
+      "french-braid"
+    ],
+    "note": "Presets were rendered by tools/render_hair_gallery_sharded.py in contiguous weighted shards through tools/render_hair_gallery.py with the same release binary, plus a concurrent separate-process determinism sample; the harness merged per-preset outputs and stacked contact rows in preset order, compared the sample via tools/hair_gallery_compare.py, then called the tool --skip-render for summary/README/validation. Per-preset sheets/strips/metrics/thumbnails and contact rows are identical to a single-process run."
+  }
+}

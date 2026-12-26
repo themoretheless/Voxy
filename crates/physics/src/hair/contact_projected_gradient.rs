@@ -88,6 +88,10 @@ fn matrix_free_bound(constraints: &[Constraint], scales: &[f64], scratch: &mut [
         .fold(0., f64::max)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub(super) fn solve<S: ProjectionVector + ?Sized>(
     constraints: &mut [Constraint],
     state: &mut S,
@@ -250,7 +254,9 @@ mod tests {
         // the cached per-contact response columns used by the matrix-free path.
         for (index, rod) in rods.iter().enumerate() {
             let (mut matrix, mut force) = direct::assemble(&mut rod.clone(), dt).unwrap();
-            matrix.iter_mut().for_each(|v| *v *= dt * dt);
+            for v in &mut matrix {
+                *v *= dt * dt;
+            }
             force.fill(0.);
             for ((constraint, scale), weight) in constraints.iter().zip(&scales).zip(weights) {
                 for entry in constraint

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use voxy_core::{CHUNK_VOLUME, ChunkPos, LocalIndex};
+use voxy_core::{CHUNK_VOLUME, ChunkPos, LocalIndex, LocalPos};
 
 use crate::BlockStateId;
 
@@ -44,14 +44,7 @@ impl PalettedBlocks {
             return Ok(Self::Uniform(dense[0]));
         }
         let bits = bits_for_palette(palette.len());
-        let mut words = vec![0_u64; packed_word_count(bits)];
-        let mut cached = (dense[0], palette_slot(&palette, dense[0]));
-        for (cell, block) in dense.into_iter().enumerate() {
-            if block != cached.0 {
-                cached = (block, palette_slot(&palette, block));
-            }
-            write_packed(&mut words, cell, bits, cached.1);
-        }
+        let words = pack_dense_with_sorted_palette(&dense, &palette, bits);
         Ok(Self::Packed {
             bits_per_index: bits,
             palette: palette.into_boxed_slice(),
@@ -59,6 +52,61 @@ impl PalettedBlocks {
         })
     }
 
+    /// Constructs a canonical [`PalettedBlocks::Packed`] representation directly from a validated
+    /// sorted unique palette (`2..=MAX_PALETTE`) and one palette slot (`< palette.len()`) per cell,
+    /// returning `None` if any slot is unused so canonicality matches [`Self::from_dense`].
+    #[must_use]
+    pub fn from_canonical_palette_slots(palette: Vec<BlockStateId>, slots: &[u16]) -> Option<Self> {
+        if slots.len() != CHUNK_VOLUME || palette.len() < 2 || palette.len() > MAX_PALETTE {
+            return None;
+        }
+        if palette.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return None;
+        }
+        let palette_len = palette.len();
+        let mut seen = [false; MAX_PALETTE];
+        let mut seen_count = 0_usize;
+        let bits = bits_for_palette(palette_len);
+        let bit_width = u32::from(bits);
+        let mut words = Vec::with_capacity(packed_word_count(bits));
+        let mut acc = 0_u64;
+        let mut acc_bits = 0_u32;
+        for &raw_slot in slots {
+            let slot = usize::from(raw_slot);
+            if slot >= palette_len {
+                return None;
+            }
+            if !seen[slot] {
+                seen[slot] = true;
+                seen_count += 1;
+            }
+            let v = u64::from(raw_slot);
+            acc |= v << acc_bits;
+            acc_bits += bit_width;
+            if acc_bits >= 64 {
+                words.push(acc);
+                acc_bits -= 64;
+                acc = if acc_bits == 0 {
+                    0
+                } else {
+                    v >> (bit_width - acc_bits)
+                };
+            }
+        }
+        if acc_bits > 0 {
+            words.push(acc);
+        }
+        if seen_count != palette_len {
+            return None;
+        }
+        Some(Self::Packed {
+            bits_per_index: bits,
+            palette: palette.into_boxed_slice(),
+            words: words.into_boxed_slice(),
+        })
+    }
+
+    #[inline]
     #[must_use]
     pub fn get(&self, index: LocalIndex) -> BlockStateId {
         match self {
@@ -77,6 +125,31 @@ impl PalettedBlocks {
                 palette[palette_index]
             }
             Self::Direct(blocks) => blocks[usize::from(index.get())],
+        }
+    }
+
+    /// Reads a contiguous X-row (`x in 0..32`) at `(y, z)` into `out` without 32 separate match dispatches.
+    #[inline]
+    pub fn get_row_x(&self, y: u8, z: u8, out: &mut [BlockStateId; 32]) {
+        assert!(y < 32 && z < 32);
+        let row_start = 32 * (usize::from(z) + 32 * usize::from(y));
+        match self {
+            Self::Uniform(block) => out.fill(*block),
+            Self::Direct(blocks) => {
+                out.copy_from_slice(&blocks[row_start..row_start + 32]);
+            }
+            Self::Packed {
+                bits_per_index,
+                palette,
+                words,
+            } => {
+                let bits = *bits_per_index;
+                for (dx, slot) in out.iter_mut().enumerate() {
+                    let palette_index =
+                        usize::try_from(read_packed(words, row_start + dx, bits)).unwrap_or(0);
+                    *slot = palette[palette_index];
+                }
+            }
         }
     }
 
@@ -104,26 +177,40 @@ impl PalettedBlocks {
     /// uniform chunks expand in one pass; direct chunks derive the sorted palette first.
     #[must_use]
     pub fn palette_indices(&self) -> (Vec<BlockStateId>, Vec<u16>) {
+        let mut palette = Vec::new();
+        let mut slots = Vec::new();
+        self.palette_indices_into(&mut palette, &mut slots);
+        (palette, slots)
+    }
+
+    /// [`Self::palette_indices`] into caller-owned buffers, which are cleared first.
+    /// Reusing the buffers avoids a 64 KiB allocation per chunk on the meshing and
+    /// lighting paths.
+    pub fn palette_indices_into(&self, palette: &mut Vec<BlockStateId>, slots: &mut Vec<u16>) {
+        palette.clear();
+        slots.clear();
         match self {
-            Self::Uniform(block) => (vec![*block], vec![0; CHUNK_VOLUME]),
+            Self::Uniform(block) => {
+                palette.push(*block);
+                slots.resize(CHUNK_VOLUME, 0);
+            }
             Self::Packed {
                 bits_per_index,
-                palette,
+                palette: packed,
                 words,
-            } => (palette.to_vec(), unpack_indices(words, *bits_per_index)),
+            } => {
+                palette.extend_from_slice(packed);
+                unpack_indices_into(words, *bits_per_index, slots);
+            }
             Self::Direct(blocks) => {
-                let mut palette = blocks.to_vec();
+                palette.extend_from_slice(blocks);
                 palette.sort_unstable();
                 palette.dedup();
-                let indices = blocks
-                    .iter()
-                    .map(|block| {
-                        palette
-                            .binary_search(block)
-                            .map_or(0, |slot| u16::try_from(slot).unwrap_or(0))
-                    })
-                    .collect();
-                (palette, indices)
+                slots.extend(blocks.iter().map(|block| {
+                    palette
+                        .binary_search(block)
+                        .map_or(0, |slot| u16::try_from(slot).unwrap_or(0))
+                }));
             }
         }
     }
@@ -210,6 +297,319 @@ impl PalettedBlocks {
             Self::Direct(blocks) => size_of::<BlockStateId>() * blocks.len(),
         }
     }
+
+    /// Visits matching cells in ascending local-index order.
+    pub fn visit_matching(&self, blocks: &[BlockStateId], mut visit: impl FnMut(LocalIndex)) {
+        match self {
+            Self::Uniform(block) => {
+                if blocks.contains(block) {
+                    LocalIndex::all().for_each(visit);
+                }
+            }
+            Self::Packed {
+                bits_per_index,
+                palette,
+                words,
+            } => {
+                let mut matching = [false; MAX_PALETTE];
+                let mut found = false;
+                for (slot, block) in palette.iter().enumerate() {
+                    matching[slot] = blocks.contains(block);
+                    found |= matching[slot];
+                }
+                if found {
+                    let mut indices = LocalIndex::all();
+                    for_each_packed(words, *bits_per_index, |slot| {
+                        let index = indices.next().expect("packed cell count");
+                        if matching[slot] {
+                            visit(index);
+                        }
+                    });
+                }
+            }
+            Self::Direct(cells) => {
+                for (index, block) in LocalIndex::all().zip(cells.iter()) {
+                    if blocks.contains(block) {
+                        visit(index);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Counts occurrences of `block` across all `32³` cells without allocating a dense copy.
+    #[must_use]
+    pub fn count_block(&self, block: BlockStateId) -> usize {
+        match self {
+            Self::Uniform(present) => {
+                if *present == block {
+                    CHUNK_VOLUME
+                } else {
+                    0
+                }
+            }
+            Self::Packed {
+                bits_per_index,
+                palette,
+                words,
+            } => {
+                let Ok(target_slot) = palette.binary_search(&block) else {
+                    return 0;
+                };
+                let mut count = 0_usize;
+                for_each_packed(words, *bits_per_index, |slot| {
+                    if slot == target_slot {
+                        count += 1;
+                    }
+                });
+                count
+            }
+            Self::Direct(blocks) => blocks.iter().filter(|&&b| b == block).count(),
+        }
+    }
+
+    /// Fills the inclusive sub-box `min..=max` with `block`, returning the canonical repacked representation.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any internal cell-count invariant failure.
+    pub fn fill_box(
+        &self,
+        min: LocalPos,
+        max: LocalPos,
+        block: BlockStateId,
+    ) -> Result<Self, ChunkError> {
+        if min.x() > max.x() || min.y() > max.y() || min.z() > max.z() {
+            return Ok(self.clone());
+        }
+        if min.x() == 0
+            && min.y() == 0
+            && min.z() == 0
+            && max.x() == 31
+            && max.y() == 31
+            && max.z() == 31
+        {
+            return Ok(Self::Uniform(block));
+        }
+        if let Self::Uniform(existing) = self
+            && *existing == block
+        {
+            return Ok(self.clone());
+        }
+        let mut dense = self.to_dense();
+        for y in min.y()..=max.y() {
+            for z in min.z()..=max.z() {
+                let row_start = 32 * (usize::from(z) + 32 * usize::from(y));
+                let start = row_start + usize::from(min.x());
+                let end = row_start + usize::from(max.x()) + 1;
+                dense[start..end].fill(block);
+            }
+        }
+        Self::from_dense(dense)
+    }
+
+    /// Downsamples the $32^3$ chunk into a $16^3$ (`4096`-cell) LOD mip volume using majority
+    /// voting over each $2 \times 2 \times 2$ cell octant (preferring non-air blocks so thin
+    /// silhouettes are preserved at distance).
+    #[must_use]
+    pub fn downsample_2x(&self) -> Box<[BlockStateId; 4096]> {
+        if let Self::Uniform(block) = self {
+            return Box::new([*block; 4096]);
+        }
+        let dense = self.to_dense();
+        let mip_vec = downsample_dense_2x(&dense, 32);
+        let mut mip = Box::new([BlockStateId::AIR; 4096]);
+        mip.copy_from_slice(&mip_vec);
+        mip
+    }
+
+    /// Computes a hierarchical 2-level sparse octree occupancy mask (`SparseChunkOctreeMask`)
+    /// indicating which $16^3$ octants (8 bits) and $8^3$ sub-octants (64 bits) contain at least
+    /// one non-air voxel.
+    #[must_use]
+    pub fn sparse_octree_mask(&self) -> SparseChunkOctreeMask {
+        match self {
+            Self::Uniform(block) => {
+                if *block == BlockStateId::AIR {
+                    SparseChunkOctreeMask {
+                        octants_16: 0,
+                        sub_octants_8: 0,
+                    }
+                } else {
+                    SparseChunkOctreeMask {
+                        octants_16: u8::MAX,
+                        sub_octants_8: u64::MAX,
+                    }
+                }
+            }
+            Self::Packed { palette, .. } if palette.first().copied() != Some(BlockStateId::AIR) => {
+                // `BlockStateId::AIR` is 0 and palettes are sorted; if the first entry is non-air,
+                // the chunk contains zero air cells.
+                SparseChunkOctreeMask {
+                    octants_16: u8::MAX,
+                    sub_octants_8: u64::MAX,
+                }
+            }
+            _ => {
+                let dense = self.to_dense();
+                let mut octants_16 = 0_u8;
+                let mut sub_octants_8 = 0_u64;
+                for sy in 0_usize..4 {
+                    for sz in 0_usize..4 {
+                        for sx in 0_usize..4 {
+                            let sub_bit = sx + 4 * (sz + 4 * sy);
+                            let mut occupied = false;
+                            'cell: for dy in 0_usize..8 {
+                                let y = sy * 8 + dy;
+                                for dz in 0_usize..8 {
+                                    let z = sz * 8 + dz;
+                                    let base = 32 * (z + 32 * y) + sx * 8;
+                                    for &b in &dense[base..base + 8] {
+                                        if b != BlockStateId::AIR {
+                                            occupied = true;
+                                            break 'cell;
+                                        }
+                                    }
+                                }
+                            }
+                            if occupied {
+                                sub_octants_8 |= 1_u64 << sub_bit;
+                                let oct_bit = (sx >> 1) + 2 * ((sz >> 1) + 2 * (sy >> 1));
+                                octants_16 |= 1_u8 << oct_bit;
+                            }
+                        }
+                    }
+                }
+                SparseChunkOctreeMask {
+                    octants_16,
+                    sub_octants_8,
+                }
+            }
+        }
+    }
+
+    /// Validates structural invariants of `PalettedBlocks` so untrusted/hand-constructed
+    /// variants cannot panic out-of-bounds during indexing or meshing.
+    #[must_use]
+    pub fn is_structurally_valid(&self) -> bool {
+        match self {
+            Self::Uniform(_) => true,
+            Self::Direct(blocks) => blocks.len() == CHUNK_VOLUME,
+            Self::Packed {
+                bits_per_index,
+                palette,
+                words,
+            } => {
+                let bits = *bits_per_index;
+                if !(1..=8).contains(&bits)
+                    || palette.is_empty()
+                    || palette.len() > MAX_PALETTE
+                    || words.len() != packed_word_count(bits)
+                {
+                    return false;
+                }
+                let palette_len = palette.len();
+                let mut ok = true;
+                for_each_packed(words, bits, |slot| {
+                    if slot >= palette_len {
+                        ok = false;
+                    }
+                });
+                ok
+            }
+        }
+    }
+
+    /// Returns the highest local `y` coordinate (`0..32`) containing a non-air voxel
+    /// in the `(x, z)` column, or `None` if the column is entirely air or out of bounds.
+    #[must_use]
+    pub fn column_top_solid_y(&self, x: u8, z: u8) -> Option<u8> {
+        if x >= 32 || z >= 32 {
+            return None;
+        }
+        if let Self::Uniform(block) = self {
+            return (*block != BlockStateId::AIR).then_some(31);
+        }
+        for y in (0..32_u8).rev() {
+            let pos = LocalPos::new(x, y, z).ok()?;
+            if self.get(pos.index()) != BlockStateId::AIR {
+                return Some(y);
+            }
+        }
+        None
+    }
+}
+
+/// Deterministically halves a dense cubic voxel volume with even `edge` by majority voting
+/// over every $2 \times 2 \times 2$ octant, preferring non-air blocks so thin silhouettes
+/// survive at distance. Ties keep the first non-air candidate in `(y, z, x)` sample order.
+///
+/// The result uses the same linear `x + half * (z + half * y)` indexing as a chunk, which is
+/// what lets [`crate::macro_chunk`] compose several downsampled chunks into one macro volume.
+pub(crate) fn downsample_dense_2x(dense: &[BlockStateId], edge: usize) -> Vec<BlockStateId> {
+    assert!(
+        edge >= 2 && edge.is_multiple_of(2),
+        "downsample edge must be even"
+    );
+    assert_eq!(
+        dense.len(),
+        edge * edge * edge,
+        "dense volume length mismatch"
+    );
+    let half = edge / 2;
+    let mut mip = vec![BlockStateId::AIR; half * half * half];
+    for my in 0_usize..half {
+        for mz in 0_usize..half {
+            for mx in 0_usize..half {
+                let mut samples = [BlockStateId::AIR; 8];
+                let mut k = 0_usize;
+                for dy in 0_usize..2 {
+                    let y = my * 2 + dy;
+                    for dz in 0_usize..2 {
+                        let z = mz * 2 + dz;
+                        let base = edge * (z + edge * y) + mx * 2;
+                        samples[k] = dense[base];
+                        samples[k + 1] = dense[base + 1];
+                        k += 2;
+                    }
+                }
+                let mut best = BlockStateId::AIR;
+                let mut best_count = 0_u8;
+                for &candidate in &samples {
+                    if candidate == BlockStateId::AIR {
+                        continue;
+                    }
+                    let mut count = 0_u8;
+                    for &other in &samples {
+                        if other == candidate {
+                            count += 1;
+                        }
+                    }
+                    if count > best_count {
+                        best_count = count;
+                        best = candidate;
+                    }
+                }
+                mip[mx + half * (mz + half * my)] = best;
+            }
+        }
+    }
+    mip
+}
+
+/// Two-level hierarchical occupancy bitmask for a $32^3$ chunk (`8` $16^3$ octants and
+/// `64` $8^3$ sub-octants).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SparseChunkOctreeMask {
+    pub octants_16: u8,
+    pub sub_octants_8: u64,
+}
+
+impl SparseChunkOctreeMask {
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.octants_16 == 0 && self.sub_octants_8 == 0
+    }
 }
 
 /// Sorted distinct blocks of a chunk, or `None` once more than [`MAX_PALETTE`] occur.
@@ -247,6 +647,39 @@ fn packed_word_count(bits: u8) -> usize {
     (CHUNK_VOLUME * usize::from(bits)).div_ceil(64)
 }
 
+fn pack_dense_with_sorted_palette(
+    dense: &[BlockStateId],
+    palette: &[BlockStateId],
+    bits: u8,
+) -> Vec<u64> {
+    let bit_width = u32::from(bits);
+    let mut words = Vec::with_capacity(packed_word_count(bits));
+    let mut cached = (dense[0], palette_slot(palette, dense[0]));
+    let mut acc = 0_u64;
+    let mut acc_bits = 0_u32;
+    for &block in dense {
+        if block != cached.0 {
+            cached = (block, palette_slot(palette, block));
+        }
+        let v = cached.1;
+        acc |= v << acc_bits;
+        acc_bits += bit_width;
+        if acc_bits >= 64 {
+            words.push(acc);
+            acc_bits -= 64;
+            acc = if acc_bits == 0 {
+                0
+            } else {
+                v >> (bit_width - acc_bits)
+            };
+        }
+    }
+    if acc_bits > 0 {
+        words.push(acc);
+    }
+    words
+}
+
 /// Visits every cell's palette slot in index order with one bounds check per word.
 fn for_each_packed(words: &[u64], bits: u8, mut visit: impl FnMut(usize)) {
     scan_packed(words, bits, |slot| {
@@ -259,10 +692,10 @@ fn for_each_packed(words: &[u64], bits: u8, mut visit: impl FnMut(usize)) {
 ///
 /// Palette slots never exceed `CHUNK_VOLUME`, so they fit `u16`. Widths that divide
 /// a word never straddle two words, which makes the common case a plain shift loop.
-fn unpack_indices(words: &[u64], bits: u8) -> Vec<u16> {
+fn unpack_indices_into(words: &[u64], bits: u8, indices: &mut Vec<u16>) {
     let width = usize::from(bits);
     let mask = (1_u64 << width) - 1;
-    let mut indices = Vec::with_capacity(CHUNK_VOLUME);
+    indices.reserve(CHUNK_VOLUME);
     if width > 0 && 64 % width == 0 {
         let per_word = 64 / width;
         let mut remaining = CHUNK_VOLUME;
@@ -275,10 +708,9 @@ fn unpack_indices(words: &[u64], bits: u8) -> Vec<u16> {
             remaining -= count;
         }
         indices.resize(CHUNK_VOLUME, 0);
-        return indices;
+        return;
     }
     for_each_packed(words, bits, |slot| indices.push(slot as u16));
-    indices
 }
 
 /// Visits palette slots in index order until the visitor returns `false`.
@@ -305,16 +737,7 @@ fn scan_packed(words: &[u64], bits: u8, mut visit: impl FnMut(usize) -> bool) {
     }
 }
 
-fn write_packed(words: &mut [u64], index: usize, bits: u8, value: u64) {
-    let bit = index * usize::from(bits);
-    let word = bit / 64;
-    let shift = bit % 64;
-    words[word] |= value << shift;
-    if shift + usize::from(bits) > 64 {
-        words[word + 1] |= value >> (64 - shift);
-    }
-}
-
+#[inline]
 fn set_packed(words: &mut [u64], index: usize, bits: u8, value: u64) {
     let bit = index * usize::from(bits);
     let word = bit / 64;
@@ -327,6 +750,7 @@ fn set_packed(words: &mut [u64], index: usize, bits: u8, value: u64) {
     }
 }
 
+#[inline]
 fn read_packed(words: &[u64], index: usize, bits: u8) -> u64 {
     let bit = index * usize::from(bits);
     let word = bit / 64;
@@ -403,6 +827,46 @@ pub struct ChunkSnapshot {
 #[error("invalid chunk: {self:?}")]
 pub enum ChunkError {
     InvalidCellCount(usize),
+}
+
+/// Computes the zero-order Shannon entropy $H = -\sum p_i \log_2(p_i)$ in bits per voxel
+/// from palette occurrence counts and total cell count.
+#[must_use]
+pub fn chunk_shannon_entropy_bits_per_voxel(palette_counts: &[u32], total_voxels: u32) -> f32 {
+    if total_voxels == 0 || palette_counts.is_empty() {
+        return 0.0;
+    }
+    let total = total_voxels as f32;
+    let mut entropy = 0.0_f32;
+    for &count in palette_counts {
+        if count > 0 {
+            let p = (count as f32 / total).clamp(0.0, 1.0);
+            if p > 0.0 {
+                entropy -= p * p.log2();
+            }
+        }
+    }
+    entropy.max(0.0)
+}
+
+/// Selects the cache-aligned packed palette bit width (`0, 1, 2, 4, 8, 16`) capable of addressing
+/// `unique_states` distinct block states.
+#[inline]
+#[must_use]
+pub const fn optimal_palette_bit_width(unique_states: usize) -> u8 {
+    if unique_states <= 1 {
+        0
+    } else if unique_states <= 2 {
+        1
+    } else if unique_states <= 4 {
+        2
+    } else if unique_states <= 16 {
+        4
+    } else if unique_states <= 256 {
+        8
+    } else {
+        16
+    }
 }
 
 #[cfg(test)]
@@ -647,5 +1111,67 @@ mod tests {
                 assert_eq!(*seen, expected, "bits {bits} cell {cell}");
             }
         }
+    }
+
+    #[test]
+    fn matching_cells_preserve_dense_order_for_every_encoding() {
+        for states in [1, 5, 257] {
+            let dense = (0..CHUNK_VOLUME)
+                .map(|index| id((index % states) as u32))
+                .collect::<Vec<_>>();
+            let blocks = PalettedBlocks::from_dense(dense.clone()).unwrap();
+            let targets = [id(0), id(3), id(256)];
+            let expected = LocalIndex::all()
+                .zip(dense.iter())
+                .filter_map(|(index, block)| targets.contains(block).then_some(index))
+                .collect::<Vec<_>>();
+            let mut actual = Vec::new();
+            blocks.visit_matching(&targets, |index| actual.push(index));
+            assert_eq!(actual, expected);
+            blocks.visit_matching(&[id(300)], |_| panic!("absent block matched"));
+        }
+    }
+
+    #[test]
+    fn fill_box_and_count_block_match_dense_reference() {
+        let base = PalettedBlocks::uniform(id(0));
+        let min = LocalPos::new(4, 2, 8).unwrap();
+        let max = LocalPos::new(11, 5, 15).unwrap();
+        let filled = base.fill_box(min, max, id(7)).unwrap();
+        assert_canonical(&filled);
+        let expected_box = (8 * 4 * 8) as usize;
+        assert_eq!(filled.count_block(id(7)), expected_box);
+        assert_eq!(filled.count_block(id(0)), CHUNK_VOLUME - expected_box);
+        assert_eq!(filled.count_block(id(99)), 0);
+
+        let full = filled
+            .fill_box(
+                LocalPos::new(0, 0, 0).unwrap(),
+                LocalPos::new(31, 31, 31).unwrap(),
+                id(3),
+            )
+            .unwrap();
+        assert_eq!(full, PalettedBlocks::Uniform(id(3)));
+        assert_eq!(full.count_block(id(3)), CHUNK_VOLUME);
+
+        let mip = filled.downsample_2x();
+        assert_eq!(mip[2 + 16 * (4 + 16)], id(7));
+        assert_eq!(mip[0], id(0));
+
+        let mask = filled.sparse_octree_mask();
+        assert!(!mask.is_empty());
+        assert_eq!(mask.octants_16 & 1, 1);
+        assert!(base.sparse_octree_mask().is_empty());
+        assert_eq!(filled.column_top_solid_y(4, 8), Some(5));
+        assert_eq!(filled.column_top_solid_y(0, 0), None);
+
+        assert!((chunk_shannon_entropy_bits_per_voxel(&[32_768], 32_768) - 0.0).abs() < 1e-6);
+        assert!(
+            (chunk_shannon_entropy_bits_per_voxel(&[16_384, 16_384], 32_768) - 1.0).abs() < 1e-5
+        );
+        assert_eq!(optimal_palette_bit_width(1), 0);
+        assert_eq!(optimal_palette_bit_width(2), 1);
+        assert_eq!(optimal_palette_bit_width(17), 8);
+        assert_eq!(optimal_palette_bit_width(300), 16);
     }
 }

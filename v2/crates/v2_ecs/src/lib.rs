@@ -1,0 +1,248 @@
+//! Sparse-set ECS, unified Reflect runtime type system, self-written JSON codec,
+//! scene/persist snapshots, and Undo/Redo CommandBus.
+
+extern crate self as v2_ecs;
+
+mod command;
+mod components;
+mod entity;
+mod json;
+mod reflect;
+mod scene;
+mod storage;
+mod world;
+
+pub use command::{CommandBus, CommandError, EditorCommand};
+pub use components::{
+    Camera3D, DirectionalLight, MeshRenderer, Name, Parent, TransformComponent, register_core_types,
+};
+pub use entity::Entity;
+pub use json::{JsonError, JsonValue, parse_json, to_json_pretty, to_json_string};
+pub use reflect::{
+    DynamicValue, EntityVisitable, FieldInfo, FieldMeta, Reflect, ReflectError, TypeInfo,
+    TypeRegistry, ValueKind, dynamic_from_json, dynamic_to_json, visit_entity_field,
+};
+pub use scene::{
+    EntitySnapshot, WorldSnapshot, capture_persist_snapshot, capture_scene_snapshot,
+    restore_snapshot, snapshot_from_json, snapshot_to_json,
+};
+pub use v2_reflect_derive::Reflect;
+pub use world::World;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use v2_math::{Color, DVec3, Quat, Vec3};
+
+    #[derive(Reflect, Clone, Debug, Default, PartialEq)]
+    #[reflect(id = "test.patrol", category = "Test", persist, validate = Self::validate, doc = "Patrol component")]
+    struct Patrol {
+        #[reflect(range = 0.0..=50.0, speed = 0.25, doc = "Movement speed")]
+        speed: f32,
+        #[reflect(entity)]
+        target: Option<Entity>,
+        #[reflect(skip_serialize)]
+        cached_step: u32,
+    }
+
+    impl Patrol {
+        fn validate(&mut self) -> Result<(), String> {
+            if self.speed < 0.0 || self.speed > 50.0 {
+                return Err("speed must be in [0, 50]".into());
+            }
+            Ok(())
+        }
+    }
+
+    #[derive(Reflect, Clone, Copy, Debug, Default, PartialEq)]
+    #[reflect(id = "test.ephemeral", category = "Test")]
+    struct EphemeralCache {
+        counter: i64,
+    }
+
+    #[derive(Reflect, Clone, Copy, Debug, Default, PartialEq)]
+    #[reflect(id = "test.mode", category = "Test", persist)]
+    enum Mode {
+        #[default]
+        Idle,
+        Chase,
+    }
+
+    fn test_registry() -> TypeRegistry {
+        let mut r = TypeRegistry::new();
+        register_core_types(&mut r);
+        r.register::<Patrol>();
+        r.register::<EphemeralCache>();
+        r.register::<Mode>();
+        r
+    }
+
+    #[test]
+    fn ecs_change_detection_and_despawn() {
+        let mut w = World::new();
+        let e = w.spawn();
+        w.insert(e, EphemeralCache { counter: 1 });
+        assert_eq!(w.added_since::<EphemeralCache>(0).len(), 1);
+        w.advance_tick();
+        let t = w.tick();
+        assert_eq!(w.changed_since::<EphemeralCache>(t).len(), 0);
+        w.get_mut::<EphemeralCache>(e).unwrap().counter = 42;
+        assert_eq!(w.changed_since::<EphemeralCache>(t).len(), 1);
+        assert!(w.despawn(e));
+        assert!(!w.is_alive(e));
+        assert!(w.get::<EphemeralCache>(e).is_none());
+    }
+
+    #[test]
+    fn reflect_enum_and_struct_roundtrip() {
+        let mut m = Mode::Idle;
+        m.apply_dynamic(&DynamicValue::String("Chase".into()))
+            .unwrap();
+        assert_eq!(m, Mode::Chase);
+        assert!(
+            m.apply_dynamic(&DynamicValue::String("Unknown".into()))
+                .is_err()
+        );
+
+        let info = Patrol::type_info();
+        assert_eq!(info.id, "test.patrol");
+        assert!(info.persist);
+        assert_eq!(info.fields.len(), 3);
+        assert_eq!(info.fields[0].meta.min, Some(0.0));
+        assert_eq!(info.fields[0].meta.max, Some(50.0));
+        assert!(info.fields[1].meta.entity_ref);
+        assert!(info.fields[2].meta.skip_serialize);
+    }
+
+    #[test]
+    fn persist_snapshot_filters_and_remaps_entities() {
+        let types = test_registry();
+        let mut w = World::new();
+        let target = w.spawn();
+        w.insert(target, Name::new("Target"));
+        let e = w.spawn();
+        w.insert(e, Name::new("Guard"));
+        w.insert(
+            e,
+            Patrol {
+                speed: 7.5,
+                target: Some(target),
+                cached_step: 99,
+            },
+        );
+        w.insert(e, EphemeralCache { counter: 123 });
+
+        let snap = capture_persist_snapshot(&w, &types);
+        let json_text = snapshot_to_json(&snap);
+        let decoded = snapshot_from_json(&json_text).unwrap();
+
+        let mut w2 = World::new();
+        let _dummy = w2.spawn(); // Shift entity indices to prove remapping works.
+        restore_snapshot(&decoded, &mut w2, &types).unwrap();
+
+        let (new_guard, patrol) = w2.iter::<Patrol>().next().unwrap();
+        assert_eq!(patrol.speed, 7.5);
+        assert_eq!(patrol.cached_step, 0); // skip_serialize omitted
+        assert!(w2.get::<EphemeralCache>(new_guard).is_none()); // persist = false omitted
+
+        let remapped_target = patrol.target.expect("target remapped");
+        assert_ne!(remapped_target, target);
+        assert_eq!(w2.get::<Name>(remapped_target).unwrap().value, "Target");
+    }
+
+    #[test]
+    fn command_bus_undo_redo_coalesce_and_validation() {
+        let types = test_registry();
+        let mut w = World::new();
+        let e = w.spawn();
+        w.insert(
+            e,
+            Patrol {
+                speed: 5.0,
+                target: None,
+                cached_step: 0,
+            },
+        );
+        let mut bus = CommandBus::new();
+
+        // Coalesce two consecutive drags with the same merge_key.
+        bus.apply(
+            &mut w,
+            &types,
+            EditorCommand::SetField {
+                entity: e,
+                component_id: "test.patrol".into(),
+                field: "speed".into(),
+                new_value: DynamicValue::F32(10.0),
+                merge_key: Some(77),
+            },
+        )
+        .unwrap();
+        bus.apply(
+            &mut w,
+            &types,
+            EditorCommand::SetField {
+                entity: e,
+                component_id: "test.patrol".into(),
+                field: "speed".into(),
+                new_value: DynamicValue::F32(15.0),
+                merge_key: Some(77),
+            },
+        )
+        .unwrap();
+        assert_eq!(w.get::<Patrol>(e).unwrap().speed, 15.0);
+        assert_eq!(bus.undo_len(), 1);
+
+        // Validation failure leaves world untouched.
+        assert!(
+            bus.apply(
+                &mut w,
+                &types,
+                EditorCommand::SetField {
+                    entity: e,
+                    component_id: "test.patrol".into(),
+                    field: "speed".into(),
+                    new_value: DynamicValue::F32(999.0),
+                    merge_key: None,
+                },
+            )
+            .is_err()
+        );
+        assert_eq!(w.get::<Patrol>(e).unwrap().speed, 15.0);
+
+        // Undo restores original 5.0 in a single step; redo reapplies 15.0.
+        assert!(bus.undo(&mut w, &types).unwrap());
+        assert_eq!(w.get::<Patrol>(e).unwrap().speed, 5.0);
+        assert!(bus.redo(&mut w, &types).unwrap());
+        assert_eq!(w.get::<Patrol>(e).unwrap().speed, 15.0);
+    }
+
+    #[test]
+    fn json_parser_and_schema_generation() {
+        let raw = r#"{"a": [1, -2.5, true, false, null, "hi\n\"ok\""], "b": {"k": 42}}"#;
+        let parsed = parse_json(raw).unwrap();
+        let re_encoded = to_json_string(&parsed);
+        let parsed2 = parse_json(&re_encoded).unwrap();
+        assert_eq!(parsed, parsed2);
+
+        let types = test_registry();
+        let schema = types.json_schema("test.patrol").unwrap();
+        let JsonValue::Object(obj) = schema else {
+            panic!("expected schema object");
+        };
+        assert_eq!(obj.get("title"), Some(&JsonValue::String("Patrol".into())));
+        assert!(matches!(obj.get("properties"), Some(JsonValue::Object(_))));
+
+        // Exercise TransformComponent & Color dynamic conversion.
+        let tr = TransformComponent {
+            position: DVec3::new(1.0, 2.0, 3.0),
+            rotation: Quat::IDENTITY,
+            scale: Vec3::ONE,
+        };
+        let mut tr2 = TransformComponent::default();
+        tr2.apply_dynamic(&tr.to_dynamic()).unwrap();
+        assert_eq!(tr, tr2);
+        let _ = (Color::WHITE, BTreeMap::<String, DynamicValue>::new());
+    }
+}

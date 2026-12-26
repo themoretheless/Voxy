@@ -24,6 +24,32 @@ pub struct LodTriangleWitness {
 pub enum LodCertificateError {
     InvalidSurface,
     InvalidWitness,
+    InvalidMorph,
+}
+
+/// One morph target transferred into a shared LOD vertex domain.
+///
+/// Missing position streams contribute zero displacement. `max_abs_weight` is
+/// the certified weight domain: the bound holds for every finite weight vector
+/// with `|weight| <= max_abs_weight` per target. Weights outside that domain are
+/// rejected by callers because the envelope no longer applies. Normal deltas do
+/// not participate in the geometric bound.
+#[derive(Clone, Copy, Debug)]
+pub struct LodMorphField<'a> {
+    pub positions: Option<&'a [[f32; 3]]>,
+    pub max_abs_weight: f32,
+}
+
+/// Conservative rest-geometry bounds for a morph-capable LOD level.
+///
+/// `static_error` is the existing static surface bound. `morph_error` additionally
+/// includes the worst-case morph displacement divergence between the source
+/// surface and its approximation for any weights within the declared bounds, and
+/// is always at least `static_error`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LodMorphBound {
+    pub static_error: f64,
+    pub morph_error: f64,
 }
 
 /// Verifies a symmetric surface-distance upper bound from triangle witnesses.
@@ -46,6 +72,172 @@ pub fn certify_lod_error(
     let forward = directional_bound(source, approximation, source_to_approximation)?;
     let reverse = directional_bound(approximation, source, approximation_to_source)?;
     Ok(forward.max(reverse))
+}
+
+/// Verifies a symmetric morph-aware surface-distance envelope from triangle
+/// witnesses and per-target affine displacement fields.
+///
+/// Morphing is linear in the source local positions and the witnesses transfer
+/// each source triangle corner with the same barycentric map in both directions.
+/// For a mapping corner the morphed residual is the static residual plus, per
+/// target, the weight times the barycentric delta divergence. The triangle
+/// inequality and outward-rounded interval arithmetic bound every weight vector
+/// with `|w_j| <= max_abs_weight_j`; the maximum over all mappings bounds the
+/// whole surface. This certifies rest geometry only, not normals, UVs, topology,
+/// skinning or animation; skinned callers re-verify each posed, weighted surface.
+/// # Errors
+/// Rejects invalid surfaces, witnesses, nonfinite delta streams, mismatched
+/// delta lengths, negative/nonfinite weight bounds and empty target lists.
+pub fn certify_morph_lod_error(
+    source: LodSurface<'_>,
+    approximation: LodSurface<'_>,
+    source_to_approximation: &[LodTriangleWitness],
+    approximation_to_source: &[LodTriangleWitness],
+    morph: &[LodMorphField<'_>],
+) -> Result<LodMorphBound, LodCertificateError> {
+    validate_surface(source)?;
+    validate_surface(approximation)?;
+    validate_morph_fields(source, approximation, morph)?;
+    let static_error = certify_lod_error(
+        source,
+        approximation,
+        source_to_approximation,
+        approximation_to_source,
+    )?;
+    let forward = directional_morph_bound(source, approximation, source_to_approximation, morph)?;
+    let reverse = directional_morph_bound(approximation, source, approximation_to_source, morph)?;
+    Ok(LodMorphBound {
+        static_error,
+        morph_error: forward.max(reverse).max(static_error),
+    })
+}
+
+pub(crate) fn validate_morph_fields(
+    source: LodSurface<'_>,
+    approximation: LodSurface<'_>,
+    morph: &[LodMorphField<'_>],
+) -> Result<(), LodCertificateError> {
+    if morph.is_empty() || morph.len() > crate::MAX_MORPH_TARGETS {
+        return Err(LodCertificateError::InvalidMorph);
+    }
+    for field in morph {
+        if !field.max_abs_weight.is_finite() || field.max_abs_weight < 0.0 {
+            return Err(LodCertificateError::InvalidMorph);
+        }
+        if let Some(positions) = field.positions
+            && (positions.len() != source.positions.len()
+                || positions.len() != approximation.positions.len()
+                || positions.iter().flatten().any(|value| !value.is_finite()))
+        {
+            return Err(LodCertificateError::InvalidMorph);
+        }
+    }
+    Ok(())
+}
+
+/// Bounds the distance between a barycentric point of `reference` and the
+/// barycentric point of `target` reached through `target_weights`. All source
+/// and target products are exact in f64; additions and the norm round outward.
+pub(crate) fn barycentric_distance_bound(
+    reference_positions: &[[f32; 3]],
+    reference_triangle: [u32; 3],
+    reference_weights: [u32; 3],
+    target_positions: &[[f32; 3]],
+    target_triangle: [u32; 3],
+    target_weights: [u32; 3],
+) -> Result<f64, LodCertificateError> {
+    let mut squared = 0.0_f64;
+    for axis in 0..3 {
+        let mut reference = Interval::exact(0.0);
+        for (vertex, weight) in reference_triangle.iter().zip(reference_weights) {
+            let position = reference_positions
+                .get(*vertex as usize)
+                .ok_or(LodCertificateError::InvalidWitness)?;
+            let term = f64::from(position[axis]) * f64::from(weight)
+                / f64::from(LOD_BARYCENTRIC_DENOMINATOR);
+            reference = reference.add(Interval::exact(term));
+        }
+        let mut projected = Interval::exact(0.0);
+        for (vertex, weight) in target_triangle.iter().zip(target_weights) {
+            let position = target_positions
+                .get(*vertex as usize)
+                .ok_or(LodCertificateError::InvalidWitness)?;
+            let term = f64::from(position[axis]) * f64::from(weight)
+                / f64::from(LOD_BARYCENTRIC_DENOMINATOR);
+            projected = projected.add(Interval::exact(term));
+        }
+        let delta = projected.subtract(reference);
+        let magnitude = delta.low.abs().max(delta.high.abs());
+        let axis_squared = if magnitude == 0.0 {
+            0.0
+        } else {
+            (magnitude * magnitude).next_up()
+        };
+        squared = add_up(squared, axis_squared);
+    }
+    Ok(if squared == 0.0 {
+        0.0
+    } else {
+        squared.sqrt().next_up()
+    })
+}
+
+fn directional_morph_bound(
+    source: LodSurface<'_>,
+    target: LodSurface<'_>,
+    witnesses: &[LodTriangleWitness],
+    morph: &[LodMorphField<'_>],
+) -> Result<f64, LodCertificateError> {
+    if witnesses.len() != source.indices.len() / 3 {
+        return Err(LodCertificateError::InvalidWitness);
+    }
+    let mut bound = 0.0_f64;
+    for (triangle, witness) in source.indices.chunks_exact(3).zip(witnesses) {
+        let start = witness
+            .target_triangle
+            .checked_mul(3)
+            .ok_or(LodCertificateError::InvalidWitness)?;
+        let end = start
+            .checked_add(3)
+            .ok_or(LodCertificateError::InvalidWitness)?;
+        let mapped = target
+            .indices
+            .get(start..end)
+            .ok_or(LodCertificateError::InvalidWitness)?;
+        let reference_triangle = [triangle[0], triangle[1], triangle[2]];
+        let target_triangle = [mapped[0], mapped[1], mapped[2]];
+        for (corner, target_weights) in witness.weights.into_iter().enumerate() {
+            let mut reference_weights = [0_u32; 3];
+            reference_weights[corner] = LOD_BARYCENTRIC_DENOMINATOR;
+            let static_distance = barycentric_distance_bound(
+                source.positions,
+                reference_triangle,
+                reference_weights,
+                target.positions,
+                target_triangle,
+                target_weights,
+            )?;
+            let mut total = static_distance;
+            for field in morph {
+                let Some(positions) = field.positions else {
+                    continue;
+                };
+                let divergence = barycentric_distance_bound(
+                    positions,
+                    reference_triangle,
+                    reference_weights,
+                    positions,
+                    target_triangle,
+                    target_weights,
+                )?;
+                if divergence != 0.0 && field.max_abs_weight != 0.0 {
+                    total = add_up(total, mul_up(divergence, f64::from(field.max_abs_weight)));
+                }
+            }
+            bound = bound.max(total);
+        }
+    }
+    Ok(bound)
 }
 
 pub(crate) fn validate_surface(surface: LodSurface<'_>) -> Result<(), LodCertificateError> {
@@ -124,7 +316,7 @@ pub(crate) fn directional_bound(
 
 /// Proxy points are only used for distance evaluation; coverage uses exact
 /// dyadic coordinates. The returned radius bounds f32 proxy quantization.
-#[allow(clippy::cast_possible_truncation)] // Quantization is explicitly bounded below.
+// Quantization is explicitly bounded below.
 pub(crate) fn barycentric_proxy(triangle: [[f32; 3]; 3], weights: [u32; 3]) -> ([f32; 3], f64) {
     let mut point = [0.0_f32; 3];
     let mut squared = 0.0;
@@ -179,7 +371,7 @@ impl Interval {
             high: (self.high + other.high).next_up(),
         }
     }
-    #[allow(clippy::float_cmp)] // Singleton interval identity; tolerance would underbound.
+    // Singleton interval identity; tolerance would underbound.
     fn subtract_exact(self, value: f64) -> Self {
         if self.low == value && self.high == value {
             return Self::exact(0.0);
@@ -188,6 +380,22 @@ impl Interval {
             low: (self.low - value).next_down(),
             high: (self.high - value).next_up(),
         }
+    }
+    fn subtract(self, other: Self) -> Self {
+        if self.low == other.low && self.high == other.high {
+            return Self::exact(0.0);
+        }
+        Self {
+            low: (self.low - other.high).next_down(),
+            high: (self.high - other.low).next_up(),
+        }
+    }
+}
+fn mul_up(a: f64, b: f64) -> f64 {
+    if a == 0.0 || b == 0.0 {
+        0.0
+    } else {
+        (a * b).next_up()
     }
 }
 fn add_up(a: f64, b: f64) -> f64 {
@@ -322,5 +530,135 @@ mod tests {
         let bound =
             certify_lod_error(surface(&large), surface(&small), &[IDENTITY], &[IDENTITY]).unwrap();
         assert!(bound.is_finite() && bound >= 2.0 * f64::from(f32::MAX) * 3.0_f64.sqrt());
+    }
+
+    fn morph_surfaces() -> ([[f32; 3]; 4], [u32; 6], [u32; 3]) {
+        (
+            [[-1., -1., 0.], [1., -1., 0.], [0., 1., 0.], [0., 0., 0.5]],
+            [0, 1, 2, 0, 1, 3],
+            [0, 1, 2],
+        )
+    }
+    fn morph_witnesses() -> (LodTriangleWitness, LodTriangleWitness) {
+        let identity = LodTriangleWitness {
+            target_triangle: 0,
+            weights: [[D, 0, 0], [0, D, 0], [0, 0, D]],
+        };
+        let mapped = LodTriangleWitness {
+            target_triangle: 0,
+            weights: [[D, 0, 0], [0, D, 0], [D / 4, D / 4, D / 2]],
+        };
+        (identity, mapped)
+    }
+    #[test]
+    fn morph_envelope_adds_bounded_delta_divergence_to_static_error() {
+        let (positions, base, coarse) = morph_surfaces();
+        let source = LodSurface {
+            positions: &positions,
+            indices: &base,
+        };
+        let approximation = LodSurface {
+            positions: &positions,
+            indices: &coarse,
+        };
+        let (identity, mapped) = morph_witnesses();
+        let forward = [identity, mapped];
+        let reverse = [identity];
+        // A lifted vertex is flattened by the coarse triangle: static error 0.5.
+        let static_only = certify_morph_lod_error(
+            source,
+            approximation,
+            &forward,
+            &reverse,
+            &[LodMorphField {
+                positions: None,
+                max_abs_weight: 3.0,
+            }],
+        )
+        .unwrap();
+        assert!((static_only.static_error - 0.5).abs() < 1e-12);
+        assert_eq!(static_only.morph_error, static_only.static_error);
+
+        // Target 1 moves only the lifted vertex by +4 on Z; the coarse triangle
+        // has no such delta at its barycentric image, so divergence is 4.
+        let delta = [[0., 0., 0.], [0., 0., 0.], [0., 0., 0.], [0., 0., 4.]];
+        let target = [LodMorphField {
+            positions: Some(&delta),
+            max_abs_weight: 0.5,
+        }];
+        let bound =
+            certify_morph_lod_error(source, approximation, &forward, &reverse, &target).unwrap();
+        assert!((bound.static_error - 0.5).abs() < 1e-12);
+        assert!(bound.morph_error >= 2.5 && bound.morph_error < 2.500_000_1);
+        let target = [LodMorphField {
+            positions: Some(&delta),
+            max_abs_weight: 2.0,
+        }];
+        let bound =
+            certify_morph_lod_error(source, approximation, &forward, &reverse, &target).unwrap();
+        assert!(bound.morph_error >= 8.5 && bound.morph_error < 8.500_000_1);
+        // A uniform translation is exactly represented on both surfaces.
+        let shift = [[2., 0., 0.]; 4];
+        let translated = [LodMorphField {
+            positions: Some(&shift),
+            max_abs_weight: 10.0,
+        }];
+        let bound = certify_morph_lod_error(source, approximation, &forward, &reverse, &translated)
+            .unwrap();
+        assert!((bound.morph_error - bound.static_error).abs() < 1e-12);
+    }
+    #[test]
+    fn morph_rejects_invalid_bounds_streams_and_empty_targets() {
+        let (positions, base, coarse) = morph_surfaces();
+        let source = LodSurface {
+            positions: &positions,
+            indices: &base,
+        };
+        let approximation = LodSurface {
+            positions: &positions,
+            indices: &coarse,
+        };
+        let (identity, mapped) = morph_witnesses();
+        let forward = [identity, mapped];
+        let reverse = [identity];
+        let delta = [[0., 0., 0.]; 4];
+        for field in [
+            LodMorphField {
+                positions: Some(&delta),
+                max_abs_weight: -0.1,
+            },
+            LodMorphField {
+                positions: Some(&delta),
+                max_abs_weight: f32::NAN,
+            },
+            LodMorphField {
+                positions: Some(&delta[..3]),
+                max_abs_weight: 1.0,
+            },
+        ] {
+            assert_eq!(
+                certify_morph_lod_error(source, approximation, &forward, &reverse, &[field]),
+                Err(LodCertificateError::InvalidMorph)
+            );
+        }
+        assert_eq!(
+            certify_morph_lod_error(source, approximation, &forward, &reverse, &[]),
+            Err(LodCertificateError::InvalidMorph)
+        );
+        let mut nonfinite = delta;
+        nonfinite[0][1] = f32::INFINITY;
+        assert_eq!(
+            certify_morph_lod_error(
+                source,
+                approximation,
+                &forward,
+                &reverse,
+                &[LodMorphField {
+                    positions: Some(&nonfinite),
+                    max_abs_weight: 1.0,
+                }]
+            ),
+            Err(LodCertificateError::InvalidMorph)
+        );
     }
 }

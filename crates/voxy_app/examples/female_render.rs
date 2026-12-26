@@ -11,7 +11,40 @@ use voxy_demos::full_model_worker;
 use voxy_demos::surface_film_preview;
 use voxy_render::{GraphicsOptions, SceneCamera, SceneDraw, SceneProjection, SceneRenderer};
 
-#[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
+/// One self-contained chunk of the resident GPU hair scatter stream (see
+/// `FiberSurfaceInput::split_chunks`). Large grooms are split so every job and
+/// transfer buffer stays below Metal's 128 MiB storage-binding limit; the chunk
+/// writes to `vertex_base + local_vertex` in the shared draw geometry.
+struct ResidentHairChunk {
+    input: voxy_render::FiberSurfaceInput,
+    job: voxy_render::ComputeJob,
+    transfer: voxy_render::FiberSurfaceTransfer,
+    frame_start: usize,
+    follower_start: usize,
+}
+
+fn debug_exposure_shader() -> &'static str {
+    r"
+struct Transform { mvp: mat4x4<f32>, previous_mvp: mat4x4<f32>, camera: vec4<f32> }
+@group(0) @binding(0) var<uniform> transform: Transform;
+struct Output { @builtin(position) position: vec4<f32>, @location(0) value: f32 }
+@vertex fn vs_main(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) color: vec4<f32>, @location(3) normal: vec3<f32>) -> Output {
+ var out: Output;
+ out.position = transform.mvp * vec4<f32>(position, 1.0);
+ out.value = color.a;
+ return out;
+}
+@fragment fn fs_main(in: Output) -> @location(0) vec4<f32> {
+ let v = clamp(in.value, 0.0, 1.0);
+ return vec4<f32>(v, v, v, 1.0);
+}
+"
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "resident render example keeps all capture modes in one entry point"
+)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments: Vec<_> = std::env::args().collect();
     let option_path = |name: &str| -> Result<Option<&str>, Box<dyn std::error::Error>> {
@@ -117,6 +150,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             response.response()
         );
     }
+    if let Some(index) = arguments.iter().position(|a| a == "--export-json") {
+        let path = arguments
+            .get(index + 1)
+            .ok_or("--export-json requires an output path")?;
+        model.preview_pose(0.);
+        let mesh = model.mesh_without_hair()?;
+        let vertices = mesh.vertices();
+        let document = serde_json::json!({
+            "source": "crates/voxy_app/examples/female_render.rs",
+            "units": "metres",
+            "body_parameters": model.body_parameters.to_json(),
+            "positions": vertices.iter().map(|v| v.position).collect::<Vec<_>>(),
+            "uv": vertices.iter().map(|v| v.uv).collect::<Vec<_>>(),
+            "colors": vertices.iter().map(|v| v.color).collect::<Vec<_>>(),
+            "material_coordinates": mesh.explicit_material_coordinates().unwrap_or_default().to_vec(),
+            "normals": mesh.authored_normals().unwrap_or_default().to_vec(),
+            "indices": mesh.indices().to_vec(),
+        });
+        if let Some(parent) = std::path::Path::new(path).parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, serde_json::to_vec(&document)?)?;
+        println!(
+            "FEMALE MESH EXPORT: {} vertices, {} indices -> {path}",
+            vertices.len(),
+            mesh.indices().len()
+        );
+        return Ok(());
+    }
     let snapshot = arguments
         .iter()
         .position(|a| a == "--snapshot")
@@ -132,6 +196,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or("--face-preset requires a JSON path")?;
         model.face_parameters =
             face_parameters::FaceParameters::from_json(&std::fs::read_to_string(path)?)?;
+    }
+    if let Some(index) = arguments.iter().position(|a| a == "--hair-preset") {
+        let path = arguments
+            .get(index + 1)
+            .ok_or("--hair-preset requires a JSON path")?;
+        let parameters = voxy_demos::hair_parameters::HairParameters::from_json(
+            &std::fs::read_to_string(path)?,
+        )?;
+        model.set_hair_parameters(parameters)?;
     }
     if let Some(index) = arguments.iter().position(|a| a == "--strain-fixture") {
         let stretch = arguments
@@ -259,7 +332,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if hands {
         model.set_hand_focus(true);
     }
-    let face = std::env::args().any(|a| a == "--face");
+    let eye_close = arguments.iter().any(|a| a == "--eye-close");
+    let face_angle = arguments.iter().any(|a| a == "--face-angle");
+    let face = std::env::args().any(|a| a == "--face") || eye_close || face_angle;
     let torso = arguments.iter().any(|a| a == "--torso");
     let chest = arguments.iter().any(|a| a == "--chest");
     let side = std::env::args().any(|a| a == "--side");
@@ -284,6 +359,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Vec3::new(0.10, 0.36, 0.65)
     } else if torso {
         Vec3::new(0.08, 0.20, 0.55)
+    } else if eye_close {
+        Vec3::new(0.052, 0.716, 0.215)
+    } else if face_angle {
+        Vec3::new(0.255, 0.730, 0.205)
     } else if face {
         Vec3::new(0., 0.715, 0.57)
     } else if side {
@@ -336,16 +415,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         Vec::new()
     };
-    let shader = if arguments.iter().any(|a| a == "--normals") {
-        female_eyes::MATERIAL_SHADER.replace(
-            "normal=select(-normal,normal,dot(normal,view)>=0.0);",
-            "normal=select(-normal,normal,dot(normal,view)>=0.0); if all(in.uv==vec2<f32>(0.0)) { return vec4<f32>(normal*0.5+vec3<f32>(0.5),1.0); }",
-        )
-    } else {
-        female_eyes::MATERIAL_SHADER.to_owned()
-    };
-    pollster::block_on(renderer.reload_shader(&device, &shader))?;
-    let mesh = model.mesh()?;
     // Match the interactive full-model renderer: hair shares the same vertex
     // streams but uses a separate opaque anisotropic material and index partition.
     let dedicated_hair = secondary_motion && !arguments.iter().any(|a| a == "--film");
@@ -358,6 +427,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .into(),
         );
     }
+    // Prelit hosts (default and `--film`) draw the combined mesh through
+    // `female_material.wgsl`; compose the prelit hair material response so
+    // roughness/cuticle/AO affect the preview. Dedicated/composed paths use
+    // the full hair BSDF for the hair partition and the default body shader.
+    let base_shader = if dedicated_hair || gpu_hair_render {
+        female_eyes::MATERIAL_SHADER.to_owned()
+    } else {
+        voxy_demos::female_prelit_shader(&model.hair_surface_material())
+    };
+    let shader = if arguments.iter().any(|a| a == "--normals") {
+        base_shader.replace(
+            "normal=select(-normal,normal,dot(normal,view)>=0.0);",
+            "normal=select(-normal,normal,dot(normal,view)>=0.0); if all(in.uv==vec2<f32>(0.0)) { return vec4<f32>(normal*0.5+vec3<f32>(0.5),1.0); }",
+        )
+    } else {
+        base_shader
+    };
+    pollster::block_on(renderer.reload_shader(&device, &shader))?;
+    let mesh = model.mesh()?;
+    let mut eye = voxy_demos::female_eye_surface::FemaleEyeSurface::new(
+        &renderer,
+        &device,
+        &queue,
+        &model.eye_frame(),
+        arguments.iter().any(|a| a == "--eye-directional"),
+    )?;
+    let mesh = female_eyes::partition_globes(&mesh)?.0;
+    // Hair material constants (roughness/cuticle) are composed into the shared
+    // BSDF; the active preset was applied above before geometry upload.
+    let hair_material_shader = if arguments.iter().any(|a| a == "--debug-exposure") {
+        // Diagnostic only: draw resolved vertex exposure/AO (color.a) as sRGB
+        // grey so the CPU-append and GPU-resident vertex streams can be compared.
+        debug_exposure_shader().to_owned()
+    } else {
+        voxy_demos::hair_material_shader(&model.hair_surface_material())
+    };
     let (mut geometry, mut hair_geometry) = if gpu_hair_render {
         let (_, hair) = full_model_worker::partition_hair(&mesh)?;
         let mut initial = mesh.clone();
@@ -380,9 +485,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pollster::block_on(renderer.set_geometry_opaque_shader(
             &device,
             &mut hair_geometry,
-            voxy_demos::FEMALE_HAIR_MATERIAL_SHADER,
+            &hair_material_shader,
         ))?;
-        let body = model.mesh_without_hair()?;
+        let body = female_eyes::partition_globes(&model.mesh_without_hair()?)?.0;
         (renderer.upload_mesh(&device, &body)?, Some(hair_geometry))
     } else if dedicated_hair {
         let (body, hair) = full_model_worker::partition_hair(&mesh)?;
@@ -398,7 +503,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pollster::block_on(renderer.set_geometry_opaque_shader(
             &device,
             &mut hair_geometry,
-            voxy_demos::FEMALE_HAIR_MATERIAL_SHADER,
+            &hair_material_shader,
         ))?;
         (body_geometry, Some(hair_geometry))
     } else {
@@ -406,40 +511,77 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut resident_hair = if gpu_hair_render {
         let input = model.gpu_hair_surface_input()?;
+        let total_vertices = input.vertex_count();
         let base = mesh
             .vertices()
             .iter()
             .position(|v| v.uv[0] == -7.)
             .ok_or("no hair surface")?;
+        let chunk_inputs = input.split_chunks(voxy_render::FIBER_SURFACE_CHUNK_BYTES)?;
         let program = pollster::block_on(voxy_render::ComputeProgram::new(
             &device,
             voxy_render::FIBER_SURFACE_SHADER,
         ))?;
-        let job = program.create_job(&device, input.bytes())?;
+        let pose = model.gpu_hair_surface_transform();
+        let mut staged = Vec::with_capacity(chunk_inputs.len());
+        let mut frame_start = 0usize;
+        let mut follower_start = 0usize;
+        let mut vertex_start = 0u32;
+        for mut chunk in chunk_inputs {
+            chunk.replace_transform(pose)?;
+            let frame_count = chunk.frame_count();
+            let follower_count = chunk.exposure_len();
+            let vertex_count = chunk.vertex_count();
+            let vertex_base = base as u32 + vertex_start;
+            let job = program.create_job(&device, chunk.bytes())?;
+            staged.push((chunk, job, frame_start, follower_start, vertex_base));
+            frame_start += frame_count;
+            follower_start += follower_count;
+            vertex_start += vertex_count;
+        }
+        if vertex_start != total_vertices {
+            return Err("resident GPU hair chunk vertices mismatch".into());
+        }
+        let hair = hair_geometry
+            .as_ref()
+            .ok_or("missing resident hair geometry")?;
         if pollster::block_on(voxy_render::FiberSurfaceTransfer::new(
             &device,
-            hair_geometry
-                .as_ref()
-                .ok_or("missing resident hair geometry")?,
-            job.buffer(),
-            &input,
+            hair,
+            staged[0].1.buffer(),
+            &staged[0].0,
             u32::MAX,
         ))
         .is_ok()
         {
             return Err("out-of-capacity fibre transfer admitted".into());
         }
-        let hair = hair_geometry
-            .as_ref()
-            .ok_or("missing resident hair geometry")?;
-        let transfer = pollster::block_on(voxy_render::FiberSurfaceTransfer::new(
-            &device,
-            hair,
-            job.buffer(),
-            &input,
-            base as u32,
-        ))?;
-        Some((input, job, transfer))
+        let mut chunks = Vec::with_capacity(staged.len());
+        for (chunk, job, frame_start, follower_start, vertex_base) in staged {
+            let transfer = pollster::block_on(voxy_render::FiberSurfaceTransfer::new(
+                &device,
+                hair,
+                job.buffer(),
+                &chunk,
+                vertex_base,
+            ))?;
+            chunks.push(ResidentHairChunk {
+                input: chunk,
+                job,
+                transfer,
+                frame_start,
+                follower_start,
+            });
+        }
+        eprintln!(
+            "GPU HAIR CHUNKS: vertices={total_vertices} chunks={} chunk_bytes={:?}",
+            chunks.len(),
+            chunks
+                .iter()
+                .map(|c| c.input.bytes().len())
+                .collect::<Vec<_>>()
+        );
+        Some(chunks)
     } else {
         None
     };
@@ -490,11 +632,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..Default::default()
         },
     )?;
+    if let Some(path) = option_path("--dump-atlas")? {
+        image::save_buffer(
+            path,
+            female_complexion::atlas(),
+            female_complexion::WIDTH,
+            female_complexion::SIZE,
+            image::ColorType::Rgba8,
+        )?;
+    }
+    if let Some(path) = option_path("--dump-eye-atlas")? {
+        let atlas = female_eyes::material_atlas();
+        image::save_buffer(
+            path,
+            atlas.as_raw(),
+            atlas.width(),
+            atlas.height(),
+            image::ColorType::Rgba8,
+        )?;
+    }
     let camera = SceneCamera {
         eye: if chest {
             Vec3::new(0.10, 0.36, 0.65)
         } else if torso {
             Vec3::new(0.08, 0.20, 0.55)
+        } else if eye_close {
+            Vec3::new(0.052, 0.716, 0.215)
+        } else if face_angle {
+            Vec3::new(0.255, 0.730, 0.205)
         } else if face {
             Vec3::new(0., 0.715, 0.57)
         } else if side {
@@ -506,6 +671,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Vec3::new(0., 0.36, 0.13)
         } else if torso {
             Vec3::new(0., 0.20, 0.13)
+        } else if eye_close {
+            Vec3::new(0.033, 0.712, 0.130)
+        } else if face_angle {
+            Vec3::new(0.025, 0.708, 0.125)
         } else if face {
             Vec3::new(0., 0.70, 0.12)
         } else {
@@ -521,6 +690,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let transform = renderer.create_transform(&device, camera.view_projection()?)?;
     transform.update_view_position(&queue, camera.eye)?;
+    // The character material widens brow and lash fibres thinner than a pixel and
+    // fades them by coverage once it knows the target size.
+    transform.update_scene_material(
+        &queue,
+        glam::Mat4::IDENTITY,
+        [576., 768., 1., 1.],
+        [0., 0., 1., 0.],
+    )?;
     let color = target(
         &device,
         wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -614,9 +791,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let target_time = if snapshot.is_some() {
                 simulation_seconds
             } else if sequence {
-                f64::from(frame) * 0.05
+                frame as f64 * 0.05
             } else {
-                f64::from(frame) * simulation_seconds
+                frame as f64 * simulation_seconds
             };
             // Advance the authoritative skin, volume and strand solvers. Setting only
             // the pose time would show an uncomputed state and freeze secondary motion.
@@ -631,11 +808,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         } else {
             model.preview_pose(if sequence {
-                f64::from(frame) * 0.05
+                frame as f64 * 0.05
             } else if face {
                 [0., 0.9, 3.][frame as usize]
             } else {
-                f64::from(frame) * 3.
+                frame as f64 * 3.
             });
         }
         let started = std::time::Instant::now();
@@ -928,6 +1105,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             mesh
         };
+        eye.update(&queue, &model.eye_frame(), &mesh)?;
+        let mesh = female_eyes::partition_globes(&mesh)?.0;
         geometry.update(&queue, &mesh)?;
         if !gpu_hair_render && let Some(hair_geometry) = &mut hair_geometry {
             let (body, hair) = full_model_worker::partition_hair(&mesh)?;
@@ -936,16 +1115,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         mesh_ms.push(started.elapsed().as_secs_f64() * 1000.);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        if let Some((input, job, transfer)) = &mut resident_hair {
+        if let Some(chunks) = &mut resident_hair {
             let frames = model.gpu_hair_surface_frames();
-            let bytes = input.replace_frames(&frames)?;
-            let uploaded = bytes.len();
-            queue.write_buffer(job.buffer(), 32, bytes);
-            job.encode_step(&mut encoder, [input.vertex_count().div_ceil(64), 1, 1])?;
-            transfer.encode(&mut encoder);
+            // Exposure/AO is pose dependent (root/back/low AO + task-191
+            // directional self-shadow); refresh it every tick with the frames.
+            let exposure = model.gpu_hair_surface_exposure();
+            let pose = model.gpu_hair_surface_transform();
+            let mut uploaded = 0usize;
+            let mut exposure_uploaded = 0usize;
+            let mut total_vertices = 0u32;
+            for chunk in chunks.iter_mut() {
+                let frame_end = chunk.frame_start + chunk.input.frame_count();
+                let chunk_frames = &frames[chunk.frame_start..frame_end];
+                let input_base = chunk.input.bytes().as_ptr() as usize;
+                let bytes = chunk.input.replace_frames(chunk_frames)?;
+                let frames_offset = (bytes.as_ptr() as usize - input_base) as u64;
+                uploaded += bytes.len();
+                queue.write_buffer(chunk.job.buffer(), frames_offset, bytes);
+                let exposure_end = chunk.follower_start + chunk.input.exposure_len();
+                let chunk_exposure = &exposure[chunk.follower_start..exposure_end];
+                let exposure_offset = chunk
+                    .input
+                    .exposure_byte_offset()
+                    .ok_or("missing resident hair exposure stream")?;
+                let exposure_bytes = chunk.input.replace_exposure(chunk_exposure)?;
+                exposure_uploaded += exposure_bytes.len();
+                queue.write_buffer(chunk.job.buffer(), exposure_offset, exposure_bytes);
+                let pose_offset = chunk.input.transform_byte_offset();
+                let pose_bytes = chunk.input.replace_transform(pose)?;
+                queue.write_buffer(chunk.job.buffer(), pose_offset, pose_bytes);
+                chunk.job.encode_step(
+                    &mut encoder,
+                    [chunk.input.vertex_count().div_ceil(64), 1, 1],
+                )?;
+                chunk.transfer.encode(&mut encoder);
+                total_vertices += chunk.input.vertex_count();
+            }
             println!(
-                "GPU HAIR DRAW: vertices={} frame_upload_bytes={uploaded} no_geometry_readback=true cpu_hair_poisoned={}",
-                input.vertex_count(),
+                "GPU HAIR DRAW: vertices={total_vertices} chunks={} frame_upload_bytes={uploaded} exposure_upload_bytes={exposure_uploaded} no_geometry_readback=true cpu_hair_poisoned={}",
+                chunks.len(),
                 arguments.iter().any(|a| a == "--poison-cpu-hair")
             );
         }
@@ -960,13 +1168,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             b: 0.14,
             a: 1.,
         };
-        let mut draws = vec![SceneDraw {
-            geometry: &geometry,
-            texture: &texture,
-            transform: &transform,
-            overlay: false,
-        }];
-        if let Some(hair_geometry) = &hair_geometry {
+        let isolate_eye = arguments.iter().any(|a| a == "--eye-isolate");
+        let mut draws = if isolate_eye {
+            Vec::new()
+        } else {
+            vec![SceneDraw {
+                geometry: &geometry,
+                texture: &texture,
+                transform: &transform,
+                overlay: false,
+            }]
+        };
+        eye.append_draws(&transform, &mut draws);
+        if !isolate_eye && let Some(hair_geometry) = &hair_geometry {
             draws.push(SceneDraw {
                 geometry: hair_geometry,
                 texture: &texture,

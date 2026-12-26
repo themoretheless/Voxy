@@ -1,0 +1,68 @@
+{
+  "adapter": "AdapterInfo { name: \"Apple M4 Max\", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }",
+  "antialiasing": "Temporal",
+  "benchmark_complete": false,
+  "colour_space": "ExtendedSrgbLinear",
+  "complete_motion_cycles": 0,
+  "frames": 3,
+  "full_collision_triangles": 2523884,
+  "internal_resolution": [
+    1920,
+    1080
+  ],
+  "minimum_120_hdr_1080p_world_ray_presented_fps_passed": false,
+  "minimum_120_presented_fps_passed": false,
+  "output_resolution": [
+    1920,
+    1080
+  ],
+  "present_mode": "Fifo",
+  "qualification": "window_warmup_only",
+  "simulation_steps": 47,
+  "surface_format": "Rgba16Float",
+  "tree_instances_wood_leaves": [
+    16,
+    16
+  ],
+  "trees_match_static_source": true,
+  "validation_headroom": null,
+  "wind": [
+    0.0,
+    0.0
+  ],
+  "window_timing": {
+    "anchor_frame": 1,
+    "capacity_exceeded": false,
+    "completion_clock": "on_submitted_work_done host observation after the render submission",
+    "completion_intervals_ms": [
+      14641.834375,
+      13733.543792
+    ],
+    "completion_p99_ms": 14641.834375,
+    "completion_within_budget": false,
+    "display_clock": "MTLDrawable.presentedTime",
+    "display_intervals_ms": null,
+    "display_missing": 0,
+    "display_p99_ms": null,
+    "display_seconds": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "display_skipped": 3,
+    "display_within_budget": false,
+    "live_headroom": [
+      16.0,
+      16.0,
+      16.0
+    ],
+    "render_to_completion_ms": [
+      146.029708,
+      14640.103708,
+      13729.674167000001
+    ],
+    "requested_intervals": 2
+  },
+  "world_query_encoded_frames": 2,
+  "world_regions": 40
+}

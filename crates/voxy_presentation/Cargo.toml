@@ -1,0 +1,25 @@
+[package]
+name = "voxy_presentation"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+glam.workspace = true
+thiserror.workspace = true
+voxy_assets = { path = "../voxy_assets" }
+voxy_gameplay = { path = "../voxy_gameplay" }
+voxy_render = { path = "../voxy_render" }
+voxy_scene = { path = "../voxy_scene" }
+wgpu.workspace = true
+
+[dev-dependencies]
+gif = "0.14.2"
+pollster.workspace = true
+serde_json.workspace = true
+voxy_text = { path = "../voxy_text" }
+
+[lints]
+workspace = true

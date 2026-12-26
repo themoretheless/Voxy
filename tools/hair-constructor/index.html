@@ -1,0 +1,799 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Конструктор причёсок · Voxy</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #101318;
+  --panel: #191e26;
+  --panel-2: #1f2530;
+  --line: #2d3543;
+  --line-strong: #3d4758;
+  --text: #e6ebf2;
+  --muted: #9aa7b8;
+  --accent: #e0b07a;
+  --accent-strong: #f0c48f;
+  --ok: #74d3ae;
+  --error: #ff9b8f;
+  --error-bg: #3a2020;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 0; }
+.wrap { max-width: 1500px; margin: 0 auto; padding: 28px 24px 64px; }
+header h1 { font-size: 30px; margin: 0 0 8px; letter-spacing: -0.01em; }
+header p { color: var(--muted); line-height: 1.55; max-width: 980px; margin: 0 0 18px; }
+code { background: var(--panel-2); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; font-size: 0.9em; }
+.toolbar {
+  display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
+  position: sticky; top: 0; z-index: 5;
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--line);
+  padding: 12px 0; margin-bottom: 16px;
+}
+button, input[type="search"], input[type="text"], select {
+  border: 1px solid var(--line-strong); border-radius: 8px;
+  background: var(--panel-2); color: inherit; padding: 9px 13px; font: inherit;
+}
+button { cursor: pointer; transition: border-color 0.12s, background 0.12s; }
+button:hover:not(:disabled) { border-color: var(--accent); background: #27303d; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button:disabled { opacity: 0.55; cursor: default; }
+button.primary { background: #3a2f23; border-color: #7c6040; color: var(--accent-strong); }
+button.primary:hover:not(:disabled) { background: #493a2a; }
+input[type="search"] { flex: 1 1 240px; min-width: 200px; }
+#status { color: var(--ok); align-self: center; font-size: 14px; min-height: 1.4em; }
+#status[data-state="saving"] { color: var(--accent); }
+#status[data-state="error"] { color: var(--error); }
+.error {
+  display: flex; align-items: flex-start; gap: 10px;
+  background: var(--error-bg); border: 1px solid #7d3a35; color: #ffd9d4;
+  border-radius: 10px; padding: 11px 14px; margin-bottom: 16px; line-height: 1.45;
+}
+.error[hidden] { display: none; }
+.error strong { white-space: nowrap; }
+.error button { margin-left: auto; padding: 2px 8px; background: transparent; border-color: #7d3a35; color: inherit; }
+.layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 980px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+.library {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  padding: 16px; position: sticky; top: 78px; max-height: calc(100vh - 100px); overflow: auto;
+}
+@media (max-width: 980px) { .library { position: static; max-height: none; } }
+.library h2 { font-size: 16px; margin: 0 0 4px; }
+.library .sub { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+.presets { display: flex; flex-direction: column; gap: 8px; }
+.preset {
+  text-align: left; width: 100%; padding: 10px 12px; border-radius: 9px;
+  background: var(--panel-2); border: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 3px;
+}
+.preset .title { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+.preset .desc { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.preset .badge {
+  font-size: 11px; font-weight: 500; color: var(--accent-strong);
+  border: 1px solid #7c6040; border-radius: 999px; padding: 0 6px;
+}
+.preset.active { border-color: var(--accent); background: #2c261e; }
+.preset.active .title { color: var(--accent-strong); }
+.preset.modified .badge::after { content: " · изменён"; color: var(--muted); font-weight: 400; }
+.library-errors { margin-top: 12px; color: var(--error); font-size: 12.5px; line-height: 1.45; }
+.library-empty { color: var(--muted); font-size: 13px; }
+#groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 16px; }
+section.group {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px;
+  min-width: 0;
+}
+.group-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 12px; }
+.group-head h2 { font-size: 16px; margin: 0; }
+.group-head .count { color: var(--muted); font-size: 12.5px; }
+.group-head button { margin-left: auto; font-size: 12px; padding: 3px 8px; color: var(--muted); }
+.row { padding: 10px 0; border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
+.row:first-of-type { border-top: 0; }
+.row-top { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; }
+.row-top label { font-size: 14px; line-height: 1.35; flex: 1; min-width: 0; }
+.row-top .key { color: var(--muted); font-size: 11.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.row-top input[type="number"] {
+  width: 92px; flex: none; padding: 5px 7px; border-radius: 6px;
+  background: #0e1319; border: 1px solid var(--line-strong); color: inherit; font: inherit;
+  text-align: right; font-variant-numeric: tabular-nums;
+}
+.row input[type="range"] { width: 100%; accent-color: var(--accent); margin: 0; height: 22px; }
+.row-top select { background: #0e1319; border: 1px solid var(--line-strong); border-radius: 6px; padding: 5px 8px; color: inherit; font: inherit; min-width: 140px; max-width: 55%; }
+.row.select-row .hint { line-height: 1.5; }
+.row.invalid input[type="number"] { border-color: var(--error); color: var(--error); }
+.row.invalid label { color: var(--error); }
+.row .hint { color: var(--muted); font-size: 11.5px; margin-top: 4px; }
+.row .hint.error-hint { color: var(--error); }
+.row.invalid .hint { color: var(--error); }
+.row .range { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 3px; font-variant-numeric: tabular-nums; }
+.empty { color: var(--muted); padding: 28px; text-align: center; border: 1px dashed var(--line); border-radius: 12px; grid-column: 1 / -1; }
+dialog {
+  background: var(--panel); color: var(--text); border: 1px solid var(--line-strong);
+  border-radius: 14px; padding: 20px; width: min(440px, calc(100vw - 32px));
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+dialog h2 { margin: 0 0 6px; font-size: 18px; }
+dialog p { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 0 0 14px; }
+dialog label { display: block; font-size: 13px; margin-bottom: 5px; }
+dialog input[type="text"] { width: 100%; }
+dialog .dialog-error { color: var(--error); font-size: 13px; margin-top: 8px; min-height: 1.2em; }
+dialog .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Конструктор причёсок</h1>
+    <p>Параметры процедурной причёски: форма, длина, пробор, чёлка, волна и кудри, объём, собранные укладки, толщина волоса и пигмент. Изменения автоматически передаются в открытый нативный просмотр Voxy. Единицы и диапазоны заданы схемой <code>assets/characters/hair-controls.json</code>.</p>
+  </header>
+  <div class="toolbar" role="toolbar" aria-label="Управление пресетом">
+    <input id="search" type="search" placeholder="Поиск: длина, кудри, чёлка, пробор…" aria-label="Поиск параметров">
+    <button id="reset" title="Вернуть значения схемы по умолчанию">Сбросить всё</button>
+    <button id="save-preset" class="primary" title="Сохранить текущие значения как пресет библиотеки">Сохранить в библиотеку</button>
+    <button id="export" title="Скачать текущий пресет как JSON">Экспорт JSON</button>
+    <button id="import" title="Загрузить пресет из JSON-файла">Импорт JSON</button>
+    <input id="file" type="file" accept=".json,application/json" hidden>
+    <span id="status" role="status" aria-live="polite">Загрузка…</span>
+  </div>
+  <div id="error" class="error" role="alert" hidden>
+    <strong>Ошибка:</strong><span id="error-text"></span>
+    <button id="error-close" type="button" aria-label="Скрыть сообщение об ошибке">×</button>
+  </div>
+  <div class="layout">
+    <aside class="library" aria-label="Библиотека пресетов">
+      <h2>Библиотека пресетов</h2>
+      <p class="sub" id="library-status">Загрузка…</p>
+      <div id="presets" class="presets"></div>
+      <div id="library-errors" class="library-errors" hidden></div>
+    </aside>
+    <main id="groups" aria-label="Параметры причёски"></main>
+  </div>
+</div>
+<dialog id="save-dialog" aria-labelledby="save-title">
+  <h2 id="save-title">Сохранить пресет в библиотеку</h2>
+  <p>Файл <code>assets/characters/hair-presets/&lt;id&gt;.json</code> будет создан или перезаписан атомарно. Идентификатор: строчные латинские буквы, цифры, «-» и «_».</p>
+  <form id="save-form" method="dialog">
+    <label for="preset-id">Идентификатор пресета</label>
+    <input id="preset-id" type="text" name="preset-id" autocomplete="off" spellcheck="false" maxlength="48" placeholder="например, soft-waves">
+    <div class="dialog-error" id="save-error" role="alert"></div>
+    <div class="actions">
+      <button type="button" id="save-cancel">Отмена</button>
+      <button type="submit" class="primary" id="save-confirm">Сохранить</button>
+    </div>
+  </form>
+</dialog>
+<script>
+(function () {
+  "use strict";
+
+  const state = {
+    schema: [],
+    controls: new Map(),
+    values: {},
+    defaults: {},
+    presets: [],
+    libraryErrors: [],
+    active: null,
+    revision: 0,
+    timer: 0,
+    saving: false,
+    loaded: false,
+  };
+
+  const ui = {
+    search: document.getElementById("search"),
+    reset: document.getElementById("reset"),
+    savePreset: document.getElementById("save-preset"),
+    exportBtn: document.getElementById("export"),
+    importBtn: document.getElementById("import"),
+    file: document.getElementById("file"),
+    status: document.getElementById("status"),
+    error: document.getElementById("error"),
+    errorText: document.getElementById("error-text"),
+    errorClose: document.getElementById("error-close"),
+    presets: document.getElementById("presets"),
+    libraryStatus: document.getElementById("library-status"),
+    libraryErrors: document.getElementById("library-errors"),
+    groups: document.getElementById("groups"),
+    dialog: document.getElementById("save-dialog"),
+    saveForm: document.getElementById("save-form"),
+    saveId: document.getElementById("preset-id"),
+    saveError: document.getElementById("save-error"),
+    saveCancel: document.getElementById("save-cancel"),
+    saveConfirm: document.getElementById("save-confirm"),
+  };
+
+  const PRESET_ID = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+  const ENUM_LABELS = {
+    style: {
+      "short-layered": "Короткая слоистая",
+      straight: "Прямые",
+      "sleek-long": "Гладкие длинные",
+      "soft-waves": "Мягкие волны",
+      "beach-waves": "Пляжные волны",
+      bob: "Каре",
+      lob: "Лоб",
+      pixie: "Пикси",
+      curly: "Кудри",
+      coily: "Мелкие кудри",
+      afro: "Афро",
+      "side-swept-bangs": "Чёлка набок",
+      "long-layered": "Длинные слоистые",
+      "high-ponytail": "Высокий хвост",
+      "low-ponytail": "Низкий хвост",
+      bun: "Пучок",
+      "low-bun": "Низкий пучок",
+      "half-up": "Полусобранные",
+      "twin-tails": "Два хвоста",
+      braid: "Коса",
+      "braided-crown": "Коса-венец",
+      "fishtail-braid": "Коса-рыбка",
+      "space-buns": "Два пучка",
+      "french-braid": "Французская коса",
+      "dutch-braid": "Голландская коса",
+      "braided-bun": "Коса-пучок",
+      "half-up-bun": "Полусобранный пучок",
+      "chignon": "Шиньон",
+      "bubble-ponytail": "Пузырчатый хвост",
+      "braided-half-up": "Полусобранная коса",
+      "loose-tendrils": "Пучок с локонами",
+      "wolf-cut": "Волчья стрижка",
+      "fishtail-crown": "Корона-рыбий хвост",
+    },
+    parting: {
+      none: "Без пробора",
+      center: "По центру",
+      left: "Слева",
+      right: "Справа",
+    },
+    tie_style: {
+      auto: "Авто (по стилю)",
+      none: "Без завязки",
+      ponytail: "Хвост",
+      "high-ponytail": "Высокий хвост",
+      "low-ponytail": "Низкий хвост",
+      bun: "Пучок",
+      "low-bun": "Низкий пучок",
+      "half-up": "Полусобранные",
+      "twin-tails": "Два хвоста",
+      braid: "Коса",
+      "braided-crown": "Коса-венец",
+      "fishtail-braid": "Коса-рыбка",
+      "space-buns": "Два пучка",
+      "french-braid": "Французская коса",
+      "dutch-braid": "Голландская коса",
+      "braided-bun": "Коса-пучок",
+      "half-up-bun": "Полусобранный пучок",
+      "chignon": "Шиньон",
+      "bubble-ponytail": "Пузырчатый хвост",
+      "braided-half-up": "Полусобранная коса",
+      "loose-tendrils": "Пучок с локонами",
+      "fishtail-crown": "Корона-рыбий хвост",
+    },
+  };
+
+  function optionLabel(key, option) {
+    const table = ENUM_LABELS[key];
+    return table && table[option] ? table[option] : option;
+  }
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function stepDecimals(step) {
+    const text = String(step);
+    if (text.includes("e-")) return Math.min(8, Number(text.split("e-")[1]));
+    const point = text.indexOf(".");
+    return point < 0 ? 0 : Math.min(8, text.length - point - 1);
+  }
+
+  function formatValue(value, step) {
+    const decimals = stepDecimals(step);
+    return String(Number(Number(value).toFixed(decimals)));
+  }
+
+  function status(text, kind) {
+    ui.status.textContent = text;
+    if (kind) ui.status.dataset.state = kind;
+    else delete ui.status.dataset.state;
+  }
+
+  function invalidRows() {
+    return ui.groups.querySelectorAll(".row.invalid");
+  }
+
+  function clearError() {
+    ui.error.hidden = true;
+    ui.errorText.textContent = "";
+  }
+
+  function clearErrorIfClean() {
+    if (invalidRows().length === 0) clearError();
+  }
+
+  function showError(message, field) {
+    ui.errorText.textContent = message;
+    ui.error.hidden = false;
+    status("Ошибка", "error");
+    if (field && state.controls.has(field)) {
+      const row = rowFor(field);
+      if (row) {
+        row.classList.add("invalid");
+        row.querySelector(".hint").textContent = message;
+        row.querySelector(".hint").classList.add("error-hint");
+        const number = row.querySelector('input[type="number"]');
+        if (number) number.setAttribute("aria-invalid", "true");
+      }
+    }
+  }
+
+  function rowFor(key) {
+    return ui.groups.querySelector('.row[data-key="' + (window.CSS && CSS.escape ? CSS.escape(key) : key) + '"]');
+  }
+
+  function resetRowHint(row, control) {
+    const hint = row.querySelector(".hint");
+    hint.classList.remove("error-hint");
+    hint.textContent = "min " + control.min + " · max " + control.max + " · шаг " + control.step;
+    const number = row.querySelector('input[type="number"]');
+    if (number) number.removeAttribute("aria-invalid");
+  }
+
+  function markModified() {
+    renderLibrary();
+  }
+
+  async function persist() {
+    if (state.saving) return false;
+    state.saving = true;
+    const revision = state.revision;
+    status("Сохранение…", "saving");
+    let ok = false;
+    try {
+      const response = await fetch("/preset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(state.values),
+      });
+      let data;
+      try {
+        data = await response.json();
+      } catch (_) {
+        data = { error: "Некорректный ответ сервера" };
+      }
+      if (!response.ok) {
+        const error = new Error(data.error || "Ошибка сохранения");
+        error.field = data.field || null;
+        throw error;
+      }
+      state.values = data;
+      clearErrorIfClean();
+      status("Сохранено", "saved");
+      ok = true;
+    } catch (error) {
+      showError(error.message, error.field);
+    } finally {
+      state.saving = false;
+      if (revision !== state.revision) scheduleSave(60);
+    }
+    return ok;
+  }
+
+  function scheduleSave(delay) {
+    clearTimeout(state.timer);
+    state.timer = setTimeout(persist, delay === undefined ? 160 : delay);
+  }
+
+  function changed() {
+    state.revision += 1;
+    clearTimeout(state.timer);
+    status("Сохранение…", "saving");
+    state.timer = setTimeout(persist, 160);
+  }
+
+  function renderLibrary() {
+    ui.presets.replaceChildren();
+    for (const preset of state.presets) {
+      const button = el("button", "preset");
+      button.type = "button";
+      button.dataset.id = preset.id;
+      const title = el("span", "title");
+      title.append(document.createTextNode(preset.title || preset.id));
+      if (preset.id === state.active) {
+        title.append(el("span", "badge", "активен"));
+        button.classList.add("active");
+        if (state.revision > (state.activeRevision || 0)) button.classList.add("modified");
+      }
+      button.append(title);
+      if (preset.description) button.append(el("span", "desc", preset.description));
+      button.addEventListener("click", () => loadPreset(preset.id));
+      ui.presets.append(button);
+    }
+    if (!state.presets.length) {
+      ui.presets.append(el("div", "library-empty", "Пресеты не найдены. Сохраните текущие значения в библиотеку."));
+    }
+    ui.libraryStatus.textContent =
+      state.presets.length + " пресетов · " + state.schema.length + " параметров";
+    ui.libraryErrors.replaceChildren();
+    if (state.libraryErrors.length) {
+      ui.libraryErrors.hidden = false;
+      for (const failure of state.libraryErrors) {
+        ui.libraryErrors.append(el("div", "", "Файл " + failure.id + ": " + failure.error));
+      }
+    } else {
+      ui.libraryErrors.hidden = true;
+    }
+  }
+
+  async function refreshLibrary() {
+    try {
+      const response = await fetch("/presets");
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Не удалось загрузить библиотеку");
+      state.presets = data.presets || [];
+      state.libraryErrors = data.errors || [];
+      renderLibrary();
+    } catch (error) {
+      ui.libraryStatus.textContent = "Библиотека недоступна";
+      ui.libraryErrors.hidden = false;
+      ui.libraryErrors.replaceChildren(el("div", "", error.message));
+    }
+  }
+
+  async function loadPreset(id) {
+    let values;
+    try {
+      const response = await fetch("/presets/" + encodeURIComponent(id));
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Пресет не найден");
+      values = data;
+    } catch (error) {
+      showError(error.message);
+      return;
+    }
+    state.values = Object.assign({}, state.defaults, values);
+    state.active = id;
+    state.revision += 1;
+    const loadedRevision = state.revision;
+    state.activeRevision = loadedRevision;
+    clearError();
+    render();
+    markModified();
+    const ok = await persist();
+    if (ok && state.revision === loadedRevision) {
+      const preset = state.presets.find((item) => item.id === id);
+      status("Пресет загружен: " + (preset ? preset.title : id), "saved");
+    }
+  }
+
+  function buildRow(control) {
+    if (control.kind === "enum" || Array.isArray(control.options)) return buildSelectRow(control);
+    const row = el("div", "row");
+    row.dataset.key = control.key;
+    const top = el("div", "row-top");
+    const label = el("label");
+    label.htmlFor = "num-" + control.key;
+    label.append(document.createTextNode(control.label));
+    if (control.unit) label.append(document.createTextNode(" · " + control.unit));
+    label.append(document.createElement("br"));
+    label.append(el("span", "key", control.key));
+    const number = el("input");
+    number.type = "number";
+    number.id = "num-" + control.key;
+    number.min = String(control.min);
+    number.max = String(control.max);
+    number.step = String(control.step);
+    number.value = formatValue(state.values[control.key], control.step);
+    number.inputMode = "decimal";
+    number.setAttribute("aria-label", control.group + ": " + control.label);
+    top.append(label, number);
+
+    const range = el("input");
+    range.type = "range";
+    range.min = String(control.min);
+    range.max = String(control.max);
+    range.step = String(control.step);
+    range.value = String(state.values[control.key]);
+    range.setAttribute("aria-label", control.group + ": " + control.label + " (ползунок)");
+
+    const hint = el("div", "hint", "min " + control.min + " · max " + control.max + " · шаг " + control.step);
+    const bounds = el("div", "range");
+    bounds.append(el("span", "", String(control.min)), el("span", "", String(control.max)));
+
+    function apply(value, source) {
+      const numeric = Number(value);
+      if (!Number.isFinite(numeric) || numeric < control.min || numeric > control.max) return false;
+      state.values[control.key] = numeric;
+      if (source !== "number") number.value = formatValue(numeric, control.step);
+      if (source !== "range") range.value = String(numeric);
+      const wasInvalid = row.classList.contains("invalid");
+      if (wasInvalid) {
+        row.classList.remove("invalid");
+        resetRowHint(row, control);
+      }
+      clearErrorIfClean();
+      changed();
+      return true;
+    }
+
+    range.addEventListener("input", () => apply(range.value, "range"));
+    number.addEventListener("input", () => {
+      const raw = number.value.trim();
+      const numeric = Number(raw);
+      if (raw === "" || !Number.isFinite(numeric) || numeric < control.min || numeric > control.max) {
+        row.classList.add("invalid");
+        number.setAttribute("aria-invalid", "true");
+        hint.classList.add("error-hint");
+        hint.textContent = "Значение должно быть в диапазоне " + control.min + "…" + control.max;
+        showError("«" + control.label + "»: значение должно быть в диапазоне " + control.min + "…" + control.max, null);
+        return;
+      }
+      apply(raw, "number");
+    });
+    number.addEventListener("blur", () => {
+      if (!row.classList.contains("invalid")) {
+        number.value = formatValue(state.values[control.key], control.step);
+      }
+    });
+
+    row.append(top, range, bounds, hint);
+    return row;
+  }
+
+  function buildSelectRow(control) {
+    const row = el("div", "row select-row");
+    row.dataset.key = control.key;
+    const top = el("div", "row-top");
+    const label = el("label");
+    label.htmlFor = "sel-" + control.key;
+    label.append(document.createTextNode(control.label));
+    label.append(document.createElement("br"));
+    label.append(el("span", "key", control.key));
+    const select = el("select");
+    select.id = "sel-" + control.key;
+    select.setAttribute("aria-label", control.group + ": " + control.label);
+    for (const option of control.options) {
+      const node = el("option", "", optionLabel(control.key, option));
+      node.value = option;
+      if (option === state.values[control.key]) node.selected = true;
+      select.append(node);
+    }
+    select.value = String(state.values[control.key]);
+    const hint = el(
+      "div",
+      "hint",
+      control.options.map((option) => optionLabel(control.key, option)).join(" · ")
+    );
+    top.append(label, select);
+    select.addEventListener("change", () => {
+      state.values[control.key] = select.value;
+      clearErrorIfClean();
+      changed();
+    });
+    row.append(top, hint);
+    return row;
+  }
+
+  function renderGroup(groupName, controls) {
+    const section = el("section", "group");
+    const head = el("div", "group-head");
+    const heading = el("h2", "", groupName);
+    const count = el("span", "count", String(controls.length) + " параметров");
+    const reset = el("button", "", "Сбросить группу");
+    reset.type = "button";
+    reset.title = "Вернуть значения этой группы по умолчанию";
+    reset.addEventListener("click", () => {
+      for (const control of controls) state.values[control.key] = control.default;
+      clearError();
+      render();
+      changed();
+    });
+    head.append(heading, count, reset);
+    section.append(head);
+    for (const control of controls) section.append(buildRow(control));
+    return section;
+  }
+
+  function render() {
+    const query = ui.search.value.trim().toLowerCase();
+    const visible = [];
+    for (const control of state.schema) {
+      if (!query) {
+        visible.push(control);
+        continue;
+      }
+      const haystack = [control.group, control.label, control.key, control.unit || "", control.description || ""]
+        .concat(control.options || [])
+        .join(" ")
+        .toLowerCase();
+      if (haystack.includes(query)) visible.push(control);
+    }
+    ui.groups.replaceChildren();
+    if (!visible.length) {
+      ui.groups.append(el("div", "empty", "Ничего не найдено. Измените запрос поиска."));
+      return;
+    }
+    const groups = new Map();
+    for (const control of visible) {
+      if (!groups.has(control.group)) groups.set(control.group, []);
+      groups.get(control.group).push(control);
+    }
+    for (const [groupName, controls] of groups) {
+      ui.groups.append(renderGroup(groupName, controls));
+    }
+    if (invalidRows().length === 0 && !state.errorField) clearError();
+  }
+
+  async function resetAll() {
+    state.values = Object.assign({}, state.defaults);
+    state.active = null;
+    state.revision += 1;
+    clearError();
+    render();
+    markModified();
+    const ok = await persist();
+    if (ok) status("Сброшено к значениям по умолчанию", "saved");
+  }
+
+  function exportJson() {
+    const blob = new Blob([JSON.stringify(state.values, null, 2) + "\n"], {
+      type: "application/json",
+    });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "hair-" + (state.active || "custom") + ".json";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    status("Экспортировано: " + link.download, "saved");
+  }
+
+  async function importJson(file) {
+    let candidate;
+    try {
+      candidate = JSON.parse(await file.text());
+    } catch (error) {
+      showError("Импорт отклонён: некорректный JSON (" + error.message + ")");
+      return;
+    }
+    try {
+      const response = await fetch("/preset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(candidate),
+      });
+      let data;
+      try {
+        data = await response.json();
+      } catch (_) {
+        data = { error: "Некорректный ответ сервера" };
+      }
+      if (!response.ok) {
+        const error = new Error(data.error || "Импорт отклонён");
+        error.field = data.field || null;
+        throw error;
+      }
+      state.values = data;
+      state.active = null;
+      state.revision += 1;
+      clearError();
+      render();
+      markModified();
+      status("Пресет импортирован", "saved");
+    } catch (error) {
+      showError("Импорт отклонён: " + error.message, error.field || null);
+    }
+  }
+
+  function openSaveDialog() {
+    const base = state.active ? state.active + "-copy" : "my-style";
+    ui.saveId.value = base.slice(0, 48);
+    ui.saveError.textContent = "";
+    ui.saveConfirm.disabled = false;
+    ui.dialog.showModal();
+    ui.saveId.focus();
+    ui.saveId.select();
+  }
+
+  async function savePresetToLibrary() {
+    const id = ui.saveId.value.trim();
+    if (!PRESET_ID.test(id)) {
+      ui.saveError.textContent = "Идентификатор: строчные латинские буквы, цифры, «-» и «_», до 48 символов.";
+      return;
+    }
+    ui.saveConfirm.disabled = true;
+    ui.saveError.textContent = "";
+    try {
+      const response = await fetch("/presets/" + encodeURIComponent(id), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(state.values),
+      });
+      let data;
+      try {
+        data = await response.json();
+      } catch (_) {
+        data = { error: "Некорректный ответ сервера" };
+      }
+      if (!response.ok) throw new Error(data.error || "Не удалось сохранить пресет");
+      state.active = id;
+      state.activeRevision = state.revision;
+      state.values = Object.assign({}, state.values, data);
+      ui.dialog.close();
+      await refreshLibrary();
+      const ok = await persist();
+      if (ok) status("Пресет сохранён в библиотеку: " + id, "saved");
+    } catch (error) {
+      ui.saveError.textContent = error.message;
+    } finally {
+      ui.saveConfirm.disabled = false;
+    }
+  }
+
+  ui.search.addEventListener("input", render);
+  ui.reset.addEventListener("click", resetAll);
+  ui.exportBtn.addEventListener("click", exportJson);
+  ui.importBtn.addEventListener("click", () => ui.file.click());
+  ui.file.addEventListener("change", async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (file) await importJson(file);
+    event.target.value = "";
+  });
+  ui.savePreset.addEventListener("click", openSaveDialog);
+  ui.saveCancel.addEventListener("click", () => ui.dialog.close());
+  ui.saveForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    savePresetToLibrary();
+  });
+  ui.saveId.addEventListener("input", () => {
+    ui.saveError.textContent = "";
+  });
+  ui.errorClose.addEventListener("click", () => {
+    clearError();
+    if (invalidRows().length === 0) status("Готово", "saved");
+  });
+
+  async function init() {
+    try {
+      const [schemaResponse, presetResponse] = await Promise.all([
+        fetch("/schema"),
+        fetch("/preset"),
+      ]);
+      const schemaData = await schemaResponse.json();
+      const presetData = await presetResponse.json();
+      if (!schemaResponse.ok) throw new Error(schemaData.error || "Не удалось загрузить схему");
+      if (!presetResponse.ok) throw new Error(presetData.error || "Не удалось загрузить пресет");
+      state.schema = schemaData;
+      state.controls = new Map(schemaData.map((control) => [control.key, control]));
+      state.defaults = {};
+      for (const control of schemaData) state.defaults[control.key] = control.default;
+      state.values = Object.assign({}, state.defaults, presetData);
+      state.loaded = true;
+      clearError();
+      render();
+      await refreshLibrary();
+      status("Готово: " + state.schema.length + " параметров", "saved");
+    } catch (error) {
+      showError("Не удалось инициализировать конструктор: " + error.message);
+      ui.libraryStatus.textContent = "Недоступно";
+    }
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

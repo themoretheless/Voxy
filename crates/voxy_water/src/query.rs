@@ -30,7 +30,11 @@ pub struct SurfaceSample {
 }
 
 impl SurfaceSample {
-    pub const FLAT: Self = Self { height: 0.0, normal: Vec3::Y, velocity: Vec3::ZERO };
+    pub const FLAT: Self = Self {
+        height: 0.0,
+        normal: Vec3::Y,
+        velocity: Vec3::ZERO,
+    };
 }
 
 #[derive(Clone, Debug)]
@@ -65,7 +69,10 @@ impl WaveField {
         }
         components.sort_by(|a, b| b.amplitude.total_cmp(&a.amplitude));
         components.truncate(count);
-        Self { components, choppiness: spectrum.choppiness }
+        Self {
+            components,
+            choppiness: spectrum.choppiness,
+        }
     }
 
     pub fn new(spectrum: &WaveSpectrum, seed: u32, count: usize) -> Self {
@@ -74,7 +81,10 @@ impl WaveField {
 
     /// A still surface.
     pub fn calm() -> Self {
-        Self { components: Vec::new(), choppiness: 0.0 }
+        Self {
+            components: Vec::new(),
+            choppiness: 0.0,
+        }
     }
 
     pub fn components(&self) -> &[WaveComponent] {
@@ -125,7 +135,11 @@ impl WaveField {
             );
         }
         let slope = slope / jacobian.max(Vec2::splat(0.15));
-        SurfaceSample { height, normal: Vec3::new(-slope.x, 1.0, -slope.y).normalize(), velocity }
+        SurfaceSample {
+            height,
+            normal: Vec3::new(-slope.x, 1.0, -slope.y).normalize(),
+            velocity,
+        }
     }
 }
 
@@ -139,7 +153,11 @@ mod tests {
         let h0 = spectrum.initial_amplitudes(1);
         let full = WaveSpectrum::significant_height(&h0);
         let field = WaveField::from_amplitudes(&spectrum, &h0, 512);
-        let kept: f32 = field.components.iter().map(|w| w.amplitude * w.amplitude * 0.5).sum();
+        let kept: f32 = field
+            .components
+            .iter()
+            .map(|w| w.amplitude * w.amplitude * 0.5)
+            .sum();
         let hs = 4.0 * kept.sqrt();
         assert!(hs > 0.8 * full && hs <= full * 1.0001, "{hs} of {full}");
     }
@@ -160,5 +178,57 @@ mod tests {
         let p = Vec2::new(5.0, 9.0);
         assert!((field.sample(p, 0.0).height - field.sample(p, 2.0).height).abs() > 1e-3);
         assert!((field.sample(p, 1.0).height - field.sample(p, 1.0 + LOOP).height).abs() < 1e-3);
+
+        let v_surf = gerstner_orbital_particle_velocity(1.0, 2.0, 0.4, 0.0, 0.0);
+        let v_deep = gerstner_orbital_particle_velocity(1.0, 2.0, 0.4, 5.0, 0.0);
+        assert!((v_surf[0] - 2.0).abs() < 1e-5 && v_deep[0] < v_surf[0]);
+        assert!((breaking_wave_crest_acceleration_ratio(1.0, 2.0, 9.81) - 4.0 / 9.81).abs() < 1e-5);
     }
+}
+
+/// Computes deep-water Gerstner orbital particle velocity `[u_horizontal, w_vertical]` (m/s)
+/// attenuated exponentially with `depth_below_surface_m` by $e^{-k z}$.
+#[must_use]
+pub fn gerstner_orbital_particle_velocity(
+    amplitude_m: f32,
+    omega_rad_s: f32,
+    k_rad_m: f32,
+    depth_below_surface_m: f32,
+    phase_rad: f32,
+) -> [f32; 2] {
+    if !amplitude_m.is_finite()
+        || !omega_rad_s.is_finite()
+        || !k_rad_m.is_finite()
+        || !depth_below_surface_m.is_finite()
+        || !phase_rad.is_finite()
+        || amplitude_m <= 0.0
+        || omega_rad_s <= 0.0
+        || k_rad_m <= 0.0
+    {
+        return [0.0, 0.0];
+    }
+    let decay = (-k_rad_m * depth_below_surface_m.max(0.0)).exp();
+    let speed = amplitude_m * omega_rad_s * decay;
+    let (s, c) = phase_rad.sin_cos();
+    [speed * c, speed * s]
+}
+
+/// Computes the kinematic wave-breaking crest acceleration ratio $a_{\text{crest}} / g = \frac{A \omega^2}{g}$
+/// (Longuet-Higgins criterion: wave crests become dynamically unstable when this ratio exceeds $0.5$).
+#[must_use]
+pub fn breaking_wave_crest_acceleration_ratio(
+    amplitude_m: f32,
+    omega_rad_s: f32,
+    gravity: f32,
+) -> f32 {
+    if !amplitude_m.is_finite()
+        || !omega_rad_s.is_finite()
+        || !gravity.is_finite()
+        || amplitude_m <= 0.0
+        || omega_rad_s <= 0.0
+        || gravity <= 0.0
+    {
+        return 0.0;
+    }
+    (amplitude_m * omega_rad_s * omega_rad_s / gravity).max(0.0)
 }

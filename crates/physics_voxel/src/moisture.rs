@@ -33,7 +33,10 @@ pub struct VoxelMoistureStep {
 /// # Errors
 /// Invalid/missing liquid, inventories, mechanics or world commit; all three
 /// live states remain unchanged. Routing/contact discovery remains caller-owned.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub fn advance_voxel_moisture(
     world: &mut World,
     registry: &BlockRegistry,
@@ -122,6 +125,10 @@ mod tests {
     use voxy_core::{ChunkPos, WorldEpoch};
     use voxy_world::*;
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn world_liquid_wet_mass_and_surplus_conserve_inventory_with_rollback() {
         let base = crate::test_support::test_registry();
         let mut definitions = vec![base.get(BlockStateId::AIR).unwrap().clone()];
@@ -167,7 +174,7 @@ mod tests {
         .unwrap();
         let mut solid = FiniteQuadraticDynamics::new(
             mesh,
-            vec![physics::biomechanics::Material::from_young_poisson(1e5, 0.3).unwrap()],
+            vec![physics::constitutive::Material::from_young_poisson(1e5, 0.3).unwrap()],
             &[6.],
             vec![[0.; 3]; 10],
             &[false; 10],
@@ -224,6 +231,7 @@ mod tests {
             WorldLimits {
                 max_writes_per_transaction: 0,
                 max_chunks_per_transaction: 1,
+                ..WorldLimits::default()
             },
         );
         limited_world
@@ -400,7 +408,6 @@ pub struct LiquidSurplusReturn {
 /// # Errors
 /// Invalid inventory/scale, incompatible or missing voxel, precision loss or
 /// failed world commit. Source inventory only changes after successful commit.
-#[allow(clippy::too_many_arguments)]
 pub fn return_liquid_surplus(
     world: &mut World,
     registry: &BlockRegistry,
@@ -440,9 +447,7 @@ pub fn return_liquid_surplus(
     let mut units = if source.water_kg >= unit_mass * f64::from(slots) {
         slots
     } else {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let units = (source.water_kg / unit_mass).floor() as u8;
-        units
+        (source.water_kg / unit_mass).floor() as u8
     };
     // A rounded quotient must never return more mass than actually held.
     while units > 0 && unit_mass * f64::from(units) > source.water_kg {
@@ -514,7 +519,10 @@ impl VoxelMoistureBank {
     /// Absorb this bank into the solid without another world-liquid withdrawal.
     /// # Errors
     /// Any moisture/mechanical failure preserves bank, network and solid.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn advance(
         &mut self,
         dt_s: f64,

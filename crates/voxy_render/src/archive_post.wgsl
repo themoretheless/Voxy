@@ -10,12 +10,30 @@ struct Camera { vp:mat4x4<f32>, shadow:mat4x4<f32>, inverse_vp:mat4x4<f32>, eye:
 @group(0) @binding(4) var sky_panorama:texture_2d<f32>;
 @group(0) @binding(5) var sky_sampler:sampler;
 @group(0) @binding(6) var bloom_chain:texture_2d<f32>;
+@group(0) @binding(7) var shadow_map:texture_depth_2d;
+@group(0) @binding(8) var shadow_sampler:sampler_comparison;
 // Energy-conserving bloom from the dual Kawase chain (bloom.rs, six levels).
-// Only for direct display; temporal and linear output bloom elsewhere.
+// Only for direct display; temporal output blooms in archive_temporal.wgsl.
 fn with_bloom(x:vec3<f32>,q:vec2<i32>)->vec3<f32>{
-    if display.w>0.5 || display.x>2.5 {return x;}
+    if display.w>0.5 {return x;}
     let uv=(vec2<f32>(q)+0.5)/vec2<f32>(textureDimensions(hdr));
-    return mix(x,textureSampleLevel(bloom_chain,sky_sampler,uv,0.).rgb/6.,0.04);
+    let bloomed=mix(x,textureSampleLevel(bloom_chain,sky_sampler,uv,0.).rgb/6.,0.04);
+    let luma_w=vec3<f32>(0.2126,0.7152,0.0722);
+    let c0=dot(textureSampleLevel(bloom_chain,sky_sampler,vec2<f32>(0.5,0.5),0.).rgb/6.,luma_w);
+    let c1=dot(textureSampleLevel(bloom_chain,sky_sampler,vec2<f32>(0.3,0.5),0.).rgb/6.,luma_w);
+    let c2=dot(textureSampleLevel(bloom_chain,sky_sampler,vec2<f32>(0.7,0.5),0.).rgb/6.,luma_w);
+    let c3=dot(textureSampleLevel(bloom_chain,sky_sampler,vec2<f32>(0.5,0.3),0.).rgb/6.,luma_w);
+    let c4=dot(textureSampleLevel(bloom_chain,sky_sampler,vec2<f32>(0.5,0.7),0.).rgb/6.,luma_w);
+    let scene_luma=max(c0*0.4+(c1+c2+c3+c4)*0.15,0.03);
+    let auto_ev=clamp(pow(0.26/scene_luma,0.16),0.82,1.34);
+    var out_col=bloomed*auto_ev;
+    let pre_luma=dot(out_col,luma_w);
+    let scotopic_w=(1.-smoothstep(0.002,0.045,pre_luma))*0.28;
+    if scotopic_w>0. {
+        let rod_signal=dot(out_col,vec3<f32>(0.06,0.52,0.42));
+        out_col=mix(out_col,vec3<f32>(0.68,0.88,1.28)*rod_signal,scotopic_w);
+    }
+    return out_col;
 }
 struct Out { @builtin(position) position:vec4<f32> }
 @vertex fn vs_main(@builtin(vertex_index) i:u32)->Out {
@@ -63,11 +81,38 @@ fn march_jitter(pixel:vec2<i32>)->f32 {
  let p=vec2<f32>(pixel);
  return fract(52.9829189*fract(dot(p,vec2<f32>(0.06711056,0.00583715))));
 }
+// True geometric volumetric shadow shafts (UE5 / Unity HDRP Volumetric Fog):
+// 8-step interleaved-gradient-jittered march against the 8192x8192 directional sun shadow map.
+fn volumetric_sun_transmittance(ray:vec3<f32>,dist:f32,pixel:vec2<i32>)->f32 {
+ if camera.sun.y<=0. {return 0.;}
+ let reach=min(dist,56.);
+ if reach<=1.5 {return 1.;}
+ let step=reach*0.125;
+ let jitter=march_jitter(pixel);
+ var lit=0.;
+ for(var i=0;i<8;i++) {
+  let t=(f32(i)+jitter)*step;
+  let sample_p=camera.eye.xyz+ray*t;
+  let sh=camera.shadow*vec4<f32>(sample_p,1.);
+  if sh.w>0. {
+   let sp=sh.xyz/sh.w;
+   let suv=sp.xy*vec2<f32>(0.5,-0.5)+0.5;
+   if all(suv>=vec2<f32>(0.))&&all(suv<=vec2<f32>(1.))&&sp.z>=0.&&sp.z<=1. {
+    lit+=textureSampleCompareLevel(shadow_map,shadow_sampler,suv,sp.z-0.0006);
+   } else {
+    lit+=1.;
+   }
+  } else {
+   lit+=1.;
+  }
+ }
+ return lit*0.125;
+}
 // World-space precipitation cells stop at the first scene surface.
 // Returns opacity of the precipitation layer; evaluated once per output pixel.
 const STREAK_GAIN:f32=1.5;
 fn precipitation_opacity(ray:vec3<f32>,distance:f32,pixel:vec2<i32>)->f32 {
- let reach=min(distance,36.);let step=reach/48.;var opacity=0.;
+ let reach=min(distance,36.);let step=reach/32.;var opacity=0.;
  let jitter=march_jitter(pixel);
  let drift=wind_displacement();let t=camera.atmosphere.x;
  // Rain space is linear in p: shear streaks along wind / terminal fall velocity.
@@ -80,8 +125,8 @@ fn precipitation_opacity(ray:vec3<f32>,distance:f32,pixel:vec2<i32>)->f32 {
  // Looking steeply up, streaks collapse into lines converging on the zenith; fade them there.
  let side=smoothstep(0.25,0.65,length(ray.xz));
  // World length of the ray inside one streak core (~0.1 cell wide).
- let streak_length=min(reach/48.,0.1/max(length(rain_dir.xz),1e-3))*STREAK_GAIN;
- for(var i=0;i<48;i++) {
+ let streak_length=min(reach/32.,0.1/max(length(rain_dir.xz),1e-3))*STREAK_GAIN;
+ for(var i=0;i<32;i++) {
   let d=(f32(i)+jitter)*step;
   if rain_on>0. && side>0. {
    // Closest approach of this step's segment to the streak column of the cell
@@ -115,14 +160,29 @@ fn atmosphere_colour(base:vec3<f32>,ray:vec3<f32>,distance:f32,pixel:vec2<i32>)-
   let b=(camera.atmosphere.y+camera.atmosphere.z-camera.eye.y)/ray.y;
   let start=max(min(a,b),0.);let end=min(max(a,b),min(distance,12000.));
   if end>start {
-   let step=(end-start)/32.;var transmission=1.;var scattered=vec3<f32>(0.);
-   for(var i=0;i<32;i++) {
+   let step=(end-start)/20.;var transmission=1.;var scattered=vec3<f32>(0.);
+   let cos_sun=max(dot(ray,camera.sun.xyz),0.);
+   let silver_lining=pow(cos_sun,8.)*1.35+pow(cos_sun,2.)*0.22;
+   for(var i=0;i<20;i++) {
     let p=camera.eye.xyz+ray*(start+(f32(i)+jitter)*step);
-    let density=cloud_density(p);let opacity=1.-exp(-density*step*0.035);
-    let shade=exp(-cloud_density(p+camera.sun.xyz*70.)*5.);
-    let light=mix(vec3<f32>(65.,80.,105.),vec3<f32>(740.,710.,660.),shade*max(camera.sun.y,0.));
-    scattered+=transmission*opacity*light;transmission*=1.-opacity;
-    if transmission<0.01 {break;}
+    let density=cloud_density(p);
+    if density>0.0005 {
+     let opacity=1.-exp(-density*step*0.035);
+     let optical_sun=cloud_density(p+camera.sun.xyz*70.)*5.;
+     let powder=1.-0.45*exp(-density*28.);
+     let shade=exp(-optical_sun)*(1.+silver_lining*powder);
+     var light=mix(vec3<f32>(65.,80.,105.),vec3<f32>(740.,710.,660.),shade*max(camera.sun.y,0.));
+     if camera.weather.z>0.5 {
+      let flash_t=camera.atmosphere.x*3.7;
+      let bolt=pow(max(sin(flash_t)*sin(flash_t*2.3+1.7),0.),16.)*(camera.weather.z-0.5)*2.;
+      if bolt>0.01 {
+       let cell_flash=smoothstep(0.3,0.9,weather_noise(p*0.0018+vec3<f32>(floor(flash_t),0.,0.)));
+       light+=vec3<f32>(420.,480.,680.)*bolt*cell_flash*exp(-density*12.);
+      }
+     }
+     scattered+=transmission*opacity*light;transmission*=1.-opacity;
+     if transmission<0.01 {break;}
+    }
    }
    result=result*transmission+scattered*camera.viewport.z;
   }
@@ -132,22 +192,62 @@ fn atmosphere_colour(base:vec3<f32>,ray:vec3<f32>,distance:f32,pixel:vec2<i32>)-
 fn pixel_colour(pixel:vec2<i32>)->vec3<f32> {
     let q=clamp(pixel,vec2<i32>(0),vec2<i32>(textureDimensions(hdr))-vec2<i32>(1));
     var x=max(textureLoad(hdr,q,0).rgb,vec3<f32>(0.));
-    if textureLoad(scene_depth,q,0)>=1. {
-        let h=camera.inverse_vp*vec4<f32>((vec2<f32>(q)+0.5)/camera.viewport.xy*vec2<f32>(2.,-2.)+vec2<f32>(-1.,1.),1.,1.);
+    let d=textureLoad(scene_depth,q,0);
+    let uv=(vec2<f32>(q)+0.5)/camera.viewport.xy*vec2<f32>(2.,-2.)+vec2<f32>(-1.,1.);
+    if d>=1. {
+        let h=camera.inverse_vp*vec4<f32>(uv,1.,1.);
         let direction=normalize(h.xyz/h.w-camera.eye.xyz);
         if camera.eye.w>0.5 {
-            let uv=vec2<f32>(atan2(direction.z,direction.x)/6.2831853+0.5,acos(clamp(direction.y,-1.,1.))/3.14159265);
-            x=textureSampleLevel(sky_panorama,sky_sampler,uv,0.).rgb*environment_intensity.x*camera.viewport.z;
+            let sky_uv=vec2<f32>(atan2(direction.z,direction.x)/6.2831853+0.5,acos(clamp(direction.y,-1.,1.))/3.14159265);
+            x=textureSampleLevel(sky_panorama,sky_sampler,sky_uv,0.).rgb*environment_intensity.x*camera.viewport.z;
         } else {x=daylight(direction,camera.sun.xyz)*camera.viewport.z;}
+    } else {
+        let hit=camera.inverse_vp*vec4<f32>(uv,d,1.);
+        let world_p=hit.xyz/hit.w;
+        let delta=world_p-camera.eye.xyz;
+        let dist=length(delta);
+        if dist>2.5 {
+            let ray=delta/dist;
+            let vol_vis=volumetric_sun_transmittance(ray,dist,q);
+            let cos_sun=clamp(dot(ray,camera.sun.xyz),0.,1.);
+            let low_sun=smoothstep(0.55,0.08,camera.sun.y)*smoothstep(-0.04,0.06,camera.sun.y);
+            if camera.sun.y>0.01 {
+                let shaft_len=clamp((min(dist,28.)-2.5)/25.5,0.,1.);
+                let shaft_phase=0.22+0.78*pow(cos_sun,2.5)+0.55*low_sun*pow(cos_sun,5.);
+                let shaft_radiance=camera.sun_colour.rgb*(camera.sun_colour.a*camera.viewport.z*0.00055);
+                x+=shaft_radiance*(vol_vis*shaft_len*shaft_phase*(1.+0.75*camera.weather.x));
+            }
+            if dist>14. {
+                let water_mist=1.+0.45*exp(-max(world_p.y-0.08,0.)*2.5)*smoothstep(105.,113.,world_p.z)*(1.-smoothstep(127.,135.,world_p.z))*smoothstep(0.,1.,1.-abs(world_p.x)/4.5);
+                let haze_density=0.0011*(1.+2.2*camera.weather.x)*exp(-max(world_p.y,0.)*0.04)*water_mist;
+                let extinction=(dist-14.)*haze_density*vec3<f32>(0.72,0.96,1.34);
+                let transmittance=clamp(exp(-extinction),vec3<f32>(0.66),vec3<f32>(1.));
+                var horizon_sky=vec3<f32>(0.);
+                let sample_dir=normalize(vec3<f32>(ray.x,max(ray.y,0.06),ray.z));
+                if camera.eye.w>0.5 {
+                    horizon_sky=textureSampleLevel(environment_specular,environment_sampler,sample_dir,2.5).rgb*environment_intensity.x*camera.viewport.z;
+                } else {
+                    horizon_sky=daylight(sample_dir,camera.sun.xyz)*camera.viewport.z;
+                }
+                let mie_forward=pow(cos_sun,4.)*max(camera.sun.y,0.)*(0.30+0.68*low_sun)*vol_vis;
+                let mie_back=pow(clamp(-dot(ray,camera.sun.xyz),0.,1.),3.)*max(camera.sun.y,0.)*0.06*mix(0.4,1.,vol_vis);
+                horizon_sky*=mix(0.68,1.14,vol_vis)*(1.+vec3<f32>(1.25,1.02,0.78)*mie_forward+vec3<f32>(0.88,0.94,1.08)*mie_back);
+                x=x*transmittance+horizon_sky*(1.-transmittance);
+            }
+        }
     }
     if camera.weather.x>0. {
-        let uv=(vec2<f32>(q)+0.5)/camera.viewport.xy*vec2<f32>(2.,-2.)+vec2<f32>(-1.,1.);
         let far=camera.inverse_vp*vec4<f32>(uv,1.,1.);
         let ray=normalize(far.xyz/far.w-camera.eye.xyz);
-        let d=textureLoad(scene_depth,q,0);
         let hit=camera.inverse_vp*vec4<f32>(uv,d,1.);
         let distance=select(length(hit.xyz/hit.w-camera.eye.xyz),12000.,d>=1.);
         x=atmosphere_colour(x,ray,distance,q);
+    }
+    if display.w<0.5 {
+        let aspect=camera.viewport.x/max(camera.viewport.y,1.);
+        let r2=dot(uv*vec2<f32>(aspect*0.5,0.5),uv*vec2<f32>(aspect*0.5,0.5));
+        let cos_theta2=1./(1.+r2*0.24);
+        x*=mix(1.,cos_theta2*cos_theta2,0.22);
     }
     return display_colour(with_bloom(x,q));
 }

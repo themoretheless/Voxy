@@ -1,0 +1,20 @@
+# command: cargo test --locked -p voxy_render --lib fiber_surface
+# cwd: /Users/themoretheless/Documents/Sources/voxy
+# utc: 2026-12-17T00:42:54Z
+# git head: 177ccf1e3677d6ef3459063570e1f359baba6a2e
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.15s
+     Running unittests src/lib.rs (target/debug/deps/voxy_render-a6c093ac0df634b6)
+
+running 7 tests
+test fiber_surface::hair_tests::marschner_azimuthal_and_melanin_absorption_follow_spectral_order ... ok
+test fiber_surface::hair_tests::dual_scattering_attenuation_decays_with_optical_depth ... ok
+test fiber_surface::tests::frame_admission_rejects_invalid_basis_and_density ... ok
+test fiber_surface::tests::exposure_refresh_and_chunk_split_preserve_local_streams ... ok
+test scene::fiber_surface_draw_tests::fibre_scatter_preserves_draw_streams_and_neighbouring_geometry ... ok
+test scene::fiber_surface_draw_tests::resident_exposure_refresh_changes_draw_vertex_alpha ... ok
+test scene::fiber_surface_draw_tests::fibre_director_scatter_tracks_pose_and_preserves_neighbours ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 489 filtered out; finished in 0.41s
+
+EXIT=0

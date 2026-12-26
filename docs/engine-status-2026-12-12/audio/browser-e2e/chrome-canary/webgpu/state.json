@@ -1,0 +1,204 @@
+{
+  "backend": "BrowserWebGpu",
+  "fixture": "browser-audio.vpak",
+  "ticks": 55,
+  "audio": {
+    "frames": 44000,
+    "peak": 0.26208174228668213,
+    "rms": 0.10210932019757621
+  },
+  "phaseAudio": {
+    "approach": {
+      "frames": 24000,
+      "energy": 246.27580390744913
+    },
+    "clear": {
+      "frames": 20000,
+      "energy": 671.2397639591314
+    }
+  },
+  "phases": {
+    "initial": {
+      "clockStarted": true,
+      "listenerPosition": [
+        0,
+        1,
+        6
+      ],
+      "peak": 0,
+      "reverb": {
+        "damping": 0.20000000298023224,
+        "preDelay": 0.009999999776482582,
+        "rt60Seconds": 0.3009275794029236,
+        "wet": 0.6000000238418579
+      },
+      "reverbWet": 0.6000000238418579,
+      "rms": 0,
+      "samples": 0,
+      "sources": [
+        {
+          "asset": "tone",
+          "basePitch": 1,
+          "dopplerPitch": 1,
+          "headShadow": 0,
+          "itd": 0,
+          "lowpassHz": 2400,
+          "occlusionGain": 0.5,
+          "pinnaCutoffHz": null,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": 0,
+          "pinnaNotchDepth": 0,
+          "pitch": 1,
+          "position": [
+            0,
+            1,
+            0
+          ],
+          "reverbSend": 1,
+          "spatial": true,
+          "time": 0
+        },
+        {
+          "asset": "tone",
+          "basePitch": 1,
+          "dopplerPitch": 1,
+          "headShadow": 0,
+          "itd": 0,
+          "lowpassHz": 8844.48828125,
+          "occlusionGain": 1,
+          "pinnaCutoffHz": 5000,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": 0,
+          "pinnaNotchDepth": 0.8999999761581421,
+          "pitch": 1,
+          "position": [
+            0,
+            1,
+            12
+          ],
+          "reverbSend": 1,
+          "spatial": true,
+          "time": 0
+        }
+      ]
+    },
+    "approach": {
+      "clockStarted": true,
+      "listenerPosition": [
+        0,
+        1,
+        4
+      ],
+      "peak": 0.15826107561588287,
+      "reverb": null,
+      "reverbWet": 0,
+      "rms": 0.07162922528366843,
+      "samples": 48000,
+      "sources": [
+        {
+          "asset": "tone",
+          "basePitch": 1,
+          "dopplerPitch": 1.0116617679595947,
+          "headShadow": 0,
+          "itd": 0,
+          "lowpassHz": 2400,
+          "occlusionGain": 0.5,
+          "pinnaCutoffHz": null,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": 0,
+          "pinnaNotchDepth": 0,
+          "pitch": 1.0116617679595947,
+          "position": [
+            0,
+            1,
+            0
+          ],
+          "reverbSend": 1,
+          "spatial": true,
+          "time": 0.005812500137835741
+        },
+        {
+          "asset": "tone",
+          "basePitch": 1,
+          "dopplerPitch": 0.9883381724357605,
+          "headShadow": 0,
+          "itd": 0,
+          "lowpassHz": 8216.568359375,
+          "occlusionGain": 1,
+          "pinnaCutoffHz": 5000,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": 0,
+          "pinnaNotchDepth": 0.8999999761581421,
+          "pitch": 0.9883381724357605,
+          "position": [
+            0,
+            1,
+            12
+          ],
+          "reverbSend": 1,
+          "spatial": true,
+          "time": 0.49416667222976685
+        }
+      ]
+    },
+    "clear": {
+      "clockStarted": true,
+      "listenerPosition": [
+        1.6666666269302368,
+        1,
+        4
+      ],
+      "peak": 0.26208174228668213,
+      "reverb": null,
+      "reverbWet": 0,
+      "rms": 0.10210932019757621,
+      "samples": 88000,
+      "sources": [
+        {
+          "asset": "tone",
+          "basePitch": 1,
+          "dopplerPitch": 0.9955146908760071,
+          "headShadow": 0.25133180618286133,
+          "itd": -0.0001988281583180651,
+          "lowpassHz": 9607.8603515625,
+          "occlusionGain": 1,
+          "pinnaCutoffHz": null,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": 0,
+          "pinnaNotchDepth": 0,
+          "pitch": 0.9955146908760071,
+          "position": [
+            0,
+            1,
+            0
+          ],
+          "reverbSend": 1,
+          "spatial": true,
+          "time": 0.42147916555404663
+        },
+        {
+          "asset": "tone",
+          "basePitch": 1,
+          "dopplerPitch": 0.997621476650238,
+          "headShadow": 0.13075876235961914,
+          "itd": -0.00010442591883474961,
+          "lowpassHz": 8171.83740234375,
+          "occlusionGain": 1,
+          "pinnaCutoffHz": 5315.2939453125,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": 0,
+          "pinnaNotchDepth": 0.8810823559761047,
+          "pitch": 0.997621476650238,
+          "position": [
+            0,
+            1,
+            12
+          ],
+          "reverbSend": 1,
+          "spatial": true,
+          "time": 0.4103125035762787
+        }
+      ]
+    }
+  }
+}

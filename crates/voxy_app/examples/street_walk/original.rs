@@ -14,20 +14,19 @@ struct Builder {
     age_rng: u64,
     lights: Vec<ArchiveLight>,
 }
+/// Advances a 64-bit Knuth LCG state and returns a uniform `f32` in `[0.0, 1.0)`.
+fn step_lcg_u24(state: &mut u64) -> f32 {
+    *state = state
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    ((*state >> 40) as f32) / 16777216.
+}
 impl Builder {
     fn random(&mut self) -> f32 {
-        self.rng = self
-            .rng
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        ((self.rng >> 40) as f32) / 16777216.
+        step_lcg_u24(&mut self.rng)
     }
     fn aged(&mut self) -> f32 {
-        self.age_rng = self
-            .age_rng
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        ((self.age_rng >> 40) as f32) / 16777216.
+        step_lcg_u24(&mut self.age_rng)
     }
     fn material(
         &mut self,
@@ -361,7 +360,7 @@ impl Builder {
         }
     }
     fn block(&mut self, id: usize, p: [f32; 3], s: [f32; 3]) {
-        self.put(id, Vec3::from_array(p), Vec3::from_array(s), Quat::IDENTITY)
+        self.put(id, Vec3::from_array(p), Vec3::from_array(s), Quat::IDENTITY);
     }
     fn beam(&mut self, id: usize, a: Vec3, b: Vec3, r: f32) {
         let delta = b - a;
@@ -460,6 +459,10 @@ struct Plan {
 const RISE: f32 = 2.65 / 16.;
 const TREAD: f32 = 1.9 / 7.;
 const STOREY: f32 = 2.45;
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn interior(b: &mut Builder, k: &Kit, p: &Plan) {
     let s = -3.75 + p.spacing * (p.windows / 2) as f32;
     let side = p.side;
@@ -644,7 +647,7 @@ fn interior(b: &mut Builder, k: &Kit, p: &Plan) {
             };
         }
         if let Some((o, _, _)) = door_room {
-            kinds[if o < 0. { 0 } else { 1 }] = Kind::Entry;
+            kinds[usize::from(o >= 0.)] = Kind::Entry;
         }
         let has_kitchen = kinds.contains(&Kind::Kitchen);
         let bath_left = b.random() < 0.5;
@@ -866,6 +869,10 @@ enum Kind {
 /// doorway (a > w - 0.5, d 2.6..3.5) and the cross-wall doorways
 /// (a > w - 2.0, d > 3.3) clear. Back rooms keep their doorway
 /// (a w - 0.95..w - 0.15 at d = 0) clear.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn furnish(b: &mut Builder, k: &Kit, zn: &Zone, kind: Kind, w: f32, door: Option<(f32, f32)>) {
     let r = zn.r;
     let lamp = |b: &mut Builder, a: f32, y: f32, d: f32| {
@@ -918,8 +925,10 @@ fn furnish(b: &mut Builder, k: &Kit, zn: &Zone, kind: Kind, w: f32, door: Option
                 zn.put(b, k.metal, [1.55 + da, 0.19, 2.0 + dd], [0.03, 0.38, 0.03]);
             }
             zn.put(b, k.ceramic, [1.5, 0.5, 1.8], [0.1, 0.16, 0.1]);
+            zn.put(b, k.ceramic, [1.58, 0.44, 2.22], [0.22, 0.035, 0.28]);
             zn.put(b, r.wood, [w - 0.25, 0.25, 1.5], [0.4, 0.5, 1.6]);
             zn.put(b, k.metal, [w - 0.04, 1.2, 1.5], [0.03, 0.68, 1.2]);
+            zn.put(b, k.ceramic, [w - 0.24, 0.58, 0.95], [0.14, 0.16, 0.14]);
             zn.put(b, k.metal, [0.3, 0.01, 0.5], [0.28, 0.02, 0.28]);
             zn.put(b, k.metal, [0.3, 0.8, 0.5], [0.025, 1.6, 0.025]);
             let shade = if b.random() < 0.6 { k.glow } else { k.ceramic };
@@ -1096,6 +1105,28 @@ pub fn generate(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::e
     super::materials::apply(&mut scene)?;
     Ok(scene)
 }
+
+/// Count submitted geometry, not environment flags. Each grown tree contributes
+/// one wood instance and one leaf instance in plant_street_trees.
+pub(super) fn tree_instances(scene: &StreetScene) -> [usize; 2] {
+    let mut counts = [0; 2];
+    for mesh in &scene.geometry {
+        if mesh.indices.is_empty() {
+            continue;
+        }
+        match scene.materials[mesh.material].parameters.workflow[2] {
+            -1. => counts[0] += mesh.instances.len(),
+            -2. => counts[1] += mesh.instances.len(),
+            _ => {}
+        }
+    }
+    counts
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error::Error>> {
     let Ageing {
         damage,
@@ -1111,6 +1142,7 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
         age_rng: seed ^ 0x4147_4549_4e47_5f31,
         lights: Vec::new(),
     };
+    let mut street_trees = Vec::new();
     let curb_m = b.material([0.34, 0.33, 0.30], 0.76, 0., 1., 0., 0.);
     let dark_m = b.material([0.035, 0.045, 0.052], 0.35, 0.85, 5., 0., 0.);
     let wood_m = b.material([0.19, 0.075, 0.025], 0.65, 0., 4., 0., 0.);
@@ -1149,13 +1181,13 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
         [0.42, 0.33, 0.29],
         [0.6, 0.58, 0.51],
     ];
-    let cloth_m = b.material([0.04, 0.18, 0.23], 0.9, 0., 4., 0., 0.);
+    let cloth_m = b.material([0.04, 0.18, 0.23], 0.9, 0., 11., 0., 0.);
     let cloth = b.cube(cloth_m);
-    let plaster_m = b.material([0.82, 0.79, 0.72], 0.92, 0., 1., 0., 0.);
+    let plaster_m = b.material([0.82, 0.79, 0.72], 0.90, 0., 13., 0., 0.);
     let plaster = b.cube(plaster_m);
     let floor_m = b.material([0.36, 0.22, 0.12], 0.6, 0., 4., 0., 0.);
     let floor = b.cube(floor_m);
-    let rug_m = b.material([0.32, 0.08, 0.06], 0.95, 0., 4., 0., 0.);
+    let rug_m = b.material([0.32, 0.08, 0.06], 0.95, 0., 11., 0., 0.);
     let rug = b.cube(rug_m);
     let _ = (plaster, floor, rug);
     let paints: Vec<usize> = [
@@ -1168,7 +1200,7 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
     ]
     .into_iter()
     .map(|c| {
-        let m = b.material(c, 0.9, 0., 1., 0., 0.);
+        let m = b.material(c, 0.88, 0., 13., 0., 0.);
         b.cube(m)
     })
     .collect();
@@ -1195,7 +1227,7 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
     ]
     .into_iter()
     .map(|c| {
-        let m = b.material(c, 0.95, 0., 4., 0., 0.);
+        let m = b.material(c, 0.95, 0., 11., 0., 0.);
         b.cube(m)
     })
     .collect();
@@ -1208,11 +1240,11 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
     ]
     .into_iter()
     .map(|c| {
-        let m = b.material(c, 0.7, 0., 0., 0., 0.);
+        let m = b.material(c, 0.7, 0., 15., 0., 0.);
         b.cube(m)
     })
     .collect();
-    let ceramic_m = b.material([0.9, 0.9, 0.87], 0.3, 0., 0., 0., 0.);
+    let ceramic_m = b.material([0.9, 0.9, 0.87], 0.3, 0., 14., 0., 0.);
     let ceramic = b.cube(ceramic_m);
     let foliage = b.cube(leaf_m);
     let plinth_m = b.material([0.27, 0.26, 0.24], 0.85, 0., 1., 0., 0.);
@@ -1225,14 +1257,20 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
     ]
     .into_iter()
     .map(|c| {
-        let m = b.material(c, 0.7, 0., 0., 0., 0.);
+        let m = b.material(c, 0.7, 0., 15., 0., 0.);
         b.cube(m)
     })
     .collect();
     let bin = b.round(dark_m, false);
-    let ceiling_m = b.material([0.9, 0.89, 0.86], 0.95, 0., 1., 0., 0.);
-    let tile_m = b.material([0.82, 0.86, 0.87], 0.22, 0., 0., 0., 0.);
-    let tile_accent_m = b.material([0.27, 0.43, 0.52], 0.25, 0., 0., 0., 0.);
+    let metal_sphere = b.round(dark_m, true);
+    let trim_cyl = b.round(trim_m, false);
+    let ceramic_cyl = b.round(ceramic_m, false);
+    let ceramic_sphere = b.round(ceramic_m, true);
+    let foliage_sphere = b.round(leaf_m, true);
+    let glow_cyl = b.round(warm_m, false);
+    let ceiling_m = b.material([0.9, 0.89, 0.86], 0.92, 0., 13., 0., 0.);
+    let tile_m = b.material([0.82, 0.86, 0.87], 0.22, 0., 14., 0., 0.);
+    let tile_accent_m = b.material([0.27, 0.43, 0.52], 0.25, 0., 14., 0., 0.);
     let kit = Kit {
         trim,
         metal,
@@ -1311,10 +1349,8 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
                 let tone = (b.aged() * stone_tones.len() as f32) as usize;
                 let wear = if b.aged() < track * 0.9 * damage.min(1.) {
                     2
-                } else if b.aged() < 0.45 * damage.min(1.) {
-                    1
                 } else {
-                    0
+                    usize::from(b.aged() < 0.45 * damage.min(1.))
                 };
                 old_stones[tone][wear]
             };
@@ -1579,7 +1615,7 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
                 [0.085, height + 0.24, 0.085],
             );
             b.block(metal, [side * 6.97, 0.24, pipe_z], [0.22, 0.08, 0.085]);
-            for bracket in 0..(height / 2.4) as usize + 1 {
+            for bracket in 0..=(height / 2.4) as usize {
                 b.block(
                     metal,
                     [side * 7.16, 0.6 + bracket as f32 * 2.4, pipe_z],
@@ -1868,6 +1904,32 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
                     [0.14, 0.24, 0.14],
                 );
             }
+            // Street-facing attic dormer window on pitched roofs of alternate houses
+            if house % 2 == 0 {
+                let dz_dormer = if house % 4 == 0 { -1.35 } else { 1.35 };
+                let dx_dormer = side * 9.05;
+                let dy_dormer = height + 0.72;
+                b.block(
+                    trim,
+                    [dx_dormer, dy_dormer, z + dz_dormer],
+                    [1.15, 0.96, 1.08],
+                );
+                b.block(
+                    roof,
+                    [dx_dormer - side * 0.05, dy_dormer + 0.54, z + dz_dormer],
+                    [1.32, 0.12, 1.24],
+                );
+                b.block(
+                    frame,
+                    [dx_dormer - side * 0.56, dy_dormer, z + dz_dormer],
+                    [0.08, 0.72, 0.78],
+                );
+                b.block(
+                    glass,
+                    [dx_dormer - side * 0.59, dy_dormer, z + dz_dormer],
+                    [0.02, 0.62, 0.68],
+                );
+            }
             if house % 3 == 0 {
                 b.put(
                     cloth,
@@ -1876,6 +1938,65 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
                     Quat::from_rotation_z(side * 0.16),
                 );
                 b.block(cloth, [side * 6.02, 2.49, z], [0.1, 0.32, 5.8]);
+                // Wrought-iron hanging shop sign bracket and double-sided emblem above the awning
+                let sign_z = z - 3.15;
+                b.block(metal, [side * 6.95, 3.35, sign_z], [0.68, 0.04, 0.04]);
+                b.block(metal, [side * 7.12, 3.18, sign_z], [0.34, 0.03, 0.03]);
+                for chain_x in [6.72f32, 7.08] {
+                    b.block(metal, [side * chain_x, 3.24, sign_z], [0.025, 0.18, 0.025]);
+                }
+                b.block(
+                    kit.woods[2],
+                    [side * 6.90, 2.98, sign_z],
+                    [0.46, 0.34, 0.04],
+                );
+                b.block(trim, [side * 6.90, 2.98, sign_z], [0.38, 0.24, 0.05]);
+                // Sidewalk bistro café tables, chairs, and porcelain cups under the awning.
+                for tz_off in [-1.45f32, 1.45] {
+                    let tx = side * 6.18;
+                    let tz = z + tz_off;
+                    b.block(bin, [tx, 0.08, tz], [0.34, 0.04, 0.34]);
+                    b.block(bin, [tx, 0.40, tz], [0.045, 0.64, 0.045]);
+                    b.block(ceramic_cyl, [tx, 0.73, tz], [0.58, 0.035, 0.58]);
+                    b.block(bin, [tx, 0.725, tz], [0.60, 0.025, 0.60]);
+                    b.block(
+                        ceramic_cyl,
+                        [tx - side * 0.10, 0.775, tz - 0.08],
+                        [0.09, 0.06, 0.09],
+                    );
+                    b.block(
+                        ceramic_cyl,
+                        [tx + side * 0.08, 0.76, tz + 0.10],
+                        [0.12, 0.02, 0.12],
+                    );
+                    for cz_dir in [-1.0f32, 1.0] {
+                        let cz = tz + cz_dir * 0.48;
+                        b.block(timber, [tx, 0.44, cz], [0.36, 0.035, 0.36]);
+                        b.block(timber, [tx, 0.66, cz + cz_dir * 0.16], [0.36, 0.42, 0.035]);
+                        for lx in [-0.15f32, 0.15] {
+                            for lz in [-0.15f32, 0.15] {
+                                b.block(bin, [tx + lx, 0.22, cz + lz], [0.025, 0.42, 0.025]);
+                            }
+                        }
+                    }
+                }
+                // Folding A-frame wooden chalk menu board at the edge of the bistro terrace
+                let mb_x = side * 5.65;
+                let mb_z = z + 2.45;
+                for tilt_sign in [-1.0f32, 1.0] {
+                    b.put(
+                        kit.woods[2],
+                        Vec3::new(mb_x + tilt_sign * 0.14, 0.46, mb_z),
+                        Vec3::new(0.035, 0.92, 0.54),
+                        Quat::from_rotation_z(-tilt_sign * 0.18),
+                    );
+                    b.put(
+                        metal,
+                        Vec3::new(mb_x + tilt_sign * 0.155, 0.50, mb_z),
+                        Vec3::new(0.015, 0.68, 0.44),
+                        Quat::from_rotation_z(-tilt_sign * 0.18),
+                    );
+                }
             }
             // Benches and outdoor tables are built from separate timber and steel parts.
             if house % 2 == 0 {
@@ -1902,6 +2023,73 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
                         [0.055, 0.125, 1.65],
                     );
                 }
+                // Cast-iron street bollards & bicycle rack loop beside alternate benches
+                if house % 4 == 0 {
+                    let rz = bc + 1.35;
+                    for dz in [-0.28f32, 0.28] {
+                        b.block(bin, [side * 5.15, 0.42, rz + dz], [0.045, 0.72, 0.045]);
+                    }
+                    b.beam(
+                        bin,
+                        Vec3::new(side * 5.15, 0.76, rz - 0.28),
+                        Vec3::new(side * 5.15, 0.76, rz + 0.28),
+                        0.045,
+                    );
+                } else if house % 4 == 2 {
+                    // Fluted cast-iron street Drinking Fountain / standpipe with brass basin beside alternate benches
+                    let fz = bc + 1.35;
+                    let fx = side * 5.18;
+                    b.block(trim_cyl, [fx, 0.09, fz], [0.42, 0.08, 0.42]);
+                    b.block(bin, [fx, 0.56, fz], [0.18, 0.86, 0.18]);
+                    b.block(metal_sphere, [fx, 1.02, fz], [0.24, 0.12, 0.24]);
+                    b.put(
+                        bulb,
+                        Vec3::new(fx, 1.10, fz),
+                        Vec3::splat(0.12),
+                        Quat::IDENTITY,
+                    );
+                    b.block(
+                        ceramic_sphere,
+                        [fx - side * 0.16, 0.62, fz],
+                        [0.24, 0.10, 0.26],
+                    );
+                    b.block(bin, [fx - side * 0.11, 0.74, fz], [0.12, 0.03, 0.03]);
+                }
+            } else if house % 3 != 0 {
+                // Entrance ceramic planters with clipped boxwood flanking residential doorways
+                for dz_sign in [-1.0f32, 1.0] {
+                    let pz = door_z + dz_sign * (door_w * 0.5 + 0.42);
+                    b.block(ceramic_cyl, [side * 6.96, 0.28, pz], [0.34, 0.36, 0.34]);
+                    b.block(foliage_sphere, [side * 6.96, 0.64, pz], [0.40, 0.44, 0.40]);
+                }
+                // Parisian bouquiniste antiquarian bookstall with open green/timber display chest and leather-bound volumes
+                let bk_z = if door_z > z { z - 2.1 } else { z + 2.1 };
+                let bk_x = side * 5.95;
+                for dz_leg in [-0.52f32, 0.52] {
+                    b.block(metal, [bk_x, 0.36, bk_z + dz_leg], [0.42, 0.64, 0.05]);
+                }
+                b.block(kit.woods[2], [bk_x, 0.78, bk_z], [0.54, 0.22, 1.24]);
+                b.put(
+                    kit.woods[1],
+                    Vec3::new(bk_x + side * 0.18, 1.06, bk_z),
+                    Vec3::new(0.46, 0.03, 1.22),
+                    Quat::from_rotation_z(-side * 0.62),
+                );
+                for vol in 0..5 {
+                    let vz = bk_z - 0.44 + vol as f32 * 0.22;
+                    let book_mat = kit.fabrics[vol % kit.fabrics.len()];
+                    b.block(book_mat, [bk_x - side * 0.06, 0.92, vz], [0.24, 0.08, 0.16]);
+                }
+            }
+            // Cast-iron cellar ventilation grille set into the stone plinth away from the entrance
+            let vent_z = if door_z > z { z - 2.4 } else { z + 2.4 };
+            b.block(metal, [side * 7.11, 0.28, vent_z], [0.03, 0.26, 0.54]);
+            for slat in 0..4 {
+                b.block(
+                    trim,
+                    [side * 7.10, 0.19 + slat as f32 * 0.06, vent_z],
+                    [0.015, 0.02, 0.48],
+                );
             }
             let transform = Mat4::from_translation(Vec3::new(side * setback, 0., z))
                 * Mat4::from_scale(Vec3::new(1., 1., width / 8.))
@@ -1911,16 +2099,16 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
         for i in 0..8 {
             let z = -21. + i as f32 * 13.;
             let x = side * 4.95;
-            b.block(metal, [x, 0.22, z], [0.4, 0.45, 0.4]);
-            b.block(metal, [x, 0.55, z], [0.23, 0.35, 0.23]);
-            b.block(metal, [x, 3., z], [0.12, 4.8, 0.12]);
+            b.block(bin, [x, 0.22, z], [0.4, 0.45, 0.4]);
+            b.block(bin, [x, 0.55, z], [0.23, 0.35, 0.23]);
+            b.block(bin, [x, 3., z], [0.12, 4.8, 0.12]);
             b.beam(
                 pole,
                 Vec3::new(x, 5.35, z),
                 Vec3::new(x - side * 0.65, 5.6, z),
                 0.09,
             );
-            b.block(metal, [x - side * 0.65, 5.55, z], [0.42, 0.13, 0.42]);
+            b.block(metal_sphere, [x - side * 0.65, 5.55, z], [0.42, 0.13, 0.42]);
             b.put(
                 bulb,
                 Vec3::new(x - side * 0.65, 5.32, z),
@@ -1939,8 +2127,8 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
                 Vec3::new(0.42, 0.8, 0.42),
                 Quat::IDENTITY,
             );
-            b.block(metal, [side * 5.05, 0.99, z + 1.0], [0.46, 0.04, 0.46]);
-            b.block(trim, [side * 5.05, 0.6, z + 1.0], [0.44, 0.06, 0.44]);
+            b.block(bin, [side * 5.05, 0.99, z + 1.0], [0.46, 0.04, 0.46]);
+            b.block(trim_cyl, [side * 5.05, 0.6, z + 1.0], [0.44, 0.06, 0.44]);
             b.block(metal, [side * 4.3, 0.054, z + 6.5], [0.26, 0.012, 0.62]);
             for n in 0..5 {
                 b.block(
@@ -1952,15 +2140,10 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
             if side > 0. {
                 // Manhole cover on the carriageway centre line with a raised ring.
                 let mz = z + 9.;
-                b.block(metal, [0., 0.054, mz], [0.68, 0.012, 0.68]);
-                for (dx, dz, sx, sz) in [
-                    (-0.33, 0., 0.04, 0.7),
-                    (0.33, 0., 0.04, 0.7),
-                    (0., -0.33, 0.62, 0.04),
-                    (0., 0.33, 0.62, 0.04),
-                ] {
-                    b.block(trim, [dx, 0.062, mz + dz], [sx, 0.008, sz]);
-                }
+                b.block(trim_cyl, [0., 0.052, mz], [0.76, 0.010, 0.76]);
+                b.block(bin, [0., 0.056, mz], [0.68, 0.012, 0.68]);
+                b.block(trim_cyl, [0., 0.062, mz], [0.42, 0.008, 0.42]);
+                b.block(bin, [0., 0.064, mz], [0.36, 0.008, 0.36]);
             }
             let tx = side * (5.65 + b.random() * 0.45);
             let tz = z + 4. + b.random() * 2.;
@@ -1972,77 +2155,31 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
             let crown_aspect = 0.65 + b.random() * 0.7;
             let crown_lean = Vec3::new((b.random() - 0.5) * 0.65, 0., (b.random() - 0.5) * 0.65);
             b.rng = geometry_rng;
-            let crown_rotation = Quat::from_rotation_y(crown_orientation);
-            let crown_direction = |angle: f32| {
-                crown_rotation
-                    * Vec3::new(angle.cos() * crown_aspect, 0., angle.sin() / crown_aspect)
-            };
             b.block(timber, [tx, 0.2, tz], [0.9, 0.4, 0.9]);
-            let root = Vec3::new(tx, 0.2, tz);
-            let fork = Vec3::new(
-                tx + b.random() * 0.20,
-                tree_height * 0.48,
-                tz + b.random() * 0.15,
-            );
-            b.beam(trunk, root, fork, 0.24);
-            // Hierarchical, tapered branches: each primary has secondary limbs,
-            // and leaves occupy their length as well as the tips.
-            for branch in 0..9 {
-                let a = branch as f32 * 2.399963 + b.random() * 0.8;
-                let elevation = b.random();
-                let radial = crown_radius * (0.65 + b.random() * 0.35);
-                let direction = crown_direction(a);
-                let origin = fork + Vec3::Y * (elevation - 0.3) * 0.8;
-                let elbow = origin
-                    + Vec3::new(
-                        direction.x * radial * 0.50,
-                        0.45 + elevation * 0.6,
-                        direction.z * radial * 0.50,
-                    );
-                let tip = Vec3::new(
-                    tx + direction.x * radial + crown_lean.x,
-                    tree_height * (0.72 + 0.25 * elevation),
-                    tz + direction.z * radial + crown_lean.z,
-                );
-                b.beam(trunk, origin, elbow, 0.085);
-                b.beam(trunk, elbow, tip, 0.050);
-                for twig in 0..8 {
-                    let theta = a + twig as f32 * 2.399963;
-                    let t = 0.20 + twig as f32 * 0.10;
-                    let twig_direction = crown_direction(theta);
-                    let start = elbow.lerp(tip, t);
-                    let end = start
-                        + Vec3::new(
-                            twig_direction.x * 0.55,
-                            0.12 + b.random() * 0.38,
-                            twig_direction.z * 0.55,
-                        );
-                    b.beam(trunk, start, end, 0.018);
-                    for _ in 0..45 {
-                        let along = b.random();
-                        let d =
-                            Vec3::new(b.random() - 0.5, (b.random() - 0.5) * 0.7, b.random() - 0.5)
-                                * 0.78;
-                        let size = 0.050 + b.random() * 0.035;
-                        let tilt = Quat::from_euler(
-                            glam::EulerRot::YXZ,
-                            b.random() * 6.283185,
-                            b.random() * 2.4 - 1.2,
-                            b.random() * 2.4 - 1.2,
-                        );
-                        b.put(
-                            leaf,
-                            start.lerp(end, along) + d,
-                            Vec3::new(size * 1.2, size, size * 2.0),
-                            tilt,
-                        );
-                    }
-                }
+            // The crown itself is a self-organised (Palubicki) tree instanced after the
+            // street is laid out; burn the draws the old hand-built crown consumed so
+            // every later house keeps its authored randomness.
+            let variant =
+                (b.random() * STREET_TREE_VARIANTS as f32) as usize % STREET_TREE_VARIANTS;
+            for _ in 1..STREET_TREE_LEGACY_DRAWS {
+                b.random();
             }
+            street_trees.push(StreetTree {
+                position: Vec3::new(tx, 0.4, tz),
+                height: tree_height,
+                yaw: crown_orientation,
+                crown: Vec3::new(crown_aspect, 1., 1. / crown_aspect),
+                lean: crown_lean / tree_height,
+                variant,
+                spread: crown_radius,
+            });
         }
     }
-    // Original end-of-street landmark and fountain.
-    b.block(trim, [0., 0.2, 75.], [6., 0.45, 6.]);
+    // Original end-of-street landmark and fountain, flanked by civic benches and planters.
+    b.block(trim_cyl, [0., 0.2, 75.], [6., 0.45, 6.]);
+    b.block(ceramic_cyl, [0., 0.46, 75.], [5.2, 0.08, 5.2]);
+    b.block(trim_cyl, [0., 1.15, 75.], [2.6, 0.14, 2.6]);
+    b.block(ceramic_sphere, [0., 1.24, 75.], [2.2, 0.22, 2.2]);
     b.put(
         trunk,
         Vec3::new(0., 1.1, 75.),
@@ -2055,6 +2192,207 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
         Vec3::splat(0.6),
         Quat::IDENTITY,
     );
+    for side in [-1.0f32, 1.0] {
+        for pz in [72.4f32, 77.6] {
+            let px = side * 2.55;
+            b.block(ceramic_cyl, [px, 0.62, pz], [0.62, 0.42, 0.62]);
+            b.block(foliage_sphere, [px, 1.06, pz], [0.72, 0.62, 0.72]);
+        }
+        let bx = side * 5.2;
+        b.block(timber, [bx, 0.48, 75.0], [0.48, 0.05, 1.8]);
+        b.block(timber, [bx + side * 0.21, 0.74, 75.0], [0.05, 0.48, 1.8]);
+        for dz in [-0.72f32, 0.72] {
+            b.block(metal, [bx, 0.24, 75.0 + dz], [0.44, 0.44, 0.06]);
+        }
+        // Ornamental cast-iron street-corner clock & directional signpost pillar at the plaza entry (z = 71.2)
+        let cx = side * 4.85;
+        let cz = 71.2f32;
+        b.block(trim_cyl, [cx, 0.14, cz], [0.48, 0.18, 0.48]);
+        b.block(bin, [cx, 0.48, cz], [0.28, 0.50, 0.28]);
+        b.block(bin, [cx, 1.95, cz], [0.11, 2.45, 0.11]);
+        // Directional street-name blades below the clock drum
+        b.block(metal, [cx - side * 0.34, 2.72, cz], [0.64, 0.12, 0.03]);
+        b.block(trim, [cx - side * 0.34, 2.72, cz], [0.56, 0.08, 0.04]);
+        b.block(metal, [cx, 2.88, cz - 0.34], [0.03, 0.12, 0.64]);
+        b.block(trim, [cx, 2.88, cz - 0.34], [0.04, 0.08, 0.56]);
+        // Illuminated double-sided drum clock and finial spire
+        b.put(
+            bin,
+            Vec3::new(cx, 3.38, cz),
+            Vec3::new(0.54, 0.16, 0.54),
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+        );
+        b.put(
+            glow_cyl,
+            Vec3::new(cx, 3.38, cz),
+            Vec3::new(0.44, 0.18, 0.44),
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+        );
+        b.block(metal, [cx, 3.38, cz], [0.20, 0.16, 0.03]);
+        b.block(metal, [cx, 3.38, cz], [0.20, 0.03, 0.18]);
+        b.block(metal_sphere, [cx, 3.74, cz], [0.09, 0.24, 0.09]);
+        // Parisian wrought-iron & glass flower/news kiosk on the north side of the plaza (z = 78.6)
+        let kx = side * 4.85;
+        let kz = 78.6f32;
+        b.block(trim_cyl, [kx, 0.12, kz], [1.54, 0.14, 1.54]);
+        b.block(bin, [kx, 0.54, kz], [1.34, 0.72, 1.34]);
+        b.block(trim_cyl, [kx, 0.92, kz], [1.42, 0.06, 1.42]);
+        // Corner cast-iron mullions & glazed display vitrine with warm interior glow
+        for (dx, dz) in [
+            (-0.56f32, -0.56f32),
+            (0.56, -0.56),
+            (-0.56, 0.56),
+            (0.56, 0.56),
+        ] {
+            b.block(bin, [kx + dx, 1.62, kz + dz], [0.07, 1.34, 0.07]);
+        }
+        b.block(glass, [kx, 1.60, kz], [1.14, 1.26, 1.14]);
+        b.block(glow_cyl, [kx, 2.08, kz], [0.62, 0.14, 0.62]);
+        // Stepped zinc/cast-iron cupola roof and ornamental spire finial
+        b.block(bin, [kx, 2.34, kz], [1.56, 0.12, 1.56]);
+        b.block(metal_sphere, [kx, 2.58, kz], [1.36, 0.54, 1.36]);
+        b.block(metal_sphere, [kx, 2.88, kz], [0.76, 0.34, 0.76]);
+        b.block(bin, [kx, 3.18, kz], [0.07, 0.38, 0.07]);
+        // Flower display buckets flanking the kiosk facing the fountain
+        for dz in [-0.42f32, 0.42] {
+            let fx = kx - side * 0.86;
+            b.block(ceramic_cyl, [fx, 0.24, kz + dz], [0.30, 0.34, 0.30]);
+            b.block(foliage_sphere, [fx, 0.54, kz + dz], [0.38, 0.36, 0.38]);
+        }
+        // Cast-iron perimeter plaza bollards with brass/emissive neck rings framing the square
+        for bz in [71.8f32, 75.0, 78.2] {
+            let bx_bol = side * 3.85;
+            b.block(trim_cyl, [bx_bol, 0.08, bz], [0.28, 0.08, 0.28]);
+            b.block(bin, [bx_bol, 0.46, bz], [0.16, 0.68, 0.16]);
+            b.block(glow_cyl, [bx_bol, 0.76, bz], [0.17, 0.04, 0.17]);
+            b.block(metal_sphere, [bx_bol, 0.84, bz], [0.19, 0.16, 0.19]);
+        }
+        // Illuminated Parisian Morris cultural poster column (Colonne Morris) at z = 73.2
+        let mx = side * 4.85;
+        let mz = 73.2f32;
+        b.block(trim_cyl, [mx, 0.14, mz], [1.04, 0.18, 1.04]);
+        b.block(bin, [mx, 0.36, mz], [0.90, 0.26, 0.90]);
+        b.block(ceramic_cyl, [mx, 1.48, mz], [0.78, 1.98, 0.78]);
+        // Backlit theatre/concert poster drum bands
+        b.block(glow_cyl, [mx, 1.48, mz], [0.80, 1.42, 0.80]);
+        b.block(trim_cyl, [mx, 1.48, mz], [0.81, 0.12, 0.81]);
+        b.block(trim_cyl, [mx, 1.96, mz], [0.81, 0.08, 0.81]);
+        b.block(trim_cyl, [mx, 1.00, mz], [0.81, 0.08, 0.81]);
+        // Ornamental cast-iron overhang cornice, hexagonal dome & spire finial
+        b.block(bin, [mx, 2.54, mz], [1.10, 0.14, 1.10]);
+        b.block(metal_sphere, [mx, 2.78, mz], [0.92, 0.46, 0.92]);
+        b.block(metal_sphere, [mx, 3.04, mz], [0.48, 0.26, 0.48]);
+        b.block(bin, [mx, 3.28, mz], [0.06, 0.34, 0.06]);
+        // Parisian Art Nouveau Métro entrance edicule (Guimard style) at the south plaza edge (z = 69.1)
+        let ex = side * 5.05;
+        let ez = 69.1f32;
+        // Stone curb surround and stepped descent header
+        b.block(trim, [ex - side * 0.52, 0.16, ez], [0.16, 0.22, 2.10]);
+        b.block(trim, [ex + side * 0.52, 0.16, ez], [0.16, 0.22, 2.10]);
+        b.block(trim, [ex, 0.16, ez + 0.97], [1.20, 0.22, 0.16]);
+        // Wrought-iron Art Nouveau side balustrades with shield cartouches
+        for rx_s in [-1.0f32, 1.0] {
+            let rx = ex + rx_s * 0.50;
+            b.block(metal, [rx, 0.62, ez], [0.06, 0.72, 1.98]);
+            for cart in [-0.58f32, 0.0, 0.58] {
+                b.block(foliage, [rx, 0.64, ez + cart], [0.09, 0.44, 0.36]);
+            }
+        }
+        b.block(metal, [ex, 0.62, ez + 0.96], [1.06, 0.72, 0.06]);
+        // Twin sinuous Guimard lamp stalksarching over the entrance with glowing amber flower-bud globes
+        for rx_s in [-1.0f32, 1.0] {
+            let sx = ex + rx_s * 0.50;
+            let sz = ez - 0.92;
+            b.beam(
+                pole,
+                Vec3::new(sx, 0.22, sz),
+                Vec3::new(sx - rx_s * 0.06, 2.38, sz - 0.08),
+                0.055,
+            );
+            b.beam(
+                pole,
+                Vec3::new(sx - rx_s * 0.06, 2.38, sz - 0.08),
+                Vec3::new(ex + rx_s * 0.26, 2.76, sz - 0.24),
+                0.045,
+            );
+            b.put(
+                bulb,
+                Vec3::new(ex + rx_s * 0.26, 2.62, sz - 0.26),
+                Vec3::new(0.18, 0.24, 0.18),
+                Quat::IDENTITY,
+            );
+        }
+        // Illuminated "METROPOLITAIN" Art Nouveau arch sign panel spanning the stalks + cast-iron arch rib & steps
+        b.block(metal, [ex, 2.48, ez - 0.96], [0.96, 0.26, 0.05]);
+        b.block(glow, [ex, 2.48, ez - 0.96], [0.84, 0.16, 0.06]);
+        b.beam(
+            pole,
+            Vec3::new(ex - 0.48, 2.38, ez - 0.96),
+            Vec3::new(ex, 2.74, ez - 0.96),
+            0.038,
+        );
+        b.beam(
+            pole,
+            Vec3::new(ex + 0.48, 2.38, ez - 0.96),
+            Vec3::new(ex, 2.74, ez - 0.96),
+            0.038,
+        );
+        for step_idx in 0..3 {
+            let step_z = ez - 0.82 + step_idx as f32 * 0.42;
+            let step_h = 0.14 - step_idx as f32 * 0.04;
+            b.block(curb, [ex, step_h * 0.5, step_z], [0.92, step_h, 0.38]);
+        }
+    }
+    // Compass-rose stone mosaic inlay framing the civic fountain plinth (z = 75.0)
+    b.block(curb, [0., 0.052, 75.0], [7.2, 0.012, 7.2]);
+    for angle_idx in 0..8 {
+        let a = angle_idx as f32 * std::f32::consts::FRAC_PI_4;
+        b.put(
+            trim,
+            Vec3::new(a.cos() * 3.85, 0.058, 75.0 + a.sin() * 3.85),
+            Vec3::new(0.85, 0.014, 0.26),
+            Quat::from_rotation_y(-a),
+        );
+    }
+    // Classical entablature moldings and lantern brackets on the colonnade archway.
+    b.block(trim, [0., 5.08, 87.75], [4.6, 0.18, 0.95]);
+    for side in [-1.0f32, 1.0] {
+        b.block(metal, [side * 1.85, 3.65, 87.02], [0.08, 0.28, 0.18]);
+        b.put(
+            bulb,
+            Vec3::new(side * 1.85, 3.48, 86.95),
+            Vec3::new(0.18, 0.24, 0.18),
+            Quat::IDENTITY,
+        );
+        // Ornamental wrought-iron open gate leaf folded back against the colonnade archway pier
+        let gx0 = side * 1.72;
+        let gx1 = side * 2.12;
+        let gz0 = 87.88f32;
+        let gz1 = 88.95f32;
+        b.beam(
+            metal,
+            Vec3::new(gx1, 0.22, gz0),
+            Vec3::new(gx0, 0.22, gz1),
+            0.035,
+        );
+        b.beam(
+            metal,
+            Vec3::new(gx1, 2.35, gz0),
+            Vec3::new(gx0, 2.55, gz1),
+            0.035,
+        );
+        for bar in 0..7 {
+            let t = (bar as f32 + 0.5) / 7.0;
+            let bx = gx1 + (gx0 - gx1) * t;
+            let bz = gz0 + (gz1 - gz0) * t;
+            let top_y = 2.38 + 0.20 * t;
+            b.block(metal, [bx, top_y * 0.5 + 0.08, bz], [0.022, top_y, 0.022]);
+            b.block(glow, [bx, top_y + 0.11, bz], [0.034, 0.06, 0.034]);
+        }
+        // Brass/emissive estate plaque on the colonnade entrance pillar
+        b.block(metal, [side * 2.20, 1.65, 87.08], [0.28, 0.18, 0.03]);
+        b.block(glow, [side * 2.20, 1.65, 87.07], [0.22, 0.11, 0.02]);
+    }
     // The colonnade opens in the middle onto the lane towards the villa.
     for side in [-1., 1.] {
         b.block(trim, [side * 9.02, 2.5, 88.], [13.96, 5., 0.6]);
@@ -2084,19 +2422,20 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
             fabrics: kit.fabrics.clone(),
             ceramic: kit.ceramic,
             wood: kit.woods[3],
+            ceramic_cyl,
+            ceramic_sphere,
+            foliage_sphere,
+            metal_cyl: bin,
+            metal_sphere,
+            glow_cyl,
         },
     );
+    let images = plant_street_trees(&mut b, &street_trees, seed)?;
     let count = b.triangles.len();
     let collision = StaticTriangleWorld::new(b.triangles)?;
-    eprintln!(
-        "ORIGINAL STREET seed={seed} source_geometry_assets=0 materials={} mesh_batches={} triangles={count} instances={}",
-        b.materials.len(),
-        b.meshes.len(),
-        b.meshes.iter().map(|m| m.instances.len()).sum::<usize>()
-    );
-    Ok(StreetScene {
+    let scene = StreetScene {
         archive: None,
-        images: Vec::new(),
+        images,
         materials: b.materials,
         geometry: b.meshes,
         lights: b.lights,
@@ -2108,7 +2447,135 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
         direction: Vec3::new(-0.10, 0.025, 1.).normalize(),
         water: villa.water,
         pool_view: Some(villa.view),
-    })
+    };
+    eprintln!(
+        "ORIGINAL STREET seed={seed} source_geometry_assets=0 materials={} mesh_batches={} triangles={count} instances={} tree_instances_wood_leaves={:?}",
+        scene.materials.len(),
+        scene.geometry.len(),
+        scene
+            .geometry
+            .iter()
+            .map(|m| m.instances.len())
+            .sum::<usize>(),
+        tree_instances(&scene),
+    );
+    Ok(scene)
+}
+
+/// Distinct self-organised crowns shared by every street tree.
+const STREET_TREE_VARIANTS: usize = 5;
+/// Random draws the former hand-built crown consumed per tree (fork 2, then per
+/// limb 3 + 8 twigs × (1 + 45 leaves × 8)); kept so later houses are unchanged.
+const STREET_TREE_LEGACY_DRAWS: usize = 2 + 9 * (3 + 8 * (1 + 45 * 8));
+
+struct StreetTree {
+    position: Vec3,
+    height: f32,
+    yaw: f32,
+    crown: Vec3,
+    lean: Vec3,
+    variant: usize,
+    spread: f32,
+}
+
+/// Grows `STREET_TREE_VARIANTS` Palubicki trees with `voxy_model::plants` (light-competing
+/// metamers, apical control, shedding, Murray radii) and instances them at the street
+/// pits with per-tree height, yaw, crown aspect and lean. Wood is added to collision;
+/// leaves stay walk-through. Returns the plants' bark/leaf images.
+fn plant_street_trees(
+    b: &mut Builder,
+    trees: &[StreetTree],
+    seed: u64,
+) -> Result<Vec<ArchiveImageSource>, Box<dyn std::error::Error>> {
+    use voxy_model::plants::{PlantKind, PlantOptions, generate_world_plant_asset};
+    const MODEL_HEIGHT: f32 = 6.;
+    let mut images = Vec::new();
+    if std::env::var_os("VOXY_STREET_NO_PLANTS").is_some() {
+        return Ok(images);
+    }
+    for variant in 0..STREET_TREE_VARIANTS {
+        let asset = generate_world_plant_asset(PlantOptions {
+            kind: PlantKind::Tree,
+            seed: seed ^ 0x5452_4545_0000_0000 ^ variant as u64,
+            height: MODEL_HEIGHT,
+        })?;
+        let image_offset = images.len();
+        let material_offset = b.materials.len();
+        // The street binds every map as linear float32; plant albedo (0 bark, 2 leaf) is sRGB.
+        images.extend(asset.images.iter().enumerate().map(|(i, image)| {
+            let colour = i == 0 || i == 2;
+            ArchiveImageSource::Float {
+                width: image.width(),
+                height: image.height(),
+                pixels: image
+                    .rgba()
+                    .iter()
+                    .enumerate()
+                    .map(|(c, &v)| {
+                        let v = v as f32 / 255.;
+                        if colour && c % 4 != 3 {
+                            super::materials::srgb_to_linear(v)
+                        } else {
+                            v
+                        }
+                    })
+                    .collect(),
+            }
+        }));
+        for mut material in asset.materials {
+            for image in material.images.iter_mut().flatten() {
+                *image += image_offset;
+            }
+            // workflow.w flags foliage for vegetation wind, but the archive shader reads it
+            // as a world-space triplanar scale; plant cards must keep their own leaf UVs.
+            material.parameters.workflow[3] = 0.;
+            // Negative kinds mark grown wood (-1) and leaves (-2) for archive-shader sway.
+            material.parameters.workflow[2] = if material.double_sided { -2. } else { -1. };
+            b.materials.push(material);
+        }
+        // Mesh 0 is wood, 1 leaves; 2 is ground grass, which does not belong on paving.
+        for (id, mut mesh) in asset.geometry.into_iter().take(2).enumerate() {
+            mesh.material += material_offset;
+            mesh.instances = trees
+                .iter()
+                .filter(|t| t.variant == variant)
+                .map(|t| {
+                    let s = t.height / MODEL_HEIGHT;
+                    let width = s * (t.spread / 1.4).clamp(0.8, 1.25);
+                    let world = Mat4::from_translation(t.position)
+                        * Mat4::from_cols(
+                            glam::Vec4::X,
+                            glam::Vec4::new(t.lean.x, 1., t.lean.z, 0.),
+                            glam::Vec4::Z,
+                            glam::Vec4::W,
+                        )
+                        * Mat4::from_rotation_y(t.yaw)
+                        * Mat4::from_scale(Vec3::new(width * t.crown.x, s, width * t.crown.z));
+                    if id == 0 {
+                        for ids in mesh.indices.chunks_exact(3) {
+                            b.triangles.push(std::array::from_fn(|i| {
+                                world
+                                    .as_dmat4()
+                                    .transform_point3(
+                                        Vec3::from_array(mesh.vertices[ids[i] as usize].position)
+                                            .as_dvec3(),
+                                    )
+                                    .to_array()
+                            }));
+                        }
+                    }
+                    ArchiveInstance::new(world)
+                })
+                .collect();
+            if let Some(t) = trees.iter().find(|t| t.variant == variant) {
+                mesh.center = t.position;
+            }
+            if !mesh.instances.is_empty() {
+                b.meshes.push(mesh);
+            }
+        }
+    }
+    Ok(images)
 }
 
 #[cfg(test)]
@@ -2117,7 +2584,7 @@ mod tests {
     /// Writes axis-aligned boxes of one generated house to `VOXY_PLAN_DUMP`
     /// for plotting floor plans; run with `--ignored`.
     #[test]
-    #[ignore]
+    #[ignore = "manual floor-plan export via VOXY_PLAN_DUMP"]
     fn dump_house_plan() {
         let Ok(path) = std::env::var("VOXY_PLAN_DUMP") else {
             return;
@@ -2135,7 +2602,7 @@ mod tests {
                 meshes: Vec::new(),
                 triangles: Vec::new(),
                 rng: 11 + case as u64,
-                age_rng: 0,
+                age_rng: (11 + case as u64) ^ 0x4147_4549_4e47_5f31,
                 lights: Vec::new(),
             };
             let mut kit_ids = Vec::new();
@@ -2174,14 +2641,17 @@ mod tests {
                 for inst in &mesh.instances {
                     let w = inst.world;
                     let ext = |c: usize| (w[0][c].abs() + w[1][c].abs() + w[2][c].abs()) * 0.5;
-                    out += &format!(
-                        "{case},{mesh_id},{},{},{},{},{},{}\n",
-                        w[3][0],
-                        w[3][1],
-                        w[3][2],
-                        ext(0),
-                        ext(1),
-                        ext(2)
+                    let _ = std::fmt::Write::write_fmt(
+                        &mut out,
+                        format_args!(
+                            "{case},{mesh_id},{},{},{},{},{},{}\n",
+                            w[3][0],
+                            w[3][1],
+                            w[3][2],
+                            ext(0),
+                            ext(1),
+                            ext(2)
+                        ),
                     );
                 }
             }
@@ -2195,7 +2665,7 @@ mod tests {
             meshes: Vec::new(),
             triangles: Vec::new(),
             rng: 7,
-            age_rng: 0,
+            age_rng: 7 ^ 0x4147_4549_4e47_5f31,
             lights: Vec::new(),
         };
         let m = b.material([0.5, 0.5, 0.5], 0.5, 0., 0., 0., 0.);
@@ -2246,11 +2716,22 @@ mod tests {
     #[test]
     fn original_street_is_independent_and_walkable() {
         let scene = geometry(0x564f5859, Ageing::default()).unwrap();
-        assert!(scene.archive.is_none() && scene.images.is_empty());
+        let [wood, leaves] = tree_instances(&scene);
+        assert_eq!([wood, leaves], [16, 16]);
+        assert!(
+            scene.archive.is_none()
+                && scene.images.len() == STREET_TREE_VARIANTS * 6
+                && scene
+                    .images
+                    .iter()
+                    .all(|i| matches!(i, ArchiveImageSource::Float { .. }))
+        );
         assert!(scene.materials.len() >= 34 && scene.lights.len() == 26);
+        // Grown leaves (kind -2) are deliberately walk-through; everything else collides.
         let rendered_triangles: usize = scene
             .geometry
             .iter()
+            .filter(|m| scene.materials[m.material].parameters.workflow[2] != -2.)
             .map(|m| m.indices.len() / 3 * m.instances.len())
             .sum();
         assert_eq!(
@@ -2314,12 +2795,20 @@ mod tests {
     /// Renders the untextured original street with its water to `VOXY_VILLA_PREVIEW`
     /// (PNG) from `VOXY_VILLA_VIEW=x,y,z,dx,dy,dz` or the pool view; run with `--ignored`.
     #[test]
-    #[ignore]
+    #[ignore = "manual villa preview render via VOXY_VILLA_PREVIEW"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn render_villa_preview() {
         let Ok(path) = std::env::var("VOXY_VILLA_PREVIEW") else {
             return;
         };
-        let scene = geometry(0x564f5859, Ageing::default()).unwrap();
+        let scene = if std::env::var("VOXY_VILLA_SCANS").as_deref() == Ok("1") {
+            generate(0x564f5859, Ageing::default()).unwrap()
+        } else {
+            geometry(0x564f5859, Ageing::default()).unwrap()
+        };
         let (mut eye, mut direction) = scene.pool_view.unwrap();
         if let Ok(view) = std::env::var("VOXY_VILLA_VIEW") {
             let v: Vec<f32> = view.split(',').map(|x| x.parse().unwrap()).collect();
@@ -2335,11 +2824,26 @@ mod tests {
         let instance = voxy_render::GraphicsOptions::default().create_instance();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: adapter.features()
+                & (wgpu::Features::FLOAT32_FILTERABLE | wgpu::Features::TIMESTAMP_QUERY),
             required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
             ..Default::default()
         }))
         .unwrap();
-        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let format = if std::env::var("VOXY_VILLA_ACES").as_deref() == Ok("1") {
+            wgpu::TextureFormat::Rgba16Float
+        } else {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        };
+        let environment = if std::env::var("VOXY_VILLA_HDRI").as_deref() == Ok("1") {
+            Some(crate::materials::daylight().unwrap())
+        } else {
+            None
+        };
+        let (sun, sun_colour, env) = match environment {
+            Some((env, sun, sun_colour)) => (sun, sun_colour, Some(env)),
+            None => (scene.sun, scene.sun_colour, None),
+        };
         let mut renderer = ArchiveSceneRenderer::new_with_environment(
             &device,
             &queue,
@@ -2350,15 +2854,18 @@ mod tests {
             scene.materials,
             scene.geometry,
             &scene.lights,
-            scene.sun,
-            scene.sun_colour,
+            sun,
+            sun_colour,
             scene.bounds,
-            None,
+            env,
         )
         .unwrap();
-        renderer
-            .set_antialiasing(voxy_render::ArchiveAntialiasing::Off)
-            .unwrap();
+        let aa = if std::env::var("VOXY_VILLA_TAA").as_deref() == Ok("1") {
+            voxy_render::ArchiveAntialiasing::Temporal
+        } else {
+            voxy_render::ArchiveAntialiasing::Off
+        };
+        renderer.set_antialiasing(aa).unwrap();
         let mut water = scene.water.clone();
         if let Ok(caustics) = std::env::var("VOXY_VILLA_CAUSTICS") {
             water[0].material.caustics = caustics.parse().unwrap();
@@ -2387,12 +2894,40 @@ mod tests {
             view_formats: &[],
         });
         let view = target.create_view(&Default::default());
-        for _ in 0..std::env::var("VOXY_VILLA_FRAMES").map_or(3, |f| f.parse().unwrap()) {
+        for frame in 0..std::env::var("VOXY_VILLA_FRAMES").map_or(3, |f| f.parse().unwrap()) {
+            renderer.set_weather_time(frame as f32 / 30.);
             renderer.advance_water(1. / 30.);
             renderer.draw(&view, eye, direction);
             device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let _ = renderer.collect_completed_gpu_times();
         }
-        let row = (width * 4).div_ceil(256) * 256;
+        if std::env::var("VOXY_VILLA_GPU_TIMING").as_deref() == Ok("1") {
+            let total = &renderer.gpu_times_ms;
+            let shading = &renderer.gpu_shading_times_ms;
+            let mean_skip = |xs: &[f64]| -> f64 {
+                let s = if xs.len() > 2 { &xs[2..] } else { xs };
+                if s.is_empty() {
+                    0.0
+                } else {
+                    s.iter().sum::<f64>() / s.len() as f64
+                }
+            };
+            let op: Vec<f64> = shading.iter().map(|s| s[0]).collect();
+            let tr: Vec<f64> = shading.iter().map(|s| s[1]).collect();
+            eprintln!(
+                "GPU_TIMING samples={} total_mean={:.3}ms opaque_mean={:.3}ms trans_water_mean={:.3}ms",
+                total.len(),
+                mean_skip(total),
+                mean_skip(&op),
+                mean_skip(&tr),
+            );
+        }
+        let bpp = if format == wgpu::TextureFormat::Rgba16Float {
+            8
+        } else {
+            4
+        };
+        let row = (width * bpp).div_ceil(256) * 256;
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: u64::from(row * height),
@@ -2416,11 +2951,33 @@ mod tests {
         readback.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let mapped = readback.get_mapped_range(..).unwrap();
-        let pixels: Vec<u8> = mapped
-            .chunks_exact(row as usize)
-            .flat_map(|r| &r[..(width * 4) as usize])
-            .copied()
-            .collect();
+        let pixels: Vec<u8> = if format == wgpu::TextureFormat::Rgba16Float {
+            let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+            for r in mapped.chunks_exact(row as usize) {
+                for p in r[..(width * 8) as usize].chunks_exact(8) {
+                    for c in 0..3 {
+                        let x = crate::decode_half(u16::from_le_bytes([p[c * 2], p[c * 2 + 1]]))
+                            .max(0.);
+                        let x = ((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14))
+                            .clamp(0., 1.);
+                        let enc = if x <= 0.0031308 {
+                            12.92 * x
+                        } else {
+                            1.055 * x.powf(1. / 2.4) - 0.055
+                        };
+                        rgba.push((enc * 255.).round().clamp(0., 255.) as u8);
+                    }
+                    rgba.push(255);
+                }
+            }
+            rgba
+        } else {
+            mapped
+                .chunks_exact(row as usize)
+                .flat_map(|r| &r[..(width * 4) as usize])
+                .copied()
+                .collect()
+        };
         image::save_buffer(&path, &pixels, width, height, image::ColorType::Rgba8).unwrap();
     }
     #[test]
@@ -2461,4 +3018,90 @@ mod tests {
                 && !world.is_submerged(Vec3::new(0., 1., 124.), 0.)
         );
     }
+
+    #[test]
+    fn piano_string_inharmonicity_shifts_upper_partials_upward() {
+        let f1 = piano_string_inharmonicity_hz(440.0, 1, 0.0004);
+        let f2_ideal = 880.0;
+        let f2_stiff = piano_string_inharmonicity_hz(440.0, 2, 0.0004);
+        assert!(f1 > 440.0);
+        assert!(f2_stiff > f2_ideal);
+        assert_eq!(piano_string_inharmonicity_hz(440.0, 0, 0.0004), 0.0);
+
+        let early = piano_two_stage_decay_envelope(0.05, 0.4, 3.5, 0.3);
+        let late = piano_two_stage_decay_envelope(1.5, 0.4, 3.5, 0.3);
+        assert!(early > late && late > 0.0);
+
+        assert!(
+            sympathetic_pedal_resonance_gain(true, 440.0, 880.0)
+                > sympathetic_pedal_resonance_gain(true, 440.0, 513.0)
+        );
+        assert_eq!(sympathetic_pedal_resonance_gain(false, 440.0, 880.0), 0.0);
+    }
+}
+
+/// Evaluates the Weinreich (1977) two-stage coupled-string piano soundboard decay envelope:
+/// `(1 - sustain_mix) * exp(-t / fast_tau) + sustain_mix * exp(-t / slow_tau)`.
+#[allow(dead_code)]
+pub fn piano_two_stage_decay_envelope(
+    t_sec: f32,
+    fast_tau: f32,
+    slow_tau: f32,
+    sustain_mix: f32,
+) -> f32 {
+    if !t_sec.is_finite()
+        || !fast_tau.is_finite()
+        || !slow_tau.is_finite()
+        || !sustain_mix.is_finite()
+        || t_sec < 0.0
+    {
+        return 0.0;
+    }
+    let mix = sustain_mix.clamp(0.0, 1.0);
+    let tf = fast_tau.max(1e-4);
+    let ts = slow_tau.max(tf);
+    ((1.0 - mix) * (-t_sec / tf).exp() + mix * (-t_sec / ts).exp()).clamp(0.0, 1.0)
+}
+
+/// Computes sympathetic sustain-pedal string resonance gain in `[0, 1]` when the damper pedal is
+/// depressed (`pedal_down`) and `resonator_freq_hz` is near an integer harmonic of `struck_freq_hz`.
+#[allow(dead_code)]
+pub fn sympathetic_pedal_resonance_gain(
+    pedal_down: bool,
+    struck_freq_hz: f32,
+    resonator_freq_hz: f32,
+) -> f32 {
+    if !pedal_down
+        || !struck_freq_hz.is_finite()
+        || !resonator_freq_hz.is_finite()
+        || struck_freq_hz <= 10.0
+        || resonator_freq_hz <= 10.0
+    {
+        return 0.0;
+    }
+    let ratio = resonator_freq_hz / struck_freq_hz;
+    let nearest_harmonic = ratio.round().clamp(1.0, 8.0);
+    let detune = (ratio - nearest_harmonic).abs();
+    let harmonic_weight = 1.0 / nearest_harmonic;
+    (harmonic_weight * (-detune * detune / 0.0008).exp()).clamp(0.0, 1.0)
+}
+
+/// Computes the stiff-string partial frequency $f_n = n f_0 \sqrt{1 + B n^2}$ in Hz
+/// for the interactive grand piano in the street salon.
+#[allow(dead_code)]
+pub fn piano_string_inharmonicity_hz(
+    fundamental_hz: f32,
+    partial_index: u32,
+    inharmonicity_b: f32,
+) -> f32 {
+    if !fundamental_hz.is_finite()
+        || !inharmonicity_b.is_finite()
+        || fundamental_hz <= 0.0
+        || partial_index == 0
+    {
+        return 0.0;
+    }
+    let n = partial_index as f32;
+    let b = inharmonicity_b.clamp(0.0, 0.1);
+    n * fundamental_hz * (1.0 + b * n * n).sqrt()
 }

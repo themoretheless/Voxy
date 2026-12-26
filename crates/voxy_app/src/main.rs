@@ -1,15 +1,29 @@
+const FIXED_DT: f32 = 1.0 / 60.0;
+const WALK_SPEED: f32 = 5.0;
 mod animals;
-mod controls;
+mod app_tick;
+mod bootstrap;
+mod cpu_replay;
 mod graphics_options;
 mod native_plants;
 mod pet;
 mod terrain_options;
+mod terrain_window;
+
+#[cfg(test)]
+use app_tick::apply_autopilot_controls;
+pub(crate) use app_tick::character_position;
+pub(crate) use bootstrap::actor_vertex;
+use bootstrap::{
+    WaterPublication, bootstrap_actor, bootstrap_water_states, build_startup_scene,
+    handle_early_cli_commands, loading_title, natural_water_bed, publish_water_plan, terrain_spawn,
+    terrain_water_cells, wake_water_after_edits,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use controls::{CameraRig, InputState};
 use glam::{Mat4, Quat, Vec3};
 use pet::{PetAction, PetState};
 use physics_voxel::{
@@ -28,8 +42,11 @@ use voxy_render::{CameraView, RenderOutcome, Renderer, RendererError, SkinnedMes
 #[cfg(test)]
 use voxy_runtime::build_procedural_scene;
 use voxy_runtime::{
-    BootstrapChunk, BootstrapScene, invalidated_derived_chunks, rebuild_bootstrap_chunks,
+    BootstrapChunk, BootstrapScene, JobClass, RebuildWorkerPool, extract_chunk_neighborhood,
+    invalidated_derived_chunks,
 };
+use voxy_shell::controls::{self, CameraRig, InputState};
+use voxy_shell::frame_profile;
 use voxy_world::{ChunkPos, EditSource, ResourceKey, VoxelPos, World};
 use winit::application::ApplicationHandler;
 use winit::event::{
@@ -39,9 +56,52 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct VoxyApp {
+    profile: Option<frame_profile::Profile>,
+    profile_tick: u64,
+    profile_completed_ticks: u64,
+    shadow_audit: bool,
+    shadow_audit_samples: u64,
+    shadow_audit_last_tick: u64,
+    profile_partial_publications: u64,
+    profile_full_publications: u64,
+    profile_terrain_transitions: u64,
+    profile_water: Duration,
+    profile_animation: Duration,
+    profile_pose: Duration,
     graphics: voxy_render::GraphicsOptions,
+    terrain_radius: i32,
+    /// Near vertical chunk-layer span (`--terrain-layers`, default 1).
+    terrain_layers: i32,
+    /// Opt-in far LOD macro-chunk layer configuration.
+    far_lod: Option<voxy_runtime::FarLodConfig>,
+    far_lod_metrics: Option<voxy_runtime::FarLodMetrics>,
+    far_lod_chunks: usize,
+    far_lod_quads: usize,
+    /// Cross-window macro mesh cache shared with the terrain-window worker.
+    far_lod_cache: Option<Arc<std::sync::Mutex<voxy_runtime::FarLodCache>>>,
+    /// Fingerprint of the currently uploaded far layer for edit-refresh deduplication.
+    far_lod_fingerprint: Option<u64>,
+    /// Set when committed edits touch chunks that can reach far macro volumes.
+    far_lod_dirty: bool,
+    /// Force synchronous main-loop far refresh (A/B baseline for coalesced worker).
+    far_refresh_sync: bool,
+    far_refresh_started: u64,
+    far_refresh_completed: u64,
+    far_refresh_uploads: u64,
+    far_refresh_stale: u64,
+    far_refresh_cancelled: u64,
+    far_refresh_coalesced: u64,
+    far_edit_commits: u64,
+    /// Retained generator for far-LOD edit refreshes even without `--stream-terrain`.
+    far_lod_source: Option<Arc<voxy_runtime::BootstrapTerrainSource>>,
+    terrain_source: Option<Arc<voxy_runtime::BootstrapTerrainSource>>,
+    pending_terrain: Option<terrain_window::PendingTerrain>,
+    pending_far_refresh: Option<terrain_window::PendingFarRefresh>,
+    terrain_center: ChunkPos,
+    terrain_archive: Option<Arc<voxy_runtime::TerrainArchive>>,
+    archived_terrain: usize,
     motion_compute: Option<Arc<voxy_cuda::CudaCompute>>,
     cuda_projectiles: bool,
     cuda_character_motion: bool,
@@ -54,8 +114,10 @@ struct VoxyApp {
     presented_once: bool,
     presented_frames: u64,
     last_startup_outcome: Option<RenderOutcome>,
+    surface_retry_at: Option<Instant>,
     actor: Option<AnimatedActor>,
     pending_actor_pose: Option<(Vec<Mat4>, Mat4)>,
+    actor_palette_scratch: Vec<Mat4>,
     last_update: Option<Instant>,
     accumulator: f32,
     input: InputState,
@@ -75,7 +137,7 @@ struct VoxyApp {
     dirty_chunks: BTreeSet<ChunkPos>,
     camera_anchor: ChunkPos,
     derivation_epoch: u64,
-    rebuild: Option<std::thread::JoinHandle<RebuildResult>>,
+    rebuild_pool: Option<RebuildWorkerPool>,
     rebuild_pending: Option<u64>,
     cuda_water: Option<voxy_gpu::CudaWaterTransferProgram>,
     cuda_water_ticks: u64,
@@ -114,6 +176,14 @@ struct VoxyApp {
     pet_ui_elapsed: f32,
     load_time_seconds: f32,
     bodycam_mode: bool,
+    far_photoreal_fast: bool,
+    near_photoreal_fast: bool,
+    vegetation_reduced: bool,
+    photoreal_scale: f32,
+    bodycam_quality: &'static str,
+    far_refresh_prepacked: u64,
+    terrain_stats: terrain_window::TerrainPublicationStats,
+    pending_near_upload: Option<app_tick::near_upload::PendingNearUpload>,
     clean_cam_mode: bool,
     camcorder_mode: bool,
     was_grounded: bool,
@@ -132,28 +202,26 @@ struct AnimatedActor {
     animator: Animator,
 }
 
-type RebuildResult = (
-    u64,
-    std::time::Duration,
-    Result<Vec<voxy_runtime::BootstrapChunk>, voxy_runtime::BootstrapError>,
-);
-
 impl ApplicationHandler for VoxyApp {
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
         }
         let loading_started = Instant::now();
-        let attributes = Window::default_attributes()
-            .with_title(loading_title(0, "STARTING"))
-            .with_visible(false)
-            .with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
+        let attributes = app_tick::present_pacing::window_attributes(
+            self.profile.is_some(),
+            loading_title(0, "STARTING"),
+        );
         let Ok(window) = event_loop.create_window(attributes).map(Arc::new) else {
             eprintln!("Voxy could not create a desktop window");
             event_loop.exit();
             return;
         };
+        self.place_window_on_monitor_if_requested(window.as_ref(), event_loop);
         let size = window.inner_size();
         window.set_title(&loading_title(10, "GPU"));
         let instance = self
@@ -168,8 +236,9 @@ impl ApplicationHandler for VoxyApp {
         )) {
             Ok(mut renderer) => {
                 window.set_title(&loading_title(35, "WORLD"));
-                let scene_result = build_startup_scene(self.graphics);
-                let mut scene = match scene_result {
+                let scene_result =
+                    build_startup_scene(self.graphics, self.terrain_radius, self.terrain_layers);
+                let (mut scene, terrain_source) = match scene_result {
                     Ok(scene) => scene,
                     Err(error) => {
                         eprintln!("Voxy world bootstrap failed: {error}");
@@ -179,13 +248,13 @@ impl ApplicationHandler for VoxyApp {
                         return;
                     }
                 };
-                if self.animal_check {
-                    if let Err(error) = animals::prepare_check_scene(&mut scene) {
-                        self.startup_failure =
-                            Some(format!("Animal inspection terrain failed: {error}"));
-                        event_loop.exit();
-                        return;
-                    }
+                if self.animal_check
+                    && let Err(error) = animals::prepare_check_scene(&mut scene)
+                {
+                    self.startup_failure =
+                        Some(format!("Animal inspection terrain failed: {error}"));
+                    event_loop.exit();
+                    return;
                 }
                 let uploads = scene
                     .chunks
@@ -197,6 +266,110 @@ impl ApplicationHandler for VoxyApp {
                     eprintln!("Voxy mesh upload failed: {error}");
                     event_loop.exit();
                     return;
+                }
+                if let Some(config) = self.far_lod.clone() {
+                    window.set_title(&loading_title(78, "FAR LOD"));
+                    let far_started = Instant::now();
+                    let cache =
+                        Arc::new(std::sync::Mutex::new(voxy_runtime::FarLodCache::default()));
+                    let startup_lights: BTreeMap<_, _> = scene
+                        .chunks
+                        .iter()
+                        .map(|chunk| (chunk.pos, chunk.light.clone()))
+                        .collect();
+                    let far_result = match cache.lock() {
+                        Ok(mut guard) => voxy_runtime::build_far_lod_window_with_cache_layered_lit(
+                            &terrain_source,
+                            &scene.world,
+                            scene.anchor,
+                            self.terrain_radius,
+                            self.terrain_layers,
+                            &config,
+                            &mut guard,
+                            &startup_lights,
+                            &voxy_core::CancelToken::new(),
+                        ),
+                        Err(_) => Err(voxy_runtime::FarLodError::InvalidConfig(
+                            "far LOD cache poisoned",
+                        )),
+                    };
+                    let far_build_ms = far_started.elapsed().as_secs_f64() * 1000.;
+                    let far = match far_result {
+                        Ok(far) => far,
+                        Err(error) => {
+                            eprintln!("Voxy far LOD bootstrap failed: {error}");
+                            self.startup_failure =
+                                Some(format!("Voxy far LOD bootstrap failed: {error}"));
+                            event_loop.exit();
+                            return;
+                        }
+                    };
+                    let far_light: Vec<Vec<u32>> = far
+                        .chunks
+                        .iter()
+                        .map(|chunk| {
+                            chunk
+                                .quad_light
+                                .iter()
+                                .map(|light| light.encode())
+                                .collect()
+                        })
+                        .collect();
+                    let far_uploads = far
+                        .chunks
+                        .iter()
+                        .zip(&far_light)
+                        .map(|(chunk, light)| (chunk.pos, &chunk.mesh, light.as_slice()))
+                        .collect::<Vec<_>>();
+                    let far_prepared = match voxy_render::PreparedFarLod::try_pack_with_light(
+                        &far_uploads,
+                        scene.anchor,
+                    ) {
+                        Ok(prepared) => prepared,
+                        Err(error) => {
+                            eprintln!("Voxy far LOD packing failed: {error}");
+                            self.startup_failure =
+                                Some(format!("Voxy far LOD packing failed: {error}"));
+                            event_loop.exit();
+                            return;
+                        }
+                    };
+                    if let Err(error) = renderer.upload_prepared_far_lod(far_prepared) {
+                        eprintln!("Voxy far LOD upload failed: {error}");
+                        self.startup_failure = Some(format!("Voxy far LOD upload failed: {error}"));
+                        event_loop.exit();
+                        return;
+                    }
+                    self.far_lod_cache = Some(cache);
+                    println!(
+                        "Voxy far LOD: layers={} near_layers={} macro_candidates={} macro_chunks={} quads={} opaque={} cutout={} translucent={} elided={} generated_source_chunks={} resident_source_chunks={} masked_source_chunks={} radius_blocks={} far_build_ms={:.3} cache_hits={} cache_misses={} cache_evictions={} cache_entries={} cache_bytes={} cache_volume_entries={} cache_volume_bytes={}",
+                        config.layers.len(),
+                        self.terrain_layers,
+                        far.metrics.macro_candidates,
+                        far.metrics.macro_chunks,
+                        far.metrics.quads,
+                        far.metrics.opaque_quads,
+                        far.metrics.cutout_quads,
+                        far.metrics.translucent_quads,
+                        far.metrics.elided_macro_chunks,
+                        far.metrics.source_chunks_generated,
+                        far.metrics.source_chunks_resident,
+                        far.metrics.source_chunks_masked,
+                        config.max_extent_blocks(),
+                        far_build_ms,
+                        far.metrics.cache_hits,
+                        far.metrics.cache_misses,
+                        far.metrics.cache_evictions,
+                        far.metrics.cache_entries,
+                        far.metrics.cache_bytes,
+                        far.metrics.cache_volume_entries,
+                        far.metrics.cache_volume_bytes,
+                    );
+                    self.far_lod_fingerprint = Some(far.fingerprint());
+                    self.far_lod_dirty = false;
+                    self.far_lod_chunks = far.metrics.macro_chunks;
+                    self.far_lod_quads = far.metrics.quads;
+                    self.far_lod_metrics = Some(far.metrics);
                 }
                 window.set_title(&loading_title(84, "PET"));
                 let (actor, actor_mesh) = match bootstrap_actor() {
@@ -278,6 +451,9 @@ impl ApplicationHandler for VoxyApp {
                     );
                 }
                 renderer.set_bodycam_enabled(self.bodycam_mode);
+                renderer.set_far_photoreal_fast(self.far_photoreal_fast);
+                renderer.set_near_photoreal_fast(self.near_photoreal_fast);
+                renderer.set_bodycam_render_scale(self.photoreal_scale);
                 if self.camcorder_mode {
                     renderer
                         .bodycam_rig_mut()
@@ -308,6 +484,7 @@ impl ApplicationHandler for VoxyApp {
                         &scene.world,
                         &scene.chunks,
                         0x56_4f_58_59,
+                        self.vegetation_reduced,
                     );
                     if let Some(error) = pollster::block_on(validation.pop()) {
                         self.startup_failure =
@@ -348,6 +525,22 @@ impl ApplicationHandler for VoxyApp {
                     .into_iter()
                     .map(|chunk| (chunk.pos, chunk))
                     .collect();
+                self.rebuild_pool = Some(RebuildWorkerPool::new(scene.world.epoch(), 2, 8));
+                let stream_terrain = std::env::args().any(|arg| arg == "--stream-terrain");
+                let terrain_source = Arc::new(terrain_source);
+                if stream_terrain {
+                    self.terrain_source = Some(Arc::clone(&terrain_source));
+                }
+                if let Some(center) = terrain_window::initial_terrain_center(
+                    scene.anchor,
+                    stream_terrain,
+                    self.far_lod.is_some(),
+                ) {
+                    self.terrain_center = center;
+                }
+                if self.far_lod.is_some() {
+                    self.far_lod_source = Some(terrain_source);
+                }
                 self.world = Some(scene.world);
                 self.last_update = Some(Instant::now());
                 self.load_time_seconds = loading_started.elapsed().as_secs_f32();
@@ -367,6 +560,10 @@ impl ApplicationHandler for VoxyApp {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -380,8 +577,32 @@ impl ApplicationHandler for VoxyApp {
         {
             return;
         }
+        if self.profile.is_some()
+            && matches!(
+                event,
+                WindowEvent::KeyboardInput { .. }
+                    | WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::CursorMoved { .. }
+            )
+        {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => {
+                if self.animal_check && self.animal_check_captures < 3 {
+                    let reason = format!(
+                        "Animal inspection interrupted by window close at tick {}: {}/3 captures",
+                        self.animal_check_tick, self.animal_check_captures
+                    );
+                    eprintln!("{reason}");
+                    if !animals::hold_check_window() {
+                        self.startup_failure = Some(reason);
+                    }
+                }
+                if self.profile.is_some() {
+                    eprintln!("Voxy profile interrupted by window close");
+                }
                 if self.autopilot_tick.is_some() && self.autopilot_result.is_none() {
                     eprintln!(
                         "Voxy autopilot interrupted by window close: tick={:?}, GPU character={}, GPU vehicle={}",
@@ -408,19 +629,14 @@ impl ApplicationHandler for VoxyApp {
                         && event.state == ElementState::Pressed
                         && !event.repeat
                     {
-                        if self.bodycam_mode && !self.clean_cam_mode && !self.camcorder_mode {
-                            self.bodycam_mode = false;
-                        } else {
-                            self.bodycam_mode = true;
-                            self.clean_cam_mode = false;
-                            self.camcorder_mode = false;
-                        }
-                        if let Some(renderer) = &mut self.renderer {
-                            renderer
-                                .bodycam_rig_mut()
-                                .set_lens_profile(voxy_render::PhotorealLensProfile::Bodycam);
-                            renderer.set_bodycam_enabled(self.bodycam_mode);
-                        }
+                        let enable =
+                            !(self.bodycam_mode && !self.clean_cam_mode && !self.camcorder_mode);
+                        self.apply_camera_profile(
+                            enable,
+                            false,
+                            false,
+                            voxy_render::PhotorealLensProfile::Bodycam,
+                        );
                         println!(
                             "Voxy Bodycam Photorealistic Mode: {}",
                             if self.bodycam_mode { "ON" } else { "OFF" }
@@ -429,20 +645,13 @@ impl ApplicationHandler for VoxyApp {
                         && event.state == ElementState::Pressed
                         && !event.repeat
                     {
-                        if self.bodycam_mode && self.clean_cam_mode {
-                            self.bodycam_mode = false;
-                            self.clean_cam_mode = false;
-                        } else {
-                            self.bodycam_mode = true;
-                            self.clean_cam_mode = true;
-                            self.camcorder_mode = false;
-                        }
-                        if let Some(renderer) = &mut self.renderer {
-                            renderer
-                                .bodycam_rig_mut()
-                                .set_lens_profile(voxy_render::PhotorealLensProfile::CleanCam);
-                            renderer.set_bodycam_enabled(self.bodycam_mode);
-                        }
+                        let enable = !(self.bodycam_mode && self.clean_cam_mode);
+                        self.apply_camera_profile(
+                            enable,
+                            enable,
+                            false,
+                            voxy_render::PhotorealLensProfile::CleanCam,
+                        );
                         println!(
                             "Voxy Clean Photorealistic Camera (Cam): {}",
                             if self.bodycam_mode && self.clean_cam_mode {
@@ -455,20 +664,13 @@ impl ApplicationHandler for VoxyApp {
                         && event.state == ElementState::Pressed
                         && !event.repeat
                     {
-                        if self.bodycam_mode && self.camcorder_mode {
-                            self.bodycam_mode = false;
-                            self.camcorder_mode = false;
-                        } else {
-                            self.bodycam_mode = true;
-                            self.clean_cam_mode = false;
-                            self.camcorder_mode = true;
-                        }
-                        if let Some(renderer) = &mut self.renderer {
-                            renderer
-                                .bodycam_rig_mut()
-                                .set_lens_profile(voxy_render::PhotorealLensProfile::Camcorder);
-                            renderer.set_bodycam_enabled(self.bodycam_mode);
-                        }
+                        let enable = !(self.bodycam_mode && self.camcorder_mode);
+                        self.apply_camera_profile(
+                            enable,
+                            false,
+                            enable,
+                            voxy_render::PhotorealLensProfile::Camcorder,
+                        );
                         println!(
                             "Voxy Hand-Held Video Camcorder Mode: {}",
                             if self.bodycam_mode && self.camcorder_mode {
@@ -510,7 +712,6 @@ impl ApplicationHandler for VoxyApp {
                 }
             }
             WindowEvent::Touch(touch) => {
-                #[allow(clippy::cast_precision_loss)]
                 let width = self
                     .window
                     .as_ref()
@@ -518,7 +719,6 @@ impl ApplicationHandler for VoxyApp {
                 self.input.touch(touch, width);
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                #[allow(clippy::cast_possible_truncation)]
                 let lines = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(position) => position.y as f32 / 40.0,
@@ -536,19 +736,70 @@ impl ApplicationHandler for VoxyApp {
                     renderer.resize(size.width, size.height);
                 }
             }
+            WindowEvent::Occluded(false) => {
+                self.surface_retry_at = None;
+                if let Some(window) = &self.window {
+                    window.request_redraw();
+                }
+            }
             WindowEvent::RedrawRequested => {
+                if self
+                    .profile
+                    .as_ref()
+                    .is_some_and(frame_profile::Profile::is_complete)
+                {
+                    return;
+                }
                 if let Some(message) = self.renderer.as_ref().and_then(Renderer::device_failure) {
                     self.startup_failure = Some(format!("Voxy GPU device lost: {message}"));
                     event_loop.exit();
                     return;
                 }
+                self.record_profile_display();
+                self.profile_water = Duration::ZERO;
+                self.profile_animation = Duration::ZERO;
+                self.profile_pose = Duration::ZERO;
+                let profile_started = Instant::now();
+                let presented_before = self
+                    .renderer
+                    .as_ref()
+                    .map_or(0, Renderer::profile_presented_frames);
                 self.advance_animation(event_loop);
+                let simulation_time = profile_started.elapsed();
+                let preparation_started = Instant::now();
+                let rebuild_started = Instant::now();
                 self.poll_rebuild(event_loop);
+                let profile_rebuild = rebuild_started.elapsed();
+                let terrain_started = Instant::now();
+                if let Err(error) = self.follow_terrain_window() {
+                    eprintln!("Voxy terrain window rejected: {error}");
+                    if self.profile.is_some() {
+                        self.startup_failure = Some(error);
+                        event_loop.exit();
+                        return;
+                    }
+                    self.terrain_source = None;
+                }
+                let profile_terrain = terrain_started.elapsed();
+                let far_started = Instant::now();
+                if let Err(error) = self.refresh_far_lod_after_edits() {
+                    eprintln!("Voxy far LOD edit refresh failed: {error}");
+                    self.startup_failure = Some(error);
+                    event_loop.exit();
+                    return;
+                }
+                let profile_far = far_started.elapsed();
+                let mut profile_preparation = Duration::ZERO;
+                let mut profile_render = Duration::ZERO;
+                let mut profile_vegetation = Duration::ZERO;
                 let mut vegetation_edited = false;
                 if let Some(renderer) = &mut self.renderer {
                     if let (Some(plants), Some(world)) = (&mut self.native_plants, &mut self.world)
                     {
-                        match plants.sync(world, renderer) {
+                        let vegetation_started = Instant::now();
+                        let sync = plants.sync(world, renderer);
+                        profile_vegetation = vegetation_started.elapsed();
+                        match sync {
                             Ok(Some(receipt)) => {
                                 self.dirty_chunks
                                     .extend(invalidated_derived_chunks(&receipt));
@@ -561,15 +812,74 @@ impl ApplicationHandler for VoxyApp {
                                 return;
                             }
                         }
-                        if std::env::args().any(|a| a == "--vegetation-check") {
-                            if let Err(error) = renderer.update_camera(plants.inspection_camera()) {
+                        if std::env::args().any(|a| a == "--vegetation-check")
+                            && let Err(error) = renderer.update_camera(plants.inspection_camera())
+                        {
+                            self.startup_failure = Some(error.to_string());
+                            event_loop.exit();
+                            return;
+                        }
+                    }
+                    if self.shadow_audit
+                        && self.profile_completed_ticks > self.shadow_audit_last_tick
+                    {
+                        let tick = self.profile_completed_ticks;
+                        let result = renderer
+                            .capture_shadow_receiver_comparison(tick, tick as f32 * FIXED_DT);
+                        match result {
+                            Ok(([control, candidate], [before, after]))
+                                if control == candidate && after < before =>
+                            {
+                                self.shadow_audit_samples += 1;
+                                self.shadow_audit_last_tick = tick;
+                                println!(
+                                    "SHADOW PARITY tick={tick} width={} height={} casters_before={before} casters_after={after} blake3={}",
+                                    control.0,
+                                    control.1,
+                                    blake3::hash(&control.2),
+                                );
+                                if tick >= 1200 {
+                                    println!(
+                                        "SHADOW PARITY PASS samples={} last_tick={tick} resident_chunks={} destruction_commits={} partial_publications={} full_publications={}",
+                                        self.shadow_audit_samples,
+                                        self.derived_chunks.len(),
+                                        self.explosion_commits,
+                                        self.profile_partial_publications,
+                                        self.profile_full_publications,
+                                    );
+                                    event_loop.exit();
+                                    return;
+                                }
+                            }
+                            Ok(([control, candidate], [before, after])) => {
+                                let changed = control
+                                    .2
+                                    .chunks_exact(4)
+                                    .zip(candidate.2.chunks_exact(4))
+                                    .filter(|(a, b)| a != b)
+                                    .count();
+                                self.startup_failure = Some(format!(
+                                    "Shadow receiver parity mismatch at tick {tick}: changed_pixels={changed} casters_before={before} casters_after={after}",
+                                ));
+                                event_loop.exit();
+                                return;
+                            }
+                            Err(error) => {
                                 self.startup_failure = Some(error.to_string());
                                 event_loop.exit();
                                 return;
                             }
                         }
                     }
-                    match renderer.render() {
+                    profile_preparation = preparation_started.elapsed();
+                    let render_started = Instant::now();
+                    let rendered = renderer.render();
+                    self.surface_retry_at = matches!(
+                        rendered,
+                        Ok(RenderOutcome::SkippedOccluded | RenderOutcome::SkippedTimeout)
+                    )
+                    .then(|| Instant::now() + Duration::from_millis(50));
+                    match rendered {
                         Ok(outcome)
                             if outcome == RenderOutcome::Presented
                                 || (outcome == RenderOutcome::SkippedOccluded
@@ -602,11 +912,11 @@ impl ApplicationHandler for VoxyApp {
                                         let plants = self
                                             .native_plants
                                             .as_ref()
-                                            .map_or(0, |p| p.active_count());
-                                        let (trees, shrubs) = self
-                                            .native_plants
-                                            .as_ref()
-                                            .map_or((0, 0), |p| p.kind_counts());
+                                            .map_or(0, native_plants::NativePlants::active_count);
+                                        let (trees, shrubs) = self.native_plants.as_ref().map_or(
+                                            (0, 0),
+                                            native_plants::NativePlants::kind_counts,
+                                        );
                                         let output = if self.bodycam_mode {
                                             "artifacts/vegetation-world/hdr"
                                         } else {
@@ -645,21 +955,30 @@ impl ApplicationHandler for VoxyApp {
                                 }
                             }
 
+                            // Short-interval captures diagnose geometry before a long
+                            // movement run. They retain the full movement acceptance
+                            // condition and therefore cannot pass that check early.
+                            let animal_capture_interval =
+                                if std::env::args().any(|a| a == "--animal-fast-portraits") {
+                                    20
+                                } else {
+                                    180
+                                };
                             if self.animal_check
                                 && self.animal_check_captures < 3
-                                && self.animal_check_tick >= (self.animal_check_captures + 1) * 180
+                                && self.animal_check_tick
+                                    >= (self.animal_check_captures + 1) * animal_capture_interval
                             {
                                 let result = (|| -> Result<(), String> {
                                     let (width, height, rgba) = renderer
                                         .capture_bodycam_rgba8(self.presented_frames)
                                         .map_err(|e| e.to_string())?;
-                                    std::fs::create_dir_all("artifacts/animals-native")
+                                    let animal_output = animals::output_directory();
+                                    std::fs::create_dir_all(&animal_output)
                                         .map_err(|e| e.to_string())?;
                                     image::save_buffer(
-                                        format!(
-                                            "artifacts/animals-native/frame-{}.png",
-                                            self.animal_check_tick
-                                        ),
+                                        animal_output
+                                            .join(format!("frame-{}.png", self.animal_check_tick)),
                                         &rgba,
                                         width,
                                         height,
@@ -668,7 +987,7 @@ impl ApplicationHandler for VoxyApp {
                                     .map_err(|e| e.to_string())?;
                                     let report = serde_json::json!({"passed":self.companions.iter().all(|animal|animal.grounded() && animal.fur_particles()==144 && animal.travelled_distance>0.5),"tick":self.animal_check_tick,"presented_frames":self.presented_frames,"animals":self.companions.iter().map(|animal|serde_json::json!({"breed":animal.breed_id(),"position":animal.position().to_array(),"fur_tip_displacement":animal.fur_tip_displacement().unwrap_or(f32::NAN),"grounded":animal.grounded(),"fur_particles":animal.fur_particles(),"travelled_distance":animal.travelled_distance})).collect::<Vec<_>>()});
                                     std::fs::write(
-                                        "artifacts/animals-native/report.json",
+                                        animal_output.join("report.json"),
                                         serde_json::to_vec_pretty(&report)
                                             .map_err(|e| e.to_string())?,
                                     )
@@ -720,9 +1039,113 @@ impl ApplicationHandler for VoxyApp {
                         }
                         _ => {}
                     }
+                    profile_render = render_started.elapsed();
                 }
                 if vegetation_edited {
                     self.refresh_world_geometry(event_loop);
+                }
+                let profile_workload = self.profile.is_some().then(|| self.profile_workload());
+                if !self.shadow_audit
+                    && let Some(profile) = &mut self.profile
+                {
+                    let workload = profile_workload.expect("profile workload");
+                    profile.cpu_stage(Instant::now(), "water", self.profile_water);
+                    profile.cpu_stage(Instant::now(), "actor_animation", self.profile_animation);
+                    profile.cpu_stage(Instant::now(), "pose_publication", self.profile_pose);
+                    profile.cpu_stage(Instant::now(), "rebuild_poll", profile_rebuild);
+                    profile.cpu_stage(Instant::now(), "terrain_window", profile_terrain);
+                    profile.cpu_stage(Instant::now(), "far_refresh", profile_far);
+                    profile.cpu_stage(Instant::now(), "vegetation_sync", profile_vegetation);
+                    if let Some((pose, writes)) = self
+                        .renderer
+                        .as_mut()
+                        .and_then(Renderer::take_profile_pose_timing)
+                    {
+                        let now = Instant::now();
+                        let path = if pose.fallback {
+                            "pose_exact_vertex_scan"
+                        } else if pose.workers == 0 {
+                            "pose_family_certificate"
+                        } else {
+                            "pose_group_certificate"
+                        };
+                        let mut stage = |name, micros| {
+                            profile.cpu_stage(now, name, Duration::from_secs_f64(micros * 1e-6));
+                        };
+                        stage("pose_admission", pose.total_wall_us);
+                        stage(path, pose.total_wall_us);
+                        stage("pose_spawn_wall", pose.spawn_wall_us);
+                        stage("pose_worker_launch_max", pose.launch_delay_max_us);
+                        stage("pose_join_wall", pose.join_wall_us);
+                        if pose.cpu_clock_available {
+                            stage("pose_caller_cpu", pose.caller_cpu_us);
+                            stage("pose_worker_cpu_sum", pose.worker_cpu_sum_us);
+                            stage("pose_join_cpu", pose.join_cpu_us);
+                        }
+                        profile.cpu_stage(now, "pose_queue_writes", writes);
+                    }
+                    let renderer = self.renderer.as_ref();
+                    if let Some(ms) = renderer.and_then(Renderer::profile_gpu_ms) {
+                        profile.gpu_sample(Instant::now(), [Some(ms), None, None]);
+                    }
+                    if let Some(renderer) = renderer {
+                        profile.vegetation_gpu_sample(
+                            Instant::now(),
+                            renderer.profile_vegetation_gpu_ms(),
+                        );
+                    }
+                    if profile.record(
+                        Instant::now(),
+                        simulation_time,
+                        profile_preparation,
+                        profile_render,
+                        renderer.map(Renderer::profile_acquire_time),
+                        renderer.is_some_and(|r| r.profile_presented_frames() > presented_before),
+                    ) {
+                        let adapter = self
+                            .renderer
+                            .as_ref()
+                            .map(|r| format!("{:?}", r.adapter_info()))
+                            .unwrap_or_default();
+                        match renderer.and_then(Renderer::profile_gpu_timestamp_status) {
+                            Some([scheduled, valid, rejected, map_failures, pending]) => eprintln!(
+                                "Voxy GPU timestamp readbacks scheduled={scheduled} valid={valid} rejected={rejected} map_failures={map_failures} pending={pending}"
+                            ),
+                            None => eprintln!("Voxy GPU timestamp queries unavailable"),
+                        }
+                        if let Err(error) = profile.finish_voxel(&adapter, workload) {
+                            self.startup_failure = Some(error.to_string());
+                        } else if profile.scenario == frame_profile::Scenario::Terrain
+                            && workload.terrain_transitions < 2
+                        {
+                            self.startup_failure = Some(format!(
+                                "terrain profile expected two published windows, observed {}",
+                                workload.terrain_transitions
+                            ));
+                        } else if profile.scenario == frame_profile::Scenario::FarEdit
+                            && (workload.far_refresh.edit_commits == 0
+                                || workload.far_refresh.started == 0)
+                        {
+                            self.startup_failure = Some(format!(
+                                "far-edit profile expected far edits and refreshes, observed commits={} started={}",
+                                workload.far_refresh.edit_commits, workload.far_refresh.started
+                            ));
+                        } else if profile.scenario == frame_profile::Scenario::FarEditRace
+                            && (workload.terrain_transitions < 2
+                                || workload.far_refresh.edit_commits == 0
+                                || workload.far_refresh.started == 0
+                                || workload.far_refresh.cancelled == 0)
+                        {
+                            self.startup_failure = Some(format!(
+                                "far-edit-race profile expected 2 window transitions, far edits/refreshes and a cancelled pending refresh; observed transitions={} commits={} started={} cancelled={}",
+                                workload.terrain_transitions,
+                                workload.far_refresh.edit_commits,
+                                workload.far_refresh.started,
+                                workload.far_refresh.cancelled
+                            ));
+                        }
+                        event_loop.exit();
+                    }
                 }
             }
             _ => {}
@@ -742,14 +1165,28 @@ impl ApplicationHandler for VoxyApp {
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(window) = &self.window {
-            window.request_redraw();
-        }
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.drive_presentation(event_loop);
     }
 }
 
 impl VoxyApp {
+    fn apply_camera_profile(
+        &mut self,
+        bodycam: bool,
+        clean_cam: bool,
+        camcorder: bool,
+        profile: voxy_render::PhotorealLensProfile,
+    ) {
+        self.bodycam_mode = bodycam;
+        self.clean_cam_mode = clean_cam;
+        self.camcorder_mode = camcorder;
+        if let Some(renderer) = &mut self.renderer {
+            renderer.bodycam_rig_mut().set_lens_profile(profile);
+            renderer.set_bodycam_enabled(self.bodycam_mode);
+        }
+    }
+
     fn handle_pet_key(&mut self, code: KeyCode) -> bool {
         let action = match code {
             KeyCode::KeyE => PetAction::Feed,
@@ -836,7 +1273,12 @@ impl VoxyApp {
         self.camera_anchor = scene.anchor;
         let states = bootstrap_water_states(&scene.world)?;
         self.water_active = terrain_water_cells(scene, states)?;
-        if std::env::args().any(|argument| argument == "--autopilot")
+        if self.profile.as_ref().is_some_and(|p| {
+            matches!(
+                p.scenario,
+                frame_profile::Scenario::Water | frame_profile::Scenario::Terrain
+            )
+        }) || std::env::args().any(|argument| argument == "--autopilot")
             || std::env::var("VOXY_AUTOPILOT").is_ok_and(|value| value == "1")
         {
             self.autopilot_water_bed = natural_water_bed(&scene.world, states, &self.water_active);
@@ -886,1745 +1328,19 @@ impl VoxyApp {
             println!("Voxy character mode");
         }
     }
-
-    fn advance_animation(&mut self, event_loop: &ActiveEventLoop) {
-        const FIXED_DT: f32 = 1.0 / 60.0;
-        const WALK_SPEED: f32 = 5.0;
-        const SPRINT_SPEED: f32 = 8.5;
-        let now = Instant::now();
-        let elapsed = self
-            .last_update
-            .replace(now)
-            .map_or(0.0, |last| now.duration_since(last).as_secs_f32().min(0.25));
-        self.accumulator = (self.accumulator + elapsed).min(0.25);
-        let look_delta = self.input.take_look();
-        self.camera.apply_look(look_delta);
-        if let Some(renderer) = &mut self.renderer {
-            renderer.bodycam_rig_mut().apply_look(look_delta);
-        }
-        if self.input.take_fire()
-            && let Err(error) = self.spawn_shot()
-        {
-            eprintln!("Voxy projectile launch failed: {error}");
-        }
-        while self.accumulator >= FIXED_DT {
-            let saved = self.pending_character_intent.take();
-            if saved.is_none() && !self.advance_autopilot(event_loop) {
-                return;
-            }
-            let intent = saved.map_or_else(|| self.input.take_move(), |(intent, _)| intent);
-            let (forward, right) = self.camera.planar_basis();
-            let movement = if self.pet.can_move() {
-                (right * intent.local.x + forward * intent.local.y).normalize_or_zero()
-            } else {
-                Vec3::ZERO
-            };
-            let movement = saved.map_or(movement, |(_, movement)| movement);
-            let speed = if intent.sprint {
-                SPRINT_SPEED
-            } else {
-                WALK_SPEED
-            };
-            if movement.length_squared() > f32::EPSILON {
-                self.actor_yaw = movement.x.atan2(movement.z);
-            }
-            if self.driving {
-                if !self.advance_vehicle(intent, FIXED_DT, event_loop) {
-                    self.pending_character_intent = Some((intent, movement));
-                    return;
-                }
-            } else {
-                let (Some(world), Some(character)) = (&self.world, &mut self.character) else {
-                    return;
-                };
-                let registry = world.registry();
-                let config = CharacterConfig::default();
-                let input = CharacterInput {
-                    planar_velocity: [f64::from(movement.x * speed), f64::from(movement.z * speed)],
-                    jump_pressed: intent.jump_pressed && self.pet.can_move(),
-                };
-                let dt = f64::from(FIXED_DT);
-                let result = if let Some(program) = &self.gpu_collisions {
-                    let Some(renderer) = &self.renderer else {
-                        return;
-                    };
-                    if let Err(error) = program.poll_native() {
-                        self.startup_failure = Some(error.to_string());
-                        event_loop.exit();
-                        return;
-                    }
-                    let started = self
-                        .pending_character_started
-                        .get_or_insert_with(Instant::now);
-                    if started.elapsed() >= Duration::from_secs(30) {
-                        self.startup_failure =
-                            Some("GPU character step timed out after 30 seconds".into());
-                        self.pending_character = None;
-                        self.pending_character_intent = None;
-                        self.pending_character_started = None;
-                        event_loop.exit();
-                        return;
-                    }
-                    let motion = if self.pending_character.is_none() && self.cuda_character_motion {
-                        let Some(compute) = &self.motion_compute else {
-                            return;
-                        };
-                        match voxy_demos::cuda_motion::character_motion(
-                            compute, character, input, dt, config,
-                        ) {
-                            Ok(motion) => Some(motion),
-                            Err(error) => {
-                                self.startup_failure = Some(error.to_string());
-                                event_loop.exit();
-                                return;
-                            }
-                        }
-                    } else {
-                        None
-                    };
-                    let task = self.pending_character.get_or_insert_with(|| {
-                        let task = voxy_gpu::PendingGpuCharacter::new(
-                            physics::CharacterState {
-                                body: physics::AnchoredAabb {
-                                    anchor: physics::Origin {
-                                        x: character.body.anchor.x,
-                                        y: character.body.anchor.y,
-                                        z: character.body.anchor.z,
-                                    },
-                                    min: character.body.min,
-                                    max: character.body.max,
-                                },
-                                velocity: character.velocity,
-                                grounded: character.grounded,
-                            },
-                            input,
-                            dt,
-                            config,
-                            registry,
-                        );
-                        if let Some(motion) = motion {
-                            task.with_motion(motion.velocity, motion.displacement)
-                        } else {
-                            task
-                        }
-                    });
-                    match task.try_step(program, renderer.queue(), world) {
-                        Ok(None) => {
-                            self.pending_character_intent = Some((intent, movement));
-                            return;
-                        }
-                        Ok(Some((next, report))) => {
-                            *character = CharacterState {
-                                body: AnchoredAabb {
-                                    anchor: VoxelPos {
-                                        x: next.body.anchor.x,
-                                        y: next.body.anchor.y,
-                                        z: next.body.anchor.z,
-                                    },
-                                    min: next.body.min,
-                                    max: next.body.max,
-                                },
-                                velocity: next.velocity,
-                                grounded: next.grounded,
-                            };
-                            self.pending_character = None;
-                            self.pending_character_started = None;
-                            self.gpu_character_ticks += 1;
-                            Ok(report)
-                        }
-                        Err(physics::CharacterError::Sweep(
-                            voxy_gpu::CharacterGpuQueryError::Gpu(
-                                voxy_gpu::GpuSweepError::StaleWorld,
-                            ),
-                        )) => {
-                            self.pending_character = None;
-                            self.pending_character_intent = Some((intent, movement));
-                            return;
-                        }
-                        Err(error) => Err(error.to_string()),
-                    }
-                } else if self.cuda_collisions {
-                    let Some(compute) = &self.motion_compute else {
-                        return;
-                    };
-                    let result = voxy_demos::cuda_motion::step_character_collision(
-                        compute,
-                        world,
-                        registry,
-                        character,
-                        input,
-                        dt,
-                        config,
-                        self.cuda_character_motion,
-                    );
-                    if result.is_ok() {
-                        self.cuda_collision_ticks += 1;
-                    }
-                    result.map_err(|error| error.to_string())
-                } else if self.cuda_character_motion {
-                    let Some(compute) = &self.motion_compute else {
-                        return;
-                    };
-                    voxy_demos::cuda_motion::step_character(
-                        compute, world, registry, character, input, dt, config,
-                    )
-                    .map_err(|error| error.to_string())
-                } else {
-                    step_character_in_field(
-                        world,
-                        registry,
-                        character,
-                        input,
-                        dt,
-                        config,
-                        &[0.0, config.gravity, 0.0],
-                    )
-                    .map_err(|error| error.to_string())
-                };
-                if let Err(error) = result {
-                    let message = format!("Voxy character physics failed: {error}");
-                    eprintln!("{message}");
-                    self.startup_failure = Some(message);
-                    event_loop.exit();
-                    return;
-                }
-                self.actor_position = character_position(character);
-                let grounded = character.grounded;
-                let just_jumped_or_landed = grounded != self.was_grounded;
-                self.was_grounded = grounded;
-                let planar_speed = (character.velocity[0].hypot(character.velocity[2])) as f32;
-                if let Some(renderer) = &mut self.renderer {
-                    renderer.bodycam_rig_mut().step(
-                        FIXED_DT,
-                        planar_speed,
-                        grounded,
-                        just_jumped_or_landed,
-                        0.28,
-                    );
-                }
-            }
-            self.pet
-                .tick(FIXED_DT, movement.length_squared() > f32::EPSILON);
-            self.pet_ui_elapsed += FIXED_DT;
-            if self.pet_ui_elapsed >= 0.5 {
-                self.pet_ui_elapsed = 0.0;
-                self.update_pet_title();
-            }
-            self.advance_projectiles(FIXED_DT, event_loop);
-            self.advance_water(event_loop);
-            if !self.advance_actor_animation(
-                movement.length_squared() > f32::EPSILON,
-                intent.sprint,
-                FIXED_DT,
-                event_loop,
-            ) {
-                return;
-            }
-            self.accumulator -= FIXED_DT;
-        }
-        if let (Some(renderer), Some((palette, model))) =
-            (&mut self.renderer, self.pending_actor_pose.take())
-        {
-            if let Err(error) = renderer.update_skinned_pose(&palette, model) {
-                self.startup_failure =
-                    Some(format!("Animal/actor pose publication failed: {error}"));
-                event_loop.exit();
-                return;
-            }
-        }
-        if let Some(renderer) = &mut self.renderer {
-            let spheres: Vec<_> = self
-                .companions
-                .iter()
-                .flat_map(animals::Companion::shadow_spheres)
-                .collect();
-            if let Err(error) = renderer.set_subject_shadow_spheres(&spheres) {
-                self.startup_failure = Some(error.to_string());
-                event_loop.exit();
-                return;
-            }
-        }
-        if self.animal_check && self.companions.len() == 2 {
-            let group = self.animal_check_captures == 0;
-            let selected = usize::from(self.animal_check_captures >= 2);
-            let center = if group {
-                (self.companions[0].position() + self.companions[1].position()) * 0.5
-                    + Vec3::Y * 0.35
-            } else {
-                self.companions[selected].position()
-                    + Vec3::Y * if selected == 0 { 0.45 } else { 0.35 }
-            };
-            let distance = if group {
-                1.8
-            } else if selected == 0 {
-                0.85
-            } else {
-                0.55
-            };
-            let forward = if group {
-                Vec3::Z
-            } else {
-                self.companions[selected].forward()
-            };
-            let right = Vec3::new(forward.z, 0.0, -forward.x);
-            if let Some(renderer) = &mut self.renderer {
-                if let Err(error) = renderer.update_camera(CameraView {
-                    eye: center + (right * 1.6 + Vec3::Y * 0.8 + forward * 2.2) * distance,
-                    target: center,
-                    vertical_fov_radians: 42_f32.to_radians(),
-                    ..CameraView::default()
-                }) {
-                    self.startup_failure = Some(error.to_string());
-                    event_loop.exit();
-                }
-                renderer.set_bodycam_flashlight_and_wetness(
-                    center + Vec3::new(0.0, 2.0, 2.0),
-                    Vec3::NEG_Z,
-                    0.0,
-                );
-            }
-        } else if self.bodycam_mode {
-            if let Some(renderer) = &mut self.renderer {
-                let (cam_view, flash_pos, flash_dir) = renderer
-                    .bodycam_rig()
-                    .camera_and_flashlight(self.actor_position);
-                renderer.set_bodycam_flashlight_and_wetness(
-                    flash_pos,
-                    flash_dir,
-                    if self.clean_cam_mode && self.native_plants.is_some() {
-                        0.06
-                    } else {
-                        0.68
-                    },
-                );
-                if let Err(error) = renderer.update_camera(cam_view) {
-                    eprintln!("Voxy bodycam camera update failed: {error}");
-                    event_loop.exit();
-                }
-            }
-        } else {
-            let (desired_eye, target) = self.camera.eye_and_target(self.actor_position);
-            let eye = self.world.as_ref().map_or(desired_eye, |world| {
-                camera_collision(world, target, desired_eye)
-            });
-            if let Some(renderer) = &mut self.renderer
-                && let Err(error) = renderer.update_camera(CameraView {
-                    eye,
-                    target,
-                    ..CameraView::default()
-                })
-            {
-                eprintln!("Voxy camera update failed: {error}");
-                event_loop.exit();
-            }
-        }
-    }
-
-    fn spawn_shot(&mut self) -> Result<(), physics_voxel::ProjectileError> {
-        let (eye, target) = if self.bodycam_mode
-            && let Some(renderer) = &mut self.renderer
-        {
-            renderer.bodycam_rig_mut().add_recoil_impulse(
-                -3.2_f32.to_radians(),
-                0.8_f32.to_radians(),
-                1.9_f32.to_radians(),
-            );
-            let (cam, flash_pos, flash_dir) = renderer
-                .bodycam_rig()
-                .camera_and_flashlight(self.actor_position);
-            (
-                flash_pos,
-                flash_pos + flash_dir * 4.0 + (cam.target - cam.eye) * 0.05,
-            )
-        } else {
-            self.camera.eye_and_target(self.actor_position)
-        };
-        let direction = (target - eye).normalize_or_zero();
-        let muzzle = target + direction;
-        self.projectiles.push(spawn_projectile(
-            ray_origin(muzzle),
-            direction.to_array().map(f64::from),
-            48.0,
-        )?);
-        Ok(())
-    }
-
-    fn advance_actor_animation(
-        &mut self,
-        moving: bool,
-        sprinting: bool,
-        dt: f32,
-        event_loop: &ActiveEventLoop,
-    ) -> bool {
-        let Some(actor) = &mut self.actor else {
-            return false;
-        };
-        let animation_speed = if moving {
-            if sprinting { 2.4 } else { 1.55 }
-        } else {
-            0.65
-        };
-        if let Err(error) = actor.animator.set_speed(animation_speed) {
-            eprintln!("Voxy animation speed failed: {error}");
-            event_loop.exit();
-            return false;
-        }
-        let frame = match actor.animator.advance(&actor.skeleton, dt) {
-            Ok(frame) => frame,
-            Err(error) => {
-                eprintln!("Voxy animation failed: {error}");
-                event_loop.exit();
-                return false;
-            }
-        };
-        if let Some(world) = &self.world {
-            self.animal_check_tick += 1;
-            let mut companion_bodies: Vec<_> = self
-                .companions
-                .iter()
-                .map(animals::Companion::body)
-                .collect();
-            for (index, animal) in self.companions.iter_mut().enumerate() {
-                let target = if self.animal_check
-                    && (self.animal_check_tick < 180
-                        || self.animal_check_tick >= 520
-                        || (340..=365).contains(&self.animal_check_tick))
-                {
-                    animal.position()
-                } else if self.animal_check {
-                    let t = self.animal_check_tick as f32 * dt;
-                    self.actor_position
-                        + Vec3::new(
-                            if index == 0 { 3.0 } else { -3.0 },
-                            0.0,
-                            4.0 + (t * 0.8).sin() * 3.0,
-                        )
-                } else {
-                    self.actor_position + Vec3::X * if index == 0 { 1.2 } else { -1.2 }
-                };
-                let mut obstacles: Vec<_> = companion_bodies
-                    .iter()
-                    .enumerate()
-                    .filter(|(other, _)| *other != index)
-                    .map(|(_, body)| *body)
-                    .collect();
-                if let Some(character) = &self.character {
-                    obstacles.push(character.body);
-                }
-                if let Err(error) = animal.tick_with_bodies(world, target, dt, &obstacles) {
-                    self.startup_failure = Some(format!("Animal physics failed: {error}"));
-                    event_loop.exit();
-                    return false;
-                }
-                companion_bodies[index] = animal.body();
-            }
-        }
-        if self.renderer.is_some() {
-            let model = Mat4::from_rotation_translation(
-                Quat::from_rotation_y(self.actor_yaw),
-                self.actor_position,
-            );
-            let mut palette = frame.skin_matrices.to_vec();
-            for animal in &self.companions {
-                palette.extend(match animal.palette(model.inverse()) {
-                    Ok(palette) => palette,
-                    Err(error) => {
-                        self.startup_failure = Some(error);
-                        event_loop.exit();
-                        return false;
-                    }
-                });
-            }
-            self.pending_actor_pose = Some((palette, model));
-        }
-        self.animation_frames = self.animation_frames.saturating_add(1);
-        true
-    }
-
-    fn advance_projectiles(&mut self, dt: f32, event_loop: &ActiveEventLoop) {
-        let motions = if let Some(compute) = self
-            .motion_compute
-            .as_ref()
-            .filter(|_| self.cuda_projectiles)
-        {
-            if self.projectiles.is_empty() {
-                None
-            } else {
-                let inputs: Vec<_> = self
-                    .projectiles
-                    .iter()
-                    .map(|projectile| voxy_cuda::CudaProjectileInput {
-                        velocity: projectile.velocity,
-                        acceleration: ProjectileConfig::default().gravity,
-                    })
-                    .collect();
-                match compute.projectile_motion(&inputs, f64::from(dt)) {
-                    Ok(motions) => Some(motions),
-                    Err(error) => {
-                        let message = format!("Voxy CUDA projectile integration failed: {error}");
-                        eprintln!("{message}");
-                        self.startup_failure = Some(message);
-                        event_loop.exit();
-                        return;
-                    }
-                }
-            }
-        } else {
-            None
-        };
-        let Some(world) = &mut self.world else {
-            return;
-        };
-        let mut impacts = Vec::new();
-        let mut index = 0;
-        self.projectiles.retain_mut(|projectile| {
-            let motion = motions.as_ref().map(|batch| batch[index]);
-            index += 1;
-            let result = if let Some(motion) = motion {
-                physics_voxel::step_projectile_with_motion(
-                    world,
-                    projectile,
-                    f64::from(dt),
-                    ProjectileConfig::default(),
-                    motion.velocity,
-                    motion.displacement,
-                )
-            } else {
-                step_projectile_in_field(
-                    world,
-                    projectile,
-                    f64::from(dt),
-                    ProjectileConfig::default(),
-                    &ProjectileConfig::default().gravity,
-                )
-            };
-            match result {
-                Ok(ProjectileOutcome::Flying) => true,
-                Ok(ProjectileOutcome::Impact(hit)) => {
-                    impacts.push(hit);
-                    false
-                }
-                Ok(
-                    ProjectileOutcome::Expired
-                    | ProjectileOutcome::Unloaded { .. }
-                    | ProjectileOutcome::Unavailable { .. }
-                    | ProjectileOutcome::StepBudgetExhausted,
-                ) => false,
-                Err(error) => {
-                    eprintln!("Voxy projectile physics failed: {error}");
-                    false
-                }
-            }
-        });
-        let mut world_changed = false;
-        for hit in impacts {
-            let plan = plan_impact_explosion(
-                world,
-                world.registry(),
-                EditSource::Player(1),
-                hit,
-                Explosion {
-                    radius: 2,
-                    power: 100,
-                    attenuation_per_squared_voxel: 12,
-                    ..Explosion::default()
-                },
-            );
-            match plan {
-                Ok(DestructionPlan::Transaction(transaction)) => match world.commit(transaction) {
-                    Ok(receipt) => {
-                        self.dirty_chunks
-                            .extend(invalidated_derived_chunks(&receipt));
-                        if let Some(states) = self.water_states {
-                            wake_water_after_edits(
-                                world,
-                                states,
-                                &receipt.inverse.writes,
-                                &mut self.water_active,
-                            );
-                        }
-                        world_changed = true;
-                        self.explosion_commits += 1;
-                    }
-                    Err(error) => {
-                        eprintln!("Voxy explosion commit failed: {error}");
-                        event_loop.exit();
-                        return;
-                    }
-                },
-                Ok(DestructionPlan::NoOp) => {}
-                Err(error) => eprintln!("Voxy explosion planning failed: {error}"),
-            }
-        }
-        if world_changed {
-            self.refresh_world_geometry(event_loop);
-        }
-    }
-
-    fn advance_vehicle(
-        &mut self,
-        intent: controls::MoveIntent,
-        dt: f32,
-        event_loop: &ActiveEventLoop,
-    ) -> bool {
-        let (Some(world), Some(vehicle)) = (&self.world, &mut self.vehicle) else {
-            return false;
-        };
-        let input = VehicleInput {
-            throttle: f64::from(intent.local.y),
-            steering: f64::from(intent.local.x),
-            brake: intent.jump_pressed,
-        };
-        let config = VehicleConfig::default();
-        let step = if self.gpu_collisions.is_some() {
-            let program = self.gpu_collisions.as_ref().unwrap();
-            let Some(renderer) = &self.renderer else {
-                return false;
-            };
-            let started = self
-                .pending_vehicle_started
-                .get_or_insert_with(Instant::now);
-            if started.elapsed() >= Duration::from_secs(30) {
-                self.startup_failure = Some("GPU vehicle step timed out after 30 seconds".into());
-                self.pending_vehicle = None;
-                self.pending_vehicle_started = None;
-                event_loop.exit();
-                return false;
-            }
-            if let Err(error) = program.poll_native() {
-                self.startup_failure = Some(error.to_string());
-                event_loop.exit();
-                return false;
-            }
-            let task = self.pending_vehicle.get_or_insert_with(|| {
-                voxy_gpu::PendingGpuVehicle::new(
-                    *vehicle,
-                    input,
-                    f64::from(dt),
-                    config,
-                    world.registry(),
-                )
-            });
-            match task.try_step_with_integrator(
-                program,
-                renderer.queue(),
-                world,
-                |state, input, dt, config| {
-                    if !self.cuda_vehicle_motion {
-                        return Ok(None);
-                    }
-                    let compute = self
-                        .motion_compute
-                        .as_ref()
-                        .ok_or_else(|| "CUDA compute unavailable".to_string())?;
-                    voxy_demos::cuda_motion::character_motion(compute, state, input, dt, config)
-                        .map(|motion| Some((motion.velocity, motion.displacement)))
-                        .map_err(|error| error.to_string())
-                },
-            ) {
-                Ok(None) => return false,
-                Ok(Some((next, report))) => {
-                    *vehicle = next;
-                    self.pending_vehicle = None;
-                    self.pending_vehicle_started = None;
-                    self.gpu_vehicle_ticks += 1;
-                    Ok(report)
-                }
-                Err(voxy_gpu::VehicleGpuError::Character(physics::CharacterError::Sweep(
-                    voxy_gpu::CharacterGpuQueryError::Gpu(voxy_gpu::GpuSweepError::StaleWorld),
-                ))) => {
-                    self.pending_vehicle = None;
-                    return false;
-                }
-                Err(error) => Err(voxy_demos::cuda_motion::MotionError::Collision(
-                    error.to_string(),
-                )),
-            }
-        } else if self.cuda_vehicle_motion || self.cuda_collisions {
-            let Some(compute) = &self.motion_compute else {
-                return false;
-            };
-            physics_voxel::step_vehicle_with_chassis_step(
-                vehicle,
-                input,
-                f64::from(dt),
-                config,
-                |chassis, input, dt, config| {
-                    if self.cuda_collisions {
-                        voxy_demos::cuda_motion::step_character_collision(
-                            compute,
-                            world,
-                            world.registry(),
-                            chassis,
-                            input,
-                            dt,
-                            config,
-                            self.cuda_vehicle_motion,
-                        )
-                        .map_err(|error| {
-                            voxy_demos::cuda_motion::MotionError::Collision(error.to_string())
-                        })
-                    } else {
-                        voxy_demos::cuda_motion::step_character(
-                            compute,
-                            world,
-                            world.registry(),
-                            chassis,
-                            input,
-                            dt,
-                            config,
-                        )
-                    }
-                },
-            )
-        } else {
-            step_vehicle(
-                world,
-                world.registry(),
-                vehicle,
-                input,
-                f64::from(dt),
-                config,
-            )
-            .map_err(voxy_demos::cuda_motion::MotionError::from)
-        };
-        let step = match step {
-            Ok(step) => step,
-            Err(error) => {
-                let message = format!("Voxy vehicle physics failed: {error}");
-                eprintln!("{message}");
-                self.startup_failure = Some(message);
-                event_loop.exit();
-                return false;
-            }
-        };
-        self.actor_position = character_position(&vehicle.chassis);
-        self.peak_vehicle_speed = self
-            .peak_vehicle_speed
-            .max(vehicle.longitudinal_speed.abs());
-        #[allow(clippy::cast_possible_truncation)]
-        {
-            self.actor_yaw = vehicle.heading as f32;
-        }
-        if let Some(track) = &self.race_track {
-            match update_race(
-                track,
-                &mut self.race_progress,
-                step.previous_center,
-                step.current_center,
-                f64::from(dt),
-            ) {
-                Ok(true) if self.race_progress.finished => {
-                    println!("Voxy race finished: {:.2}s", self.race_progress.elapsed);
-                }
-                Ok(true) => println!(
-                    "Voxy checkpoint: {}/{} lap {}",
-                    self.race_progress.next_checkpoint,
-                    track.checkpoints().len(),
-                    self.race_progress.completed_laps + 1
-                ),
-                Ok(false) => {}
-                Err(error) => {
-                    eprintln!("Voxy race progress failed: {error}");
-                    event_loop.exit();
-                }
-            }
-        }
-        true
-    }
-
-    fn refresh_world_geometry(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(next_epoch) = self.derivation_epoch.checked_add(1) else {
-            eprintln!("Voxy derived-data epoch exhausted");
-            event_loop.exit();
-            return;
-        };
-        self.derivation_epoch = next_epoch;
-        self.rebuild_pending = Some(next_epoch);
-        self.start_rebuild();
-    }
-
-    fn start_rebuild(&mut self) {
-        if self.rebuild.is_some() || self.rebuild_pending.is_none() {
-            return;
-        }
-        let Some(world) = self.world.clone() else {
-            return;
-        };
-        // Only chunks invalidated by commits since the last rebuild are derived again;
-        // their merged output equals a full resident rebuild.
-        let positions: Vec<ChunkPos> = self
-            .resident_positions
-            .iter()
-            .copied()
-            .filter(|pos| self.dirty_chunks.contains(pos))
-            .collect();
-        self.dirty_chunks.clear();
-        let epoch = self.derivation_epoch;
-        self.rebuild_pending = None;
-        if positions.is_empty() {
-            return;
-        }
-        self.rebuild = Some(std::thread::spawn(move || {
-            let started = Instant::now();
-            let result = rebuild_bootstrap_chunks(&world, &positions, epoch);
-            (epoch, started.elapsed(), result)
-        }));
-    }
-
-    fn poll_rebuild(&mut self, event_loop: &ActiveEventLoop) {
-        if !self
-            .rebuild
-            .as_ref()
-            .is_some_and(std::thread::JoinHandle::is_finished)
-        {
-            return;
-        }
-        let Some(worker) = self.rebuild.take() else {
-            return;
-        };
-        let Ok((epoch, duration, result)) = worker.join() else {
-            eprintln!("Voxy geometry worker panicked");
-            event_loop.exit();
-            return;
-        };
-        let chunks = match result {
-            Ok(chunks) => chunks,
-            Err(error) => {
-                eprintln!("Voxy post-destruction rebuild failed: {error}");
-                event_loop.exit();
-                return;
-            }
-        };
-        // Results stay valid for chunks no later commit invalidated; those chunks are
-        // already in `dirty_chunks` and rebuilt below when the epoch moved on.
-        let rebuilt = chunks.len();
-        for chunk in chunks {
-            self.derived_chunks.insert(chunk.pos, chunk);
-        }
-        let uploads = self
-            .derived_chunks
-            .values()
-            .map(|chunk| (chunk.pos, &chunk.mesh, &chunk.light))
-            .collect::<Vec<_>>();
-        if let Some(renderer) = &mut self.renderer
-            && let Err(error) = renderer.upload_lit_chunks(&uploads, self.camera_anchor)
-        {
-            eprintln!("Voxy post-destruction upload failed: {error}");
-            event_loop.exit();
-            return;
-        }
-        println!(
-            "Voxy background rebuild: {:.2}ms ({rebuilt} chunks)",
-            duration.as_secs_f64() * 1000.0
-        );
-        if epoch != self.derivation_epoch {
-            self.start_rebuild();
-        }
-    }
-
-    fn advance_water(&mut self, event_loop: &ActiveEventLoop) {
-        if self.gpu_water.is_some() {
-            if let Err(error) = self.advance_gpu_water(event_loop) {
-                self.startup_failure = Some(format!("Voxy GPU water failed: {error}"));
-                event_loop.exit();
-            }
-            return;
-        }
-        self.water_tick_divider = (self.water_tick_divider + 1) % 60;
-        if self.water_tick_divider != 0 || self.water_active.is_empty() {
-            return;
-        }
-        let (Some(world), Some(states)) = (&mut self.world, self.water_states) else {
-            return;
-        };
-        let budget = WaterBudget::default();
-        let deferred = self
-            .water_active
-            .split_off(self.water_active.len().min(budget.max_active));
-        let plan = if let Some(program) = &self.cuda_water {
-            let outcome = program
-                .plan_world(
-                    world,
-                    world.registry(),
-                    states,
-                    &self.water_active,
-                    EditSource::Simulation,
-                    budget,
-                )
-                .map_err(|error| error.to_string());
-            if outcome.is_ok() {
-                self.cuda_water_ticks += 1;
-            }
-            outcome
-        } else {
-            step_water(
-                world,
-                world.registry(),
-                states,
-                &self.water_active,
-                EditSource::Simulation,
-                budget,
-            )
-            .map_err(|error| error.to_string())
-        };
-        let changed = match plan {
-            Ok(WaterPlan::Settled) => {
-                self.water_active = deferred;
-                false
-            }
-            Ok(WaterPlan::Transaction { edit, next_active }) => match world.commit(edit) {
-                Ok(receipt) => {
-                    self.dirty_chunks
-                        .extend(invalidated_derived_chunks(&receipt));
-                    self.water_active = deferred;
-                    self.water_active.extend(next_active.into_vec());
-                    // Order is not observable by the planner: `step_water` copies the active
-                    // slice into a `BTreeSet` and emits `next_active` sorted. It only decides
-                    // which cells `split_off(max_active)` defers once the list exceeds the
-                    // budget, where the GPU path already keys that partition on sorted order.
-                    self.water_active.sort_unstable();
-                    self.water_active.dedup();
-                    self.water_commits += 1;
-                    true
-                }
-                Err(error) => {
-                    self.startup_failure = Some(format!("Voxy water commit failed: {error}"));
-                    eprintln!("Voxy water commit failed: {error}");
-                    event_loop.exit();
-                    return;
-                }
-            },
-            Err(error) => {
-                self.startup_failure = Some(format!("Voxy water simulation failed: {error}"));
-                eprintln!("Voxy water simulation failed: {error}");
-                event_loop.exit();
-                return;
-            }
-        };
-        if changed {
-            self.refresh_world_geometry(event_loop);
-        }
-    }
-
-    fn advance_gpu_water(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
-        let program = self
-            .gpu_water
-            .as_ref()
-            .ok_or("GPU water program unavailable")?;
-        program.poll_native().map_err(|error| error.to_string())?;
-        if let Some(mut work) = self.pending_water.take() {
-            let outcome = work.plan.try_plan().map_err(|error| error.to_string())?;
-            let Some(plan) = outcome else {
-                if work.started.elapsed() > Duration::from_secs(30) {
-                    return Err("GPU water readback timed out".into());
-                }
-                self.pending_water = Some(work);
-                return Ok(());
-            };
-            self.gpu_water_ticks += 1;
-            if self.gpu_water_ticks == 1 {
-                println!(
-                    "Voxy first GPU water tick completed: {} active cells",
-                    work.active.len()
-                );
-            }
-            let world = self.world.as_mut().ok_or("GPU water world unavailable")?;
-            let outcome = publish_water_plan(
-                world,
-                &mut self.water_active,
-                &mut self.dirty_chunks,
-                work.active,
-                plan,
-            )?;
-            if outcome == WaterPublication::Retry {
-                self.water_tick_divider = 59;
-            }
-            if outcome == WaterPublication::Committed {
-                self.water_commits += 1;
-                self.refresh_world_geometry(event_loop);
-            }
-            return Ok(());
-        }
-        self.water_tick_divider = (self.water_tick_divider + 1) % 60;
-        if self.water_tick_divider != 0 || self.water_active.is_empty() {
-            return Ok(());
-        }
-        let world = self.world.as_ref().ok_or("GPU water world unavailable")?;
-        let states = self.water_states.ok_or("GPU water states unavailable")?;
-        let renderer = self
-            .renderer
-            .as_ref()
-            .ok_or("GPU water renderer unavailable")?;
-        let budget = WaterBudget::default();
-        self.water_active.sort_unstable();
-        self.water_active.dedup();
-        let active: Vec<_> = self
-            .water_active
-            .drain(..self.water_active.len().min(budget.max_active))
-            .collect();
-        let plan = program
-            .begin_plan_world(
-                renderer.queue(),
-                world,
-                world.registry(),
-                states,
-                &active,
-                EditSource::Simulation,
-                budget,
-            )
-            .map_err(|error| error.to_string())?;
-        self.pending_water = Some(PendingGameWater {
-            plan,
-            active,
-            started: Instant::now(),
-        });
-        Ok(())
-    }
-
-    fn release_autopilot_water(&mut self) -> Result<(), String> {
-        let bed = self
-            .autopilot_water_bed
-            .ok_or("autopilot has no natural water bed")?;
-        let world = self.world.as_mut().ok_or("autopilot world unavailable")?;
-        let states = self
-            .water_states
-            .ok_or("autopilot water states unavailable")?;
-        let plan = physics_voxel::plan_explosion(
-            world,
-            world.registry(),
-            EditSource::Player(1),
-            Explosion {
-                center: bed,
-                radius: 0,
-                ..Explosion::default()
-            },
-        )
-        .map_err(|error| error.to_string())?;
-        let DestructionPlan::Transaction(edit) = plan else {
-            return Err("autopilot water bed no longer destructible".into());
-        };
-        let receipt = world.commit(edit).map_err(|error| error.to_string())?;
-        self.dirty_chunks
-            .extend(invalidated_derived_chunks(&receipt));
-        wake_water_after_edits(
-            world,
-            states,
-            &receipt.inverse.writes,
-            &mut self.water_active,
-        );
-        self.explosion_commits += 1;
-        println!("Voxy autopilot destroyed natural water bed at {bed:?}");
-        Ok(())
-    }
-
-    fn advance_autopilot(&mut self, event_loop: &ActiveEventLoop) -> bool {
-        let Some(current_tick) = self.autopilot_tick else {
-            return true;
-        };
-        let Some(tick) = current_tick.checked_add(1) else {
-            eprintln!("Voxy autopilot tick overflow");
-            event_loop.exit();
-            return false;
-        };
-        self.autopilot_tick = Some(tick);
-        apply_autopilot_controls(&mut self.input, tick);
-        match tick {
-            1 => {
-                self.input.mouse_motion((120.0, -35.0));
-            }
-            70 => self.input.key(KeyCode::Space, ElementState::Pressed, false),
-            71 => self
-                .input
-                .key(KeyCode::Space, ElementState::Released, false),
-            100 | 360 => self.input.queue_fire(),
-            180 => self.toggle_driving(),
-            240 => {
-                if let Err(error) = self.release_autopilot_water() {
-                    self.startup_failure = Some(error);
-                    event_loop.exit();
-                    return false;
-                }
-                self.refresh_world_geometry(event_loop);
-            }
-            600 => {
-                let camera_moved = (self.camera.yaw - self.autopilot_initial_yaw).abs() > 0.01;
-                let character_moved = self.actor_position.distance(self.autopilot_start) > 0.5;
-                let passed = self.presented_frames >= 60
-                    && camera_moved
-                    && character_moved
-                    && self.water_commits > 0
-                    && self.explosion_commits > 0
-                    && self.peak_vehicle_speed > 0.1
-                    && self.animation_frames > 500;
-                self.autopilot_result = Some(passed);
-                println!(
-                    "Voxy CUDA collision ticks completed: {}",
-                    self.cuda_collision_ticks
-                );
-                println!("Voxy GPU water ticks completed: {}", self.gpu_water_ticks);
-                println!("Voxy CUDA water ticks completed: {}", self.cuda_water_ticks);
-                println!(
-                    "Voxy GPU vehicle ticks completed: {}",
-                    self.gpu_vehicle_ticks
-                );
-                println!(
-                    "Voxy GPU character ticks completed: {}",
-                    self.gpu_character_ticks
-                );
-                if passed {
-                    println!(
-                        "Voxy autopilot passed: water={}, explosions={}, peak_vehicle={:.2}, animation_frames={}, presented_frames={}",
-                        self.water_commits,
-                        self.explosion_commits,
-                        self.peak_vehicle_speed,
-                        self.animation_frames,
-                        self.presented_frames
-                    );
-                } else {
-                    eprintln!(
-                        "Voxy autopilot failed: camera={camera_moved}, movement={character_moved}, water={}, explosions={}, peak_vehicle={:.2}, animation_frames={}, presented_frames={}",
-                        self.water_commits,
-                        self.explosion_commits,
-                        self.peak_vehicle_speed,
-                        self.animation_frames,
-                        self.presented_frames
-                    );
-                }
-                event_loop.exit();
-                return false;
-            }
-            _ => {}
-        }
-        true
-    }
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-fn character_position(character: &CharacterState) -> Vec3 {
-    Vec3::new(
-        character.body.anchor.x as f32
-            + ((character.body.min[0] + character.body.max[0]) * 0.5) as f32,
-        character.body.anchor.y as f32 + character.body.min[1] as f32,
-        character.body.anchor.z as f32
-            + ((character.body.min[2] + character.body.max[2]) * 0.5) as f32,
-    )
-}
-
-#[allow(clippy::cast_possible_truncation)]
-fn camera_collision(world: &World, target: Vec3, desired_eye: Vec3) -> Vec3 {
-    let offset = desired_eye - target;
-    let distance = offset.length();
-    if distance <= f32::EPSILON {
-        return desired_eye;
-    }
-    let floor = target.floor();
-    let origin = RayOrigin {
-        voxel: VoxelPos {
-            x: floor.x as i64,
-            y: floor.y as i64,
-            z: floor.z as i64,
-        },
-        offset: [
-            f64::from(target.x - floor.x),
-            f64::from(target.y - floor.y),
-            f64::from(target.z - floor.z),
-        ],
-    };
-    let direction = offset / distance;
-    let result = raycast(
-        world,
-        origin,
-        direction.to_array().map(f64::from),
-        RaycastConfig {
-            max_distance: f64::from(distance),
-            max_steps: 128,
-        },
-    );
-    match result {
-        Ok(RaycastResult::Hit(hit)) => target + direction * (hit.distance as f32 - 0.3).max(0.75),
-        _ => desired_eye,
-    }
-}
-
-#[allow(clippy::cast_possible_truncation)]
-fn ray_origin(position: Vec3) -> RayOrigin {
-    let floor = position.floor();
-    RayOrigin {
-        voxel: VoxelPos {
-            x: floor.x as i64,
-            y: floor.y as i64,
-            z: floor.z as i64,
-        },
-        offset: [
-            f64::from(position.x - floor.x),
-            f64::from(position.y - floor.y),
-            f64::from(position.z - floor.z),
-        ],
-    }
-}
-
-fn apply_autopilot_controls(input: &mut InputState, tick: u64) {
-    for (key, pressed) in [
-        (KeyCode::KeyW, (1..600).contains(&tick)),
-        (KeyCode::KeyA, (181..240).contains(&tick)),
-    ] {
-        input.key(
-            key,
-            if pressed {
-                ElementState::Pressed
-            } else {
-                ElementState::Released
-            },
-            false,
-        );
-    }
-}
-
-/// Spawn above every collidable cell under the actor's straddling AABB footprint.
-fn terrain_spawn(world: &World) -> Result<VoxelPos, String> {
-    use voxy_world::{CollisionShape, Sample, VoxelView};
-    let mut surface = None;
-    for x in [15, 16] {
-        for z in [15, 16] {
-            let mut height = None;
-            for y in (-32..=63).rev() {
-                let block = match world.sample(VoxelPos { x, y, z }) {
-                    Sample::Loaded(block) => block,
-                    _ => return Err("spawn column is not fully loaded".into()),
-                };
-                let definition = world.registry().get(block).ok_or("unknown spawn block")?;
-                if definition.collision != CollisionShape::Empty {
-                    height = Some(y);
-                    break;
-                }
-            }
-            let height = height.ok_or("spawn has no supporting terrain")?;
-            surface = Some(surface.map_or(height, |prior: i64| prior.max(height)));
-        }
-    }
-    let y = surface.ok_or("spawn footprint is empty")? + 1;
-    if y > 61 {
-        return Err("spawn lacks loaded headroom".into());
-    }
-    Ok(VoxelPos { x: 16, y, z: 16 })
-}
-
-fn terrain_water_cells(
-    scene: &BootstrapScene,
-    states: WaterStates,
-) -> Result<Vec<VoxelPos>, String> {
-    use voxy_world::VoxelView;
-    let mut cells = Vec::new();
-    for chunk in &scene.chunks {
-        let snapshot = scene
-            .world
-            .chunk(chunk.pos)
-            .ok_or("water chunk is not loaded")?;
-        let base_x = chunk
-            .pos
-            .x
-            .checked_mul(32)
-            .ok_or("water coordinate overflow")?;
-        let base_y = chunk
-            .pos
-            .y
-            .checked_mul(32)
-            .ok_or("water coordinate overflow")?;
-        let base_z = chunk
-            .pos
-            .z
-            .checked_mul(32)
-            .ok_or("water coordinate overflow")?;
-        for y in 0..32_u8 {
-            for z in 0..32_u8 {
-                for x in 0..32_u8 {
-                    let local =
-                        voxy_world::LocalPos::new(x, y, z).map_err(|error| error.to_string())?;
-                    if states.0.contains(&snapshot.data.blocks.get(local.index())) {
-                        cells.push(VoxelPos {
-                            x: base_x + i64::from(x),
-                            y: base_y + i64::from(y),
-                            z: base_z + i64::from(z),
-                        });
-                    }
-                }
-            }
-        }
-    }
-    Ok(cells)
-}
-
-#[derive(Debug, Eq, PartialEq)]
-enum WaterPublication {
-    Settled,
-    Committed,
-    Retry,
-}
-
-fn publish_water_plan(
-    world: &mut World,
-    active: &mut Vec<VoxelPos>,
-    dirty: &mut BTreeSet<ChunkPos>,
-    submitted: Vec<VoxelPos>,
-    plan: WaterPlan,
-) -> Result<WaterPublication, String> {
-    let outcome = match plan {
-        WaterPlan::Settled => WaterPublication::Settled,
-        WaterPlan::Transaction { edit, next_active } => match world.commit(edit) {
-            Ok(receipt) => {
-                dirty.extend(invalidated_derived_chunks(&receipt));
-                active.extend(next_active.into_vec());
-                WaterPublication::Committed
-            }
-            Err(voxy_world::CommitError::RevisionConflict { .. }) => {
-                active.extend(submitted);
-                WaterPublication::Retry
-            }
-            Err(error) => return Err(error.to_string()),
-        },
-    };
-    active.sort_unstable();
-    active.dedup();
-    Ok(outcome)
-}
-
-/// Select existing submerged terrain away from resident boundaries. The
-/// autopilot destroys only this real support block to exercise edit-triggered flow.
-fn natural_water_bed(world: &World, states: WaterStates, water: &[VoxelPos]) -> Option<VoxelPos> {
-    use voxy_world::{BlockStateId, Sample, VoxelView};
-    water.iter().find_map(|&source| {
-        let bed = VoxelPos {
-            y: source.y.checked_sub(1)?,
-            ..source
-        };
-        let Sample::Loaded(block) = world.sample(bed) else {
-            return None;
-        };
-        if block == BlockStateId::AIR || states.0.contains(&block) {
-            return None;
-        }
-        // Flow can wake several neighbors over later ticks; keep a loaded margin.
-        for dx in -2..=2 {
-            for dy in -2..=2 {
-                for dz in -2..=2 {
-                    let pos = VoxelPos {
-                        x: bed.x.checked_add(dx)?,
-                        y: bed.y.checked_add(dy)?,
-                        z: bed.z.checked_add(dz)?,
-                    };
-                    if !matches!(world.sample(pos), Sample::Loaded(_)) {
-                        return None;
-                    }
-                }
-            }
-        }
-        match physics_voxel::plan_explosion(
-            world,
-            world.registry(),
-            EditSource::Player(1),
-            Explosion {
-                center: bed,
-                radius: 0,
-                ..Explosion::default()
-            },
-        ) {
-            Ok(DestructionPlan::Transaction(_)) => Some(bed),
-            _ => None,
-        }
-    })
-}
-
-/// Reactivate existing water touching committed edits, preserving pending work.
-fn wake_water_after_edits(
-    world: &World,
-    states: WaterStates,
-    changed: &[voxy_world::VoxelWrite],
-    active: &mut Vec<VoxelPos>,
-) {
-    use voxy_world::{Sample, VoxelView};
-    let before = active.len();
-    for edit in changed {
-        for (dx, dy, dz) in [
-            (0, 0, 0),
-            (-1, 0, 0),
-            (1, 0, 0),
-            (0, -1, 0),
-            (0, 1, 0),
-            (0, 0, -1),
-            (0, 0, 1),
-        ] {
-            let (Some(x), Some(y), Some(z)) = (
-                edit.pos.x.checked_add(dx),
-                edit.pos.y.checked_add(dy),
-                edit.pos.z.checked_add(dz),
-            ) else {
-                continue;
-            };
-            let position = VoxelPos { x, y, z };
-            if let Sample::Loaded(block) = world.sample(position)
-                && states.0.contains(&block)
-            {
-                active.push(position);
-            }
-        }
-    }
-    if active.len() > before {
-        // Dedupe once per commit instead of rebuilding a set of the whole list. Order is not
-        // observable by the planner (see `advance_water`); it only affects which cells the
-        // `split_off(max_active)` partition defers when the list exceeds the budget.
-        active.sort_unstable();
-        active.dedup();
-    }
-}
-
-fn bootstrap_water_states(world: &World) -> Result<WaterStates, String> {
-    let mut states = Vec::with_capacity(8);
-    for level in 1..=8 {
-        let key =
-            ResourceKey::parse(format!("voxy:water_{level}")).map_err(|error| error.to_string())?;
-        states.push(
-            world
-                .registry()
-                .find(&key)
-                .ok_or_else(|| format!("missing built-in state {key:?}"))?,
-        );
-    }
-    let states: [_; 8] = states
-        .try_into()
-        .map_err(|_| "invalid built-in water state count".to_owned())?;
-    WaterStates(states)
-        .validate(world.registry())
-        .map_err(|error| error.to_string())
-}
-
-fn bootstrap_actor() -> Result<(AnimatedActor, SkinnedMesh), Box<dyn std::error::Error>> {
-    let joints = [
-        ("root", Vec3::ZERO),
-        ("left-leg", Vec3::new(-0.28, 1.05, 0.0)),
-        ("right-leg", Vec3::new(0.28, 1.05, 0.0)),
-        ("left-arm", Vec3::new(-0.68, 2.35, 0.0)),
-        ("right-arm", Vec3::new(0.68, 2.35, 0.0)),
-    ];
-    let skeleton = Skeleton::new(
-        joints
-            .into_iter()
-            .enumerate()
-            .map(|(index, (name, pivot))| Joint {
-                name: Arc::from(name),
-                parent: (index != 0).then_some(0),
-                bind_local: Transform {
-                    translation: pivot,
-                    ..Transform::IDENTITY
-                },
-                inverse_bind: Mat4::from_translation(-pivot),
-            })
-            .collect(),
-    )?;
-    let clip = Arc::new(AnimationClip::new(
-        "walk-cycle",
-        1.0,
-        Playback::Loop,
-        vec![
-            JointTrack::default(),
-            limb_swing(0.62),
-            limb_swing(-0.62),
-            limb_swing(-0.52),
-            limb_swing(0.52),
-        ],
-        &skeleton,
-    )?);
-    let mut vertices = Vec::new();
-    let mut indices = Vec::new();
-    push_actor_box(
-        &mut vertices,
-        &mut indices,
-        [-0.5, 1.0, -0.28],
-        [0.5, 2.5, 0.28],
-        0,
-    );
-    push_actor_box(
-        &mut vertices,
-        &mut indices,
-        [-0.46, 2.5, -0.36],
-        [0.46, 3.38, 0.36],
-        0,
-    );
-    push_actor_box(
-        &mut vertices,
-        &mut indices,
-        [-0.5, 0.0, -0.24],
-        [-0.06, 1.12, 0.24],
-        1,
-    );
-    push_actor_box(
-        &mut vertices,
-        &mut indices,
-        [0.06, 0.0, -0.24],
-        [0.5, 1.12, 0.24],
-        2,
-    );
-    push_actor_box(
-        &mut vertices,
-        &mut indices,
-        [-0.82, 1.05, -0.2],
-        [-0.5, 2.4, 0.2],
-        3,
-    );
-    push_actor_box(
-        &mut vertices,
-        &mut indices,
-        [0.5, 1.05, -0.2],
-        [0.82, 2.4, 0.2],
-        4,
-    );
-    if animals::check_requested() {
-        vertices.clear();
-        indices.clear();
-    }
-    animals::append_mesh(&mut vertices, &mut indices, false, 5)?;
-    animals::append_mesh(
-        &mut vertices,
-        &mut indices,
-        true,
-        5 + (animals::JOINTS / 2) as u16,
-    )?;
-    let mesh = SkinnedMesh::new(vertices, indices, 5 + animals::JOINTS as u16)?;
-    Ok((
-        AnimatedActor {
-            skeleton,
-            animator: Animator::new(clip),
-        },
-        mesh,
-    ))
-}
-
-fn limb_swing(amount: f32) -> JointTrack {
-    JointTrack {
-        rotations: [amount, -amount, amount]
-            .into_iter()
-            .zip([0.0, 0.5, 1.0])
-            .map(|(angle, time)| QuatKey {
-                time,
-                value: Quat::from_rotation_x(angle),
-            })
-            .collect(),
-        ..JointTrack::default()
-    }
-}
-
-fn push_actor_box(
-    vertices: &mut Vec<SkinnedVertex>,
-    indices: &mut Vec<u32>,
-    min: [f32; 3],
-    max: [f32; 3],
-    joint: u16,
-) {
-    let corners = [
-        [min[0], min[1], min[2]],
-        [max[0], min[1], min[2]],
-        [max[0], max[1], min[2]],
-        [min[0], max[1], min[2]],
-        [min[0], min[1], max[2]],
-        [max[0], min[1], max[2]],
-        [max[0], max[1], max[2]],
-        [min[0], max[1], max[2]],
-    ];
-    let faces = [
-        ([0, 3, 2, 1], [0.0, 0.0, -1.0]),
-        ([4, 5, 6, 7], [0.0, 0.0, 1.0]),
-        ([0, 4, 7, 3], [-1.0, 0.0, 0.0]),
-        ([1, 2, 6, 5], [1.0, 0.0, 0.0]),
-        ([0, 1, 5, 4], [0.0, -1.0, 0.0]),
-        ([3, 7, 6, 2], [0.0, 1.0, 0.0]),
-    ];
-    for (face, normal) in faces {
-        let start = u32::try_from(vertices.len()).expect("actor mesh stays small");
-        for (corner, uv) in face
-            .into_iter()
-            .zip([[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]])
-        {
-            vertices.push(actor_vertex(corners[corner], normal, uv, joint));
-        }
-        indices.extend([start, start + 1, start + 2, start, start + 2, start + 3]);
-    }
-}
-
-fn actor_vertex(position: [f32; 3], normal: [f32; 3], uv: [f32; 2], joint: u16) -> SkinnedVertex {
-    SkinnedVertex {
-        position,
-        normal,
-        uv,
-        joints: [joint, 0, 0, 0],
-        weights: [u16::MAX, 0, 0, 0],
-    }
-}
-
-fn loading_title(percent: u8, stage: &str) -> String {
-    let percent = percent.min(100);
-    let filled = usize::from(percent / 5);
-    let empty = 20_usize.saturating_sub(filled);
-    format!(
-        "Voxy Tamagotchi |{}{}| {percent:3}%  {stage}",
-        "█".repeat(filled),
-        "░".repeat(empty)
-    )
-}
-
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if animals::check_requested() {
         std::env::set_current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))?;
     }
     let arguments: Vec<_> = std::env::args().skip(1).collect();
-    if arguments.first().is_some_and(|arg| arg == "--vegetation") {
-        let kind = match arguments.get(1).map(String::as_str) {
-            None | Some("tree") => voxy_model::plants::PlantKind::Tree,
-            Some("shrub") => voxy_model::plants::PlantKind::Shrub,
-            _ => return Err("--vegetation expects tree or shrub".into()),
-        };
-        let seed = arguments
-            .iter()
-            .position(|a| a == "--seed")
-            .map(|i| {
-                arguments
-                    .get(i + 1)
-                    .ok_or("--seed requires a value")?
-                    .parse::<u64>()
-                    .map_err(|_| "invalid seed")
-            })
-            .transpose()?
-            .unwrap_or(42);
-        let height = arguments
-            .iter()
-            .position(|a| a == "--height")
-            .map(|i| {
-                arguments
-                    .get(i + 1)
-                    .ok_or("--height requires a value")?
-                    .parse::<f32>()
-                    .map_err(|_| "invalid height")
-            })
-            .transpose()?
-            .unwrap_or(if kind == voxy_model::plants::PlantKind::Tree {
-                7.0
-            } else {
-                1.6
-            });
-        let bytes = voxy_model::plants::generate_plant_glb(voxy_model::plants::PlantOptions {
-            kind,
-            seed,
-            height,
-        })?;
-        let output = arguments
-            .iter()
-            .position(|a| a == "--output")
-            .map(|i| {
-                arguments
-                    .get(i + 1)
-                    .map(std::path::PathBuf::from)
-                    .ok_or("--output requires a path")
-            })
-            .transpose()?
-            .unwrap_or_else(|| {
-                std::path::PathBuf::from(format!("artifacts/vegetation/{kind:?}-{seed}.glb"))
-            });
-        if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&output, bytes)?;
-        println!("Generated plant: {}", output.display());
-        if arguments.iter().any(|a| a == "--export-only") {
-            return Ok(());
-        }
-        let preview = output.with_extension("preview.glb");
-        std::fs::write(
-            &preview,
-            voxy_model::plants::generate_plant_editor_glb(voxy_model::plants::PlantOptions {
-                kind,
-                seed,
-                height,
-            })?,
-        )?;
-        println!(
-            "Editor opens a simplified material preview; full PBR asset retained at {}",
-            output.display()
-        );
-        return voxy_editor::run_model_viewport(
-            &voxy_editor::ModelSource::File(preview),
-            if arguments.iter().any(|a| a == "--smoke") {
-                voxy_editor::ViewportMode::Smoke
-            } else {
-                voxy_editor::ViewportMode::Interactive
-            },
-        );
-    }
-
-    if arguments.first().is_some_and(|arg| arg == "--game-package") {
-        let path = arguments.get(1).ok_or("--game-package requires a path")?;
-        let mode = match arguments.get(2).map(String::as_str) {
-            None | Some("--game") => voxy_editor::ViewportMode::Game,
-            Some("--game-check") => voxy_editor::ViewportMode::GameCheck,
-            Some("--game-native-smoke") => voxy_editor::ViewportMode::GameSmoke,
-            _ => return Err("unsupported packaged game mode".into()),
-        };
-        if arguments.len() > 3 {
-            return Err("unexpected packaged game arguments".into());
-        }
-        return voxy_editor::run_packaged_game(std::path::Path::new(path), mode);
-    }
-
-    if let Some(command) = arguments
-        .first()
-        .filter(|arg| matches!(arg.as_str(), "--model" | "--model-manifest"))
-    {
-        let path = arguments.get(1).ok_or("missing model/manifest path")?;
-        let source = if command == "--model-manifest" {
-            voxy_editor::ModelSource::Manifest {
-                path: path.into(),
-                asset: voxy_assets::AssetId(
-                    arguments.get(2).ok_or("missing logical asset ID")?.clone(),
-                ),
-            }
-        } else {
-            voxy_editor::ModelSource::File(path.into())
-        };
-        let scene = arguments
-            .iter()
-            .position(|arg| arg == "--scene")
-            .map(|index| {
-                arguments
-                    .get(index + 1)
-                    .ok_or("--scene requires a path")
-                    .map(std::path::Path::new)
-            })
-            .transpose()?;
-        if let Some(index) = arguments.iter().position(|arg| arg == "--export-game") {
-            let output = arguments
-                .get(index + 1)
-                .ok_or("--export-game requires an output path")?;
-            return voxy_editor::export_game_package(
-                &source,
-                scene.ok_or("--export-game requires --scene")?,
-                std::path::Path::new(output),
-            );
-        }
-        let mode = if arguments
-            .iter()
-            .any(|arg| arg == "--animation-native-smoke")
-        {
-            voxy_editor::ViewportMode::AnimationSmoke
-        } else if arguments.iter().any(|arg| arg == "--game-native-smoke") {
-            voxy_editor::ViewportMode::GameSmoke
-        } else if arguments.iter().any(|arg| arg == "--game-check") {
-            voxy_editor::ViewportMode::GameCheck
-        } else if arguments.iter().any(|arg| arg == "--game") {
-            voxy_editor::ViewportMode::Game
-        } else if arguments.iter().any(|arg| arg == "--smoke") {
-            voxy_editor::ViewportMode::Smoke
-        } else {
-            voxy_editor::ViewportMode::Interactive
-        };
-        return voxy_editor::run_model_viewport_with_scene(&source, mode, scene);
+    if let Some(()) = handle_early_cli_commands(&arguments)? {
+        return Ok(());
     }
 
     terrain_options::TerrainBackend::parse(std::env::args().skip(1))
@@ -2642,6 +1358,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let graphics =
         graphics_options::parse(std::env::args().skip(1)).map_err(std::io::Error::other)?;
     let _upscaling = graphics_options::load_upscaling(&voxy_render::NoUpscaler)
+        .map_err(std::io::Error::other)?;
+    let terrain_radius =
+        terrain_options::startup_radius(std::env::args().skip(1)).map_err(std::io::Error::other)?;
+    let terrain_layers =
+        terrain_options::terrain_layers(std::env::args().skip(1)).map_err(std::io::Error::other)?;
+    let far_lod =
+        terrain_options::far_lod(std::env::args().skip(1)).map_err(std::io::Error::other)?;
+    let far_refresh_sync = std::env::args().any(|arg| arg == "--far-refresh-sync");
+    terrain_options::validate_options(terrain_radius, terrain_layers, far_lod.as_ref())
         .map_err(std::io::Error::other)?;
     let autopilot_requested = std::env::args().any(|arg| arg == "--autopilot")
         || std::env::var("VOXY_AUTOPILOT").is_ok_and(|value| value == "1");
@@ -2666,20 +1391,62 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Wait);
-    let camcorder_mode = std::env::args()
-        .any(|arg| matches!(arg.as_str(), "--camcorder" | "--videocam" | "--video"))
-        || std::env::var("VOXY_CAMCORDER").is_ok_and(|value| value == "1");
-    let clean_cam_mode = !camcorder_mode
-        && (animals::check_requested()
-            || std::env::args().any(|arg| matches!(arg.as_str(), "--cam" | "--clean-cam"))
-            || std::env::var("VOXY_CAM").is_ok_and(|value| value == "1"));
-    let bodycam_mode = camcorder_mode
-        || clean_cam_mode
-        || std::env::args().any(|arg| matches!(arg.as_str(), "--bodycam" | "--photoreal"))
-        || std::env::var("VOXY_BODYCAM").is_ok_and(|value| value == "1");
+    let app_tick::present_pacing::WindowModes {
+        bodycam: bodycam_mode,
+        clean_cam: clean_cam_mode,
+        camcorder: camcorder_mode,
+        far_photoreal_fast,
+        near_photoreal_fast,
+        vegetation_reduced,
+        photoreal_scale,
+        bodycam_quality,
+    } = app_tick::present_pacing::parse_window_modes().map_err(std::io::Error::other)?;
+    let profile = frame_profile::Profile::parse(std::env::args().skip(1), false)
+        .map_err(std::io::Error::other)?;
+    if let Some(p) = &profile {
+        eprintln!("Voxy profile enabled: {p:?}");
+    }
+    if profile.is_some() && autopilot_requested {
+        return Err("--profile and --autopilot are mutually exclusive".into());
+    }
+    if profile.as_ref().is_some_and(|p| {
+        matches!(
+            p.scenario,
+            frame_profile::Scenario::Terrain
+                | frame_profile::Scenario::FarEdit
+                | frame_profile::Scenario::FarEditRace
+        )
+    }) && !std::env::args().any(|arg| arg == "--stream-terrain")
+    {
+        return Err("terrain/far-edit profile requires --stream-terrain".into());
+    }
+    if profile.as_ref().is_some_and(|p| {
+        matches!(
+            p.scenario,
+            frame_profile::Scenario::FarEdit | frame_profile::Scenario::FarEditRace
+        )
+    }) && far_lod.is_none()
+    {
+        return Err("far-edit/far-edit-race profile requires --far-lod".into());
+    }
+    let shadow_audit = std::env::var("VOXY_VEGETATION_SHADOW_ROUTE_AUDIT").as_deref() == Ok("1");
+    if shadow_audit
+        && (bodycam_mode
+            || !profile
+                .as_ref()
+                .is_some_and(|profile| profile.scenario == frame_profile::Scenario::Water))
+    {
+        return Err("shadow route audit requires the orthographic water profile".into());
+    }
     let mut app = VoxyApp {
+        profile,
+        shadow_audit,
         animal_check: animals::check_requested(),
         graphics,
+        terrain_radius,
+        terrain_layers,
+        far_lod,
+        far_refresh_sync,
         motion_compute,
         cuda_water,
         cuda_projectiles: std::env::args().any(|arg| arg == "--cuda-projectiles"),
@@ -2687,6 +1454,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cuda_collisions: std::env::args().any(|arg| arg == "--cuda-collisions"),
         cuda_vehicle_motion: std::env::args().any(|arg| arg == "--cuda-vehicle-motion"),
         bodycam_mode,
+        far_photoreal_fast,
+        near_photoreal_fast,
+        vegetation_reduced,
+        photoreal_scale,
+        bodycam_quality,
         clean_cam_mode,
         camcorder_mode,
         ..VoxyApp::default()
@@ -2695,6 +1467,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(error) = app.startup_failure {
         return Err(std::io::Error::other(error).into());
     }
+    if app.shadow_audit && app.shadow_audit_last_tick < 1200 {
+        return Err("shadow route audit interrupted before tick 1200".into());
+    }
+    if !app.shadow_audit && app.profile.as_ref().is_some_and(|p| !p.is_complete()) {
+        return Err("frame profile interrupted before report completion".into());
+    }
     if autopilot_requested && app.autopilot_result.is_none() {
         return Err(std::io::Error::other("Voxy graphical autopilot did not complete").into());
     }
@@ -2702,48 +1480,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(std::io::Error::other("Voxy graphical autopilot failed").into());
     }
     Ok(())
-}
-
-fn build_startup_scene(
-    graphics: voxy_render::GraphicsOptions,
-) -> Result<BootstrapScene, voxy_runtime::BootstrapError> {
-    let backend =
-        terrain_options::TerrainBackend::parse(std::env::args().skip(1)).map_err(|error| {
-            eprintln!("Terrain selection failed: {error}");
-            voxy_world::GenerationError::BackendFailure
-        })?;
-    let factory = |palette,
-                   water|
-     -> Result<Box<dyn voxy_world::ChunkGenerator>, voxy_world::GenerationError> {
-        if backend == terrain_options::TerrainBackend::Cpu {
-            return Ok(Box::new(voxy_world::ProceduralTerrainGenerator::new(
-                palette, water,
-            )));
-        }
-        if let terrain_options::TerrainBackend::Cuda { ordinal } = backend {
-            let generator =
-                voxy_gpu::CudaTerrainGenerator::new(ordinal, palette, water).map_err(|error| {
-                    eprintln!("CUDA terrain initialization failed: {error}");
-                    voxy_world::GenerationError::BackendFailure
-                })?;
-            eprintln!("CUDA terrain: {:?}", generator.capabilities());
-            Ok(Box::new(generator))
-        } else {
-            let generator =
-                pollster::block_on(voxy_gpu::GpuTerrainGenerator::new(graphics, palette, water))
-                    .map_err(|error| {
-                        eprintln!("GPU terrain initialization failed: {error}");
-                        voxy_world::GenerationError::BackendFailure
-                    })?;
-            eprintln!("GPU terrain: {:?}", generator.capabilities().adapter);
-            Ok(Box::new(generator))
-        }
-    };
-    if std::env::args().any(|arg| arg == "--voxel-plants") {
-        voxy_runtime::build_generated_scene(0x56_4f_58_59, 1, factory)
-    } else {
-        voxy_runtime::build_generated_scene_with_mesh_plants(0x56_4f_58_59, 1, factory)
-    }
 }
 
 #[cfg(test)]

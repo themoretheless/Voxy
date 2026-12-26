@@ -1,0 +1,65 @@
+{
+  "package_sha256": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+  "runs": {
+    "244-idle": {
+      "start": 244,
+      "end": 1800,
+      "breach": false,
+      "split": 423,
+      "observations": 20,
+      "original_sha256": "0520c20429f318bcf3264b2c6de5173483f1c9588a6a24bc6e04d9e0838f205e",
+      "final_sha256": "0fd3b487c1d2f173929881d6095d09475a4095d7c7fccf5551ecf3b42bafbb7c",
+      "samples_sha256": "6431713a082af9eb2c73dd7b90f8c8936d9508116891a26f08d8eb0c23a7a5b2"
+    },
+    "244-breach": {
+      "start": 244,
+      "end": 1800,
+      "breach": true,
+      "split": 423,
+      "observations": 20,
+      "original_sha256": "0520c20429f318bcf3264b2c6de5173483f1c9588a6a24bc6e04d9e0838f205e",
+      "final_sha256": "8bb6bd627b157553c9924bc03807b2227d412e25e1877513a4f6ecfbab31e088",
+      "samples_sha256": "0dc0c75a685874a1e7f4a9c0f67283644a57b37fe4b31454f52a4b07da2a8983"
+    },
+    "74-idle": {
+      "start": 74,
+      "end": 1800,
+      "breach": false,
+      "split": 423,
+      "observations": 20,
+      "original_sha256": "8576d98aa2d4672b4ceb748b7efacc1e590bcf0d49a1d7ddf29910ac773814c6",
+      "final_sha256": "2c8aca2f1c22c64d10f567bc377fa63b275dee378f46035a672d2912f0a55198",
+      "samples_sha256": "fe2c47b0fb714ddef1da77649a7bce6555cb201b28c703b357b032a0c8bfe6d3"
+    },
+    "74-breach": {
+      "start": 74,
+      "end": 1800,
+      "breach": true,
+      "split": 423,
+      "observations": 20,
+      "original_sha256": "8576d98aa2d4672b4ceb748b7efacc1e590bcf0d49a1d7ddf29910ac773814c6",
+      "final_sha256": "c666f02ccddc8d5868411822fa6d850c2dd7462f103c53f9b7a4d0b32d9275aa",
+      "samples_sha256": "6915ec2775fd039397d26b23eab107a3c1f7426ddfe4e588626d59b4a3821336"
+    },
+    "239-idle": {
+      "start": 239,
+      "end": 1800,
+      "breach": false,
+      "split": 423,
+      "observations": 20,
+      "original_sha256": "aa171d3f7b4ae91284f9532e2031bc4d80a024d94168336df5a0e5f6da96f47d",
+      "final_sha256": "e48eb6de87d1fa6c69de27f8e5a814750f09b887ee93631b1b269d4f89283bda",
+      "samples_sha256": "ddf1dd3e34fca8c761cfa3eb0af89844602faf8b23dbcf5d950aa007cdfc5209"
+    },
+    "239-breach": {
+      "start": 239,
+      "end": 1800,
+      "breach": true,
+      "split": 423,
+      "observations": 20,
+      "original_sha256": "aa171d3f7b4ae91284f9532e2031bc4d80a024d94168336df5a0e5f6da96f47d",
+      "final_sha256": "b28d1e3fe9c0419e36d0c23f232613046d10a2a7ac31d49458b0d18e01c1f506",
+      "samples_sha256": "d700c534a41ae5d4c7a21841e6f9f30e09fa0f68692fe2d8f728c8b64f745f7f"
+    }
+  }
+}

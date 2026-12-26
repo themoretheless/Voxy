@@ -1,0 +1,26 @@
+{
+  "game": "atelier",
+  "app": "dev.voxy.game.gc5fc6c6c6543b44bd80f",
+  "apk_sha256": "3da533996a8149348dc87f48dd86cc1cd8b0619e5555f9dc4871aadee204663c",
+  "game_sha256": "c5fc6c6c6543b44bd80f61604be9046fdac4a3494d34cf0a714f7dd0c2f506e8",
+  "api": "35",
+  "abi": "arm64-v8a",
+  "model": "sdk_gphone64_arm64",
+  "live": false,
+  "emulator": true,
+  "smoke": true,
+  "launch": {
+    "pid": 23510,
+    "debuggable": false,
+    "capture": {
+      "size": [
+        2340,
+        1080
+      ],
+      "center_colors": 526,
+      "blank_reads": 1,
+      "raw_sha256": "d4d05fd18081bbb5057bdcc59ae0bd6cdcf00f842c91a5f0cf54236b89c81ed5",
+      "png_sha256": "a362efd74aaa00f9fab8c36ff7be173397b4d7929bbf79f373e018c125d6f348"
+    }
+  }
+}

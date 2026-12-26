@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "assets": [
+    {
+      "asset": "floor-mesh",
+      "source": "models/floor.obj"
+    },
+    {
+      "asset": "hero-mesh",
+      "source": "models/hero.obj"
+    },
+    {
+      "asset": "platform-mesh",
+      "source": "models/platform.obj"
+    },
+    {
+      "asset": "pillar-mesh",
+      "source": "models/pillar.obj"
+    },
+    {
+      "asset": "beacon-mesh",
+      "source": "models/beacon.obj"
+    },
+    {
+      "asset": "pulse-sfx",
+      "source": "audio/pulse.wav"
+    },
+    {
+      "asset": "obstacle-prefab",
+      "source": "prefabs/obstacle.prefab"
+    },
+    {
+      "asset": "victory-scene",
+      "source": "victory.scene.json"
+    },
+    {
+      "asset": "interface",
+      "source": "fonts/axis.ttf"
+    },
+    {
+      "asset": "circuit",
+      "source": "models/circuit.glb"
+    },
+    {
+      "asset": "hurdle",
+      "source": "models/hurdle.glb"
+    },
+    {
+      "asset": "prism",
+      "source": "models/prism.glb"
+    },
+    {
+      "asset": "relay-post",
+      "source": "models/relay-post.glb"
+    },
+    {
+      "asset": "relay",
+      "source": "models/relay.glb"
+    },
+    {
+      "asset": "runner-pad",
+      "source": "models/runner-pad.glb"
+    },
+    {
+      "asset": "runner",
+      "source": "models/runner.glb"
+    },
+    {
+      "asset": "scout",
+      "source": "models/scout.glb"
+    },
+    {
+      "asset": "shuttle",
+      "source": "models/shuttle.glb"
+    },
+    {
+      "asset": "skyport",
+      "source": "models/skyport.glb"
+    }
+  ]
+}

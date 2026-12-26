@@ -12,6 +12,8 @@
 
 mod cdlod;
 
+#[allow(unused_imports)]
+pub use cdlod::cdlod_morph_factor;
 use cdlod::{Cdlod, GRID, MAX_NODES, R0};
 use std::sync::{
     Arc,
@@ -451,6 +453,10 @@ fn groups_for(n: u32) -> u32 {
 impl OceanRenderer {
     /// Builds every pipeline and simulation resource; `output_format` is the final view
     /// format passed to [`Self::encode`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -902,7 +908,11 @@ impl OceanRenderer {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_lines,
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn create_screen(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -1204,6 +1214,10 @@ impl OceanRenderer {
     /// Advances the simulation by `dt` seconds and encodes the whole frame, ending with
     /// the tonemapped composite into `output` (the format given to [`Self::new`]).
     /// Call `device.poll` now and then (e.g. once per frame) so the height probe resolves.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn encode(
         &mut self,
         queue: &wgpu::Queue,
@@ -1390,7 +1404,7 @@ impl OceanRenderer {
             &self.screen.composite,
         );
 
-        if !self.probe_pending && self.frame_index % 8 == 0 {
+        if !self.probe_pending && self.frame_index.is_multiple_of(8) {
             encoder.copy_buffer_to_buffer(&self.probe_out, 0, &self.probe_read, 0, 16);
             let state = Arc::clone(&self.probe_state);
             encoder.map_buffer_on_submit(
@@ -1404,6 +1418,42 @@ impl OceanRenderer {
             self.probe_pending = true;
         }
     }
+}
+
+/// Evaluates Beer-Lambert spectral underwater transmittance `[r, g, b]` in `[0.0, 1.0]` over
+/// optical path length `depth_m` (metres) with coastal `turbidity` in `[0.0, 10.0]`.
+/// Pure water strongly absorbs red ($650\text{ nm}$), moderately absorbs green, and transmits blue.
+#[must_use]
+pub fn water_spectral_transmittance(depth_m: f32, turbidity: f32) -> [f32; 3] {
+    if !depth_m.is_finite() || !turbidity.is_finite() || depth_m <= 0.0 {
+        return [1.0; 3];
+    }
+    let d = depth_m.max(0.0);
+    let t = turbidity.clamp(0.0, 10.0);
+    // Clear Jerlov Type I attenuation + CDOM/sediment turbidity contribution:
+    let k_rgb = [0.35 + 0.08 * t, 0.065 + 0.05 * t, 0.018 + 0.09 * t];
+    k_rgb.map(|k| (-k * d).exp().clamp(0.0, 1.0))
+}
+
+/// Evaluates Tessendorf (2001) horizontal choppiness displacement Jacobian determinant
+/// `J = (1 + ddx_dx) * (1 + ddz_dz) - ddz_dx * ddx_dz` and returns whitecap foam generation
+/// intensity `max(0, threshold - J)` when waves fold (`J < threshold`).
+#[must_use]
+pub fn jacobian_folding_foam_intensity(
+    ddx_dx: f32,
+    ddz_dz: f32,
+    ddz_dx: f32,
+    ddx_dz: f32,
+    threshold: f32,
+) -> f32 {
+    if ![ddx_dx, ddz_dz, ddz_dx, ddx_dz, threshold]
+        .iter()
+        .all(|v| v.is_finite())
+    {
+        return 0.0;
+    }
+    let j = (1.0 + ddx_dx) * (1.0 + ddz_dz) - ddz_dx * ddx_dz;
+    (threshold - j).max(0.0)
 }
 
 #[cfg(test)]
@@ -1447,5 +1497,12 @@ mod tests {
                 "{label} has no entry points"
             );
         }
+        let trans = super::water_spectral_transmittance(3.0, 1.0);
+        assert!(trans[0] < trans[1] && trans[1] < trans[2]);
+        assert_eq!(
+            super::jacobian_folding_foam_intensity(0.0, 0.0, 0.0, 0.0, 0.5),
+            0.0
+        );
+        assert!(super::jacobian_folding_foam_intensity(-0.6, -0.6, 0.2, 0.2, 0.4) > 0.2);
     }
 }

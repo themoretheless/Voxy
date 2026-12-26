@@ -1,0 +1,86 @@
+{
+  "before": "docs/engine-status-2026-12-12/window-stress/bodycam-lod-ab",
+  "after": "docs/engine-status-2026-12-12/window-stress/bodycam-culling-off",
+  "arms": {
+    "bodycam": {
+      "p50_ms": {
+        "before": 8.408334,
+        "after": 7.964583,
+        "abs_delta": -0.4437509999999998,
+        "change_percent": -5.277513952228818
+      },
+      "p95_ms": {
+        "before": 15.118125,
+        "after": 15.09825,
+        "abs_delta": -0.019874999999998977,
+        "change_percent": -0.13146471536648052
+      },
+      "p99_ms": {
+        "before": 18.747958,
+        "after": 15.759625,
+        "abs_delta": -2.988333000000001,
+        "change_percent": -15.939511919111403
+      },
+      "max_ms": {
+        "before": 21.520333,
+        "after": 21.348667,
+        "abs_delta": -0.17166600000000187,
+        "change_percent": -0.7976921174965179
+      },
+      "worst_max_ms": {
+        "before": 25.491584,
+        "after": 21.593833,
+        "abs_delta": -3.8977509999999995,
+        "change_percent": -15.290344452506366
+      },
+      "mean_presented_fps": {
+        "before": 109.29731333457971,
+        "after": 116.18903435640378,
+        "abs_delta": 6.891721021824068,
+        "change_percent": 6.305480721861123
+      },
+      "misses_over_refresh": {
+        "before": 849,
+        "after": 785,
+        "abs_delta": -64,
+        "change_percent": -7.538280329799763
+      },
+      "over_10ms": {
+        "before": 576,
+        "after": 602,
+        "abs_delta": 26,
+        "change_percent": 4.513888888888884
+      },
+      "over_12ms": {
+        "before": 451,
+        "after": 472,
+        "abs_delta": 21,
+        "change_percent": 4.656319290465638
+      },
+      "over_15ms": {
+        "before": 116,
+        "after": 120,
+        "abs_delta": 4,
+        "change_percent": 3.4482758620689724
+      },
+      "over_20ms": {
+        "before": 14,
+        "after": 9,
+        "abs_delta": -5,
+        "change_percent": -35.71428571428571
+      },
+      "over_30ms": {
+        "before": 0,
+        "after": 0,
+        "abs_delta": 0,
+        "change_percent": null
+      },
+      "prepare_spike_max_ms": {
+        "before": 0.51225,
+        "after": 0.367791,
+        "abs_delta": -0.144459,
+        "change_percent": -28.200878477306002
+      }
+    }
+  }
+}

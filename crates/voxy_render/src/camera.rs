@@ -1,6 +1,6 @@
 //! Right-handed cameras with WebGPU/DirectX depth range 0..1.
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SceneProjection {
@@ -31,6 +31,94 @@ pub struct SceneCamera {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("invalid camera: expected a finite view and non-degenerate projection")]
 pub struct InvalidSceneCamera;
+
+/// Serializable orbit view shared by the editor and packaged runtime.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OrbitView {
+    pub legacy: bool,
+    pub perspective: bool,
+    pub target: Vec3,
+    pub distance: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+impl Default for OrbitView {
+    fn default() -> Self {
+        Self {
+            legacy: true,
+            perspective: false,
+            target: Vec3::new(0., 0., 0.5),
+            distance: 2.,
+            yaw: 0.,
+            pitch: 0.,
+        }
+    }
+}
+impl OrbitView {
+    pub fn valid(&self) -> bool {
+        self.target.is_finite()
+            && self.target.abs().max_element() <= 1e6
+            && self.distance.is_finite()
+            && (0.01..=10_000.).contains(&self.distance)
+            && self.yaw.is_finite()
+            && self.pitch.is_finite()
+            && self.pitch.abs() <= 1.5
+    }
+
+    /// Adjusts the live camera while preserving its target and projection.
+    /// Returns whether the distance changed. Ignores invalid input.
+    pub fn scale_distance(&mut self, factor: f32) -> bool {
+        if !self.valid() || !factor.is_finite() || factor <= 0. {
+            return false;
+        }
+        let next = (self.distance * factor).clamp(0.01, 10_000.);
+        let changed = self.distance.to_bits() != next.to_bits();
+        self.distance = next;
+        changed
+    }
+
+    /// Resolves the authored orbit view for the given viewport size.
+    /// # Errors
+    /// Rejects invalid view settings and viewport dimensions.
+    pub fn scene_camera(&self, size: Vec2) -> Result<Option<SceneCamera>, InvalidSceneCamera> {
+        if !self.valid() || !size.is_finite() || size.min_element() <= 0. {
+            return Err(InvalidSceneCamera);
+        }
+        if self.legacy {
+            return Ok(None);
+        }
+        let direction = Vec3::new(
+            self.yaw.sin() * self.pitch.cos(),
+            self.pitch.sin(),
+            self.yaw.cos() * self.pitch.cos(),
+        );
+        let aspect = size.x / size.y;
+        let half_height = self.distance * 0.5;
+        Ok(Some(SceneCamera {
+            eye: self.target + direction * self.distance,
+            target: self.target,
+            up: Vec3::Y,
+            projection: if self.perspective {
+                SceneProjection::Perspective {
+                    vertical_fov: std::f32::consts::FRAC_PI_3,
+                    aspect,
+                    near: self.distance * 0.001,
+                    far: self.distance * 100.,
+                }
+            } else {
+                SceneProjection::Orthographic {
+                    left: -half_height * aspect,
+                    right: half_height * aspect,
+                    bottom: -half_height,
+                    top: half_height,
+                    near: 0.,
+                    far: self.distance * 100.,
+                }
+            },
+        }))
+    }
+}
 
 impl SceneCamera {
     /// World-space origin and unit direction through a pixel center. Pixels use
@@ -179,6 +267,18 @@ impl SceneCamera {
     /// # Errors
     /// Rejects non-finite or degenerate views and invalid frusta.
     pub fn view_projection(self) -> Result<Mat4, InvalidSceneCamera> {
+        self.view_projection_with_depth(false)
+    }
+
+    /// Reversed-Z view-projection (`near -> 1.0`, `far -> 0.0`), matching the primary
+    /// voxel renderer's `Depth32Float` + `GreaterEqual` depth buffer convention.
+    /// # Errors
+    /// Rejects non-finite or degenerate views and invalid frusta.
+    pub fn view_projection_reverse_z(self) -> Result<Mat4, InvalidSceneCamera> {
+        self.view_projection_with_depth(true)
+    }
+
+    fn view_projection_with_depth(self, reverse_z: bool) -> Result<Mat4, InvalidSceneCamera> {
         let direction = self.target - self.eye;
         if !self.eye.is_finite()
             || !self.target.is_finite()
@@ -206,7 +306,11 @@ impl SceneCamera {
                 {
                     return Err(InvalidSceneCamera);
                 }
-                directx::perspective(vertical_fov, aspect, near, far)
+                if reverse_z {
+                    directx::perspective(vertical_fov, aspect, far, near)
+                } else {
+                    directx::perspective(vertical_fov, aspect, near, far)
+                }
             }
             SceneProjection::Orthographic {
                 left,
@@ -226,7 +330,11 @@ impl SceneCamera {
                 {
                     return Err(InvalidSceneCamera);
                 }
-                directx::orthographic(left, right, bottom, top, near, far)
+                if reverse_z {
+                    directx::orthographic(left, right, bottom, top, far, near)
+                } else {
+                    directx::orthographic(left, right, bottom, top, near, far)
+                }
             }
         };
         let result = projection * look_at_mat4(self.eye, self.target, self.up);
@@ -238,9 +346,112 @@ impl SceneCamera {
     }
 }
 
+impl SceneCamera {
+    /// Collect stable source indices for the standard (non-jittered) projection.
+    /// Pass world-space bounding spheres with any animation or jitter margin
+    /// already included. The archive SIMD path uses unnormalised clip planes.
+    pub fn visible_spheres(self, spheres: &[(Vec3, f32)]) -> Result<Vec<usize>, crate::SceneError> {
+        use crate::SceneError;
+        use glam::Vec4;
+        if spheres
+            .iter()
+            .any(|(c, r)| !c.is_finite() || !r.is_finite() || *r < 0.)
+        {
+            return Err(SceneError::InvalidGeometry);
+        }
+        let vp = self
+            .view_projection()
+            .map_err(|_| SceneError::InvalidTransform)?;
+        let [x, y, z, w] = vp.transpose().to_cols_array_2d().map(Vec4::from_array);
+        let planes = [w + x, w - x, w + y, w - y, z, w - z].map(|p| (p, p.truncate().length()));
+        if planes
+            .iter()
+            .any(|(p, n)| !p.is_finite() || !n.is_finite() || *n == 0.)
+        {
+            return Err(SceneError::InvalidTransform);
+        }
+        // Avoid ambiguous comparisons (infinity minus infinity) in the SIMD
+        // dot product for extreme but finite inputs. Keep the whole batch.
+        let bound = planes
+            .iter()
+            .map(|(p, n)| p.abs().max_element().max(*n))
+            .fold(1., f32::max);
+        let limit = (f32::MAX / 8.) / bound;
+        if limit < 1.
+            || spheres
+                .iter()
+                .any(|(c, r)| c.abs().max_element().max(*r) > limit)
+        {
+            return Ok((0..spheres.len()).collect());
+        }
+        let mut out = Vec::new();
+        crate::archive_frustum::ArchiveFrustumGroups::new(spheres).collect(&planes, &mut out);
+        Ok(out)
+    }
+}
+
+#[test]
+fn scene_sphere_selection_keeps_tangent_and_rejects_bad_bounds() {
+    let cam = crate::SceneCamera {
+        eye: Vec3::ZERO,
+        target: Vec3::NEG_Z,
+        up: Vec3::Y,
+        projection: crate::SceneProjection::Orthographic {
+            left: -1.,
+            right: 1.,
+            top: 1.,
+            bottom: -1.,
+            near: 0.,
+            far: 2.,
+        },
+    };
+    assert_eq!(
+        cam.visible_spheres(&[
+            (Vec3::NEG_Z, 0.),
+            (Vec3::new(1.5, 0., -1.), 0.5),
+            (Vec3::new(1.6, 0., -1.), 0.5),
+            (Vec3::Z, 0.),
+            (-3. * Vec3::Z, 0.)
+        ])
+        .unwrap(),
+        [0, 1]
+    );
+    assert!(cam.visible_spheres(&[(Vec3::ZERO, -0.1)]).is_err());
+    assert!(cam.visible_spheres(&[(Vec3::NAN, 1.)]).is_err());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zoom_affects_only_the_orbit_distance_and_respects_document_limits() {
+        for perspective in [false, true] {
+            let mut view = OrbitView {
+                legacy: false,
+                perspective,
+                ..Default::default()
+            };
+            let target = view.target;
+            for invalid in [0., -2., f32::NAN, f32::INFINITY] {
+                assert!(!view.scale_distance(invalid));
+            }
+            assert!(view.scale_distance(0.5));
+            assert_eq!(view.distance.to_bits(), 1_f32.to_bits());
+            for (factor, expected) in [(1e-20, 0.01_f32), (f32::MAX, 10_000.)] {
+                assert!(view.scale_distance(factor));
+                assert_eq!(view.distance.to_bits(), expected.to_bits());
+                assert!(!view.scale_distance(factor));
+                let camera = view.scene_camera(Vec2::splat(1024.)).unwrap().unwrap();
+                assert_eq!(camera.target, target);
+                assert_eq!(
+                    matches!(camera.projection, SceneProjection::Perspective { .. }),
+                    perspective
+                );
+                assert!(camera.view_projection().is_ok());
+            }
+        }
+    }
 
     fn camera(projection: SceneProjection) -> SceneCamera {
         SceneCamera {
@@ -340,6 +551,17 @@ mod tests {
         let close = vp.project_point3(Vec3::new(1.0, 0.0, -2.0));
         let far = vp.project_point3(Vec3::new(1.0, 0.0, -4.0));
         assert!((close.x - far.x * 2.0).abs() < 1e-5);
+
+        let rev = camera(SceneProjection::Perspective {
+            vertical_fov: std::f32::consts::FRAC_PI_2,
+            aspect: 1.0,
+            near: 1.0,
+            far: 10.0,
+        })
+        .view_projection_reverse_z()
+        .unwrap();
+        assert!((rev.project_point3(Vec3::new(0.0, 0.0, -1.0)).z - 1.0).abs() < 1e-5);
+        assert!(rev.project_point3(Vec3::new(0.0, 0.0, -10.0)).z.abs() < 1e-5);
     }
 
     #[test]
@@ -458,7 +680,7 @@ mod tests {
                     assert!((direction.length() - 1.).abs() < 1e-6);
                     match projection {
                         SceneProjection::Perspective { .. } => assert_eq!(origin, view.eye),
-                        _ => {
+                        SceneProjection::Orthographic { .. } => {
                             assert!((origin - view.eye).dot(forward).abs() < 1e-6);
                             assert!((direction - forward).length() < 1e-6);
                         }

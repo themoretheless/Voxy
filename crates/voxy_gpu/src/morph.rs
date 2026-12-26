@@ -8,6 +8,7 @@ use wgpu::util::DeviceExt;
 /// Compact GPU representation of a morph control (48 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+#[allow(clippy::pub_underscore_fields)]
 pub struct GpuMorphControl {
     pub center: [f32; 3],
     pub amount: f32,
@@ -65,51 +66,13 @@ impl GpuMorphProgram {
             source: wgpu::ShaderSource::Wgsl(include_str!("morph.wgsl").into()),
         });
 
-        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("gpu morph layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: false },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-            ],
-        });
+        let bind_group_layout =
+            voxy_gpu_core::BindGroupLayoutBuilder::with_capacity(Some("gpu morph layout"), 4)
+                .uniform_buffer(0, wgpu::ShaderStages::COMPUTE)
+                .storage_buffer(1, wgpu::ShaderStages::COMPUTE, true)
+                .storage_buffer(2, wgpu::ShaderStages::COMPUTE, true)
+                .storage_buffer(3, wgpu::ShaderStages::COMPUTE, false)
+                .build(device);
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("gpu morph pipeline layout"),
@@ -140,6 +103,10 @@ impl GpuMorphProgram {
     /// Evaluates morph blendshapes across vertices in parallel on GPU.
     /// # Errors
     /// Returns an error if buffer allocation or GPU mapping fails.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn deform(
         &self,
         queue: &wgpu::Queue,
@@ -220,28 +187,13 @@ impl GpuMorphProgram {
             mapped_at_creation: false,
         });
 
-        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("morph bind group"),
-            layout: &self.bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: in_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: ctrl_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: out_buffer.as_entire_binding(),
-                },
-            ],
-        });
+        let bind_group =
+            voxy_gpu_core::BindGroupBuilder::with_capacity(Some("morph bind group"), 4)
+                .buffer(0, &uniform_buffer)
+                .buffer(1, &in_buffer)
+                .buffer(2, &ctrl_buffer)
+                .buffer(3, &out_buffer)
+                .build(&self.device, &self.bind_group_layout);
 
         let mut encoder = self
             .device
@@ -300,19 +252,21 @@ mod tests {
 
     #[test]
     fn gpu_morph_deform_on_device() {
+        // Mesa/Vulkan loader multi-instance creation in one process is not
+        // thread-safe on CI software Vulkan (SIGSEGV in parallel runs).
+        let _vulkan_guard = crate::vulkan_device_test_lock();
         let instance = wgpu::Instance::default();
-        let adapter = match pollster::block_on(
-            instance.request_adapter(&wgpu::RequestAdapterOptions::default()),
-        ) {
-            Ok(adapter) => adapter,
-            Err(_) => return,
+        let Ok(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+        else {
+            return;
         };
 
-        let (device, queue) =
-            match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())) {
-                Ok(pair) => pair,
-                Err(_) => return,
-            };
+        let Ok((device, queue)) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+        else {
+            return;
+        };
 
         let morph_program = pollster::block_on(GpuMorphProgram::new(&device))
             .expect("Morph program compilation failed");

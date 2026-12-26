@@ -1,0 +1,4999 @@
+{
+  "schema": "voxy.photoreal_anatomy_lookdev.v110",
+  "date": "2026-12-16",
+  "status": "offline_lookdev_improved_not_photorealistic_blocked_on_assets",
+  "photorealistic": false,
+  "in_engine": false,
+  "engine_baseline": "Voxy FemaleDemo 60,866-vertex CC0 female mesh + 24,897-vertex procedural pelvic manifold; single-pass wgpu prototypes; 576x768; no IBL/shadows/SSS/post",
+  "renderer": {
+    "application": "Blender 5.3.0 Alpha (hash 870477355736)",
+    "engine": "Cycles",
+    "device": "Metal GPU, Apple M4 Max (40 cores)",
+    "samples": 192,
+    "adaptive_sampling": true,
+    "denoise": true,
+    "view_transform": "AgX",
+    "resolutions": {
+      "labia": "1200x1800",
+      "breasts": "1600x1200"
+    },
+    "hdri": [
+      {
+        "file": "assets/hdr/hotel_room_1k.hdr",
+        "source": "Poly Haven Hotel Room (CC0)"
+      },
+      {
+        "file": "assets/hdr/lythwood_room_1k.hdr",
+        "source": "Poly Haven Lythwood Room (CC0)"
+      },
+      {
+        "file": "assets/hdr/studio_small_03_1k.hdr",
+        "source": "Poly Haven Studio Small 03 (CC0)"
+      }
+    ]
+  },
+  "voxy_changes": {
+    "labia_tube_insertion.rs": "export-only --export-json PATH [--export-time T] [--export-tube]",
+    "female_render.rs": "export-only --export-json PATH (active --body-preset, hair excluded)",
+    "tools/photoreal-anatomy/": "look-dev scripts (prepare, sculpt, skirt, Cycles scenes, post, comparison)",
+    "assets/hdr/": "CC0 HDRI assets for look-dev (Poly Haven)"
+  },
+  "reference_source": {
+    "folder": "/Users/themoretheless/pCloud Drive/nyash",
+    "analysis_docs": [
+      "reference-analysis.md",
+      "reference_stats.json",
+      "reference-selection.md",
+      "BEST-OF.md",
+      "PROGRESS-SINCE-CRITIQUE.md",
+      "photoreal-pass-2.md",
+      "photoreal-pass-3.md",
+      "photoreal-pass-4.md",
+      "photoreal-pass-5.md",
+      "photoreal-pass-6.md",
+      "photoreal-pass-7.md",
+      "photoreal-pass-8.md",
+      "photoreal-pass-9.md",
+      "photoreal-pass-10.md",
+      "photoreal-pass-11.md",
+      "photoreal-pass-12.md",
+      "photoreal-pass-13.md",
+      "photoreal-pass-14.md",
+      "photoreal-pass-15.md",
+      "photoreal-pass-16.md",
+      "photoreal-pass-17.md",
+      "photoreal-pass-18.md",
+      "photoreal-pass-19.md",
+      "photoreal-pass-20.md",
+      "photoreal-pass-21.md",
+      "photoreal-pass-22.md",
+      "photoreal-pass-23.md",
+      "photoreal-pass-24.md",
+      "photoreal-pass-25.md",
+      "photoreal-pass-26.md",
+      "photoreal-pass-27.md",
+      "photoreal-pass-28.md",
+      "photoreal-pass-29.md",
+      "photoreal-pass-30.md",
+      "photoreal-pass-31.md",
+      "photoreal-pass-32.md",
+      "photoreal-pass-33.md",
+      "photoreal-pass-34.md",
+      "photoreal-pass-35.md",
+      "photoreal-pass-36.md",
+      "photoreal-pass-37.md",
+      "photoreal-pass-38.md",
+      "photoreal-pass-39.md",
+      "photoreal-pass-40.md",
+      "photoreal-pass-41.md",
+      "photoreal-pass-42.md",
+      "photoreal-pass-43.md",
+      "photoreal-pass-44.md",
+      "photoreal-pass-45.md",
+      "photoreal-pass-46.md",
+      "photoreal-pass-47.md",
+      "photoreal-pass-48.md",
+      "photoreal-pass-49.md",
+      "photoreal-pass-50.md",
+      "photoreal-pass-51.md",
+      "photoreal-pass-52.md",
+      "photoreal-pass-53.md",
+      "photoreal-pass-54.md",
+      "photoreal-pass-55.md",
+      "photoreal-pass-56.md",
+      "photoreal-pass-57.md",
+      "photoreal-pass-58.md",
+      "photoreal-pass-59.md",
+      "photoreal-pass-60.md",
+      "photoreal-pass-61.md",
+      "photoreal-pass-62.md",
+      "photoreal-pass-63.md",
+      "photoreal-pass-64.md",
+      "photoreal-pass-65.md",
+      "photoreal-pass-66.md",
+      "photoreal-pass-67.md",
+      "photoreal-pass-68.md",
+      "photoreal-pass-69.md",
+      "photoreal-pass-70.md",
+      "photoreal-pass-71.md",
+      "photoreal-pass-72.md",
+      "photoreal-pass-73.md",
+      "photoreal-pass-74.md",
+      "photoreal-pass-75.md",
+      "photoreal-pass-76.md",
+      "photoreal-pass-77.md",
+      "photoreal-pass-78.md",
+      "photoreal-pass-79.md",
+      "photoreal-pass-80.md",
+      "photoreal-pass-81.md",
+      "photoreal-pass-82.md",
+      "photoreal-pass-83.md",
+      "photoreal-pass-84.md",
+      "photoreal-pass-85.md",
+      "photoreal-pass-86.md",
+      "photoreal-pass-87.md",
+      "photoreal-pass-88.md",
+      "photoreal-pass-89.md",
+      "photoreal-pass-90.md",
+      "photoreal-pass-91.md",
+      "photoreal-pass-92.md",
+      "photoreal-pass-93.md",
+      "photoreal-pass-94.md",
+      "photoreal-pass-95.md",
+      "photoreal-pass-96.md",
+      "photoreal-pass-97.md",
+      "photoreal-pass-98.md"
+    ],
+    "selection": "6 anonymized local reference crops (V1-V4 vulva/labia, B1-B2 breast/areola); no reference images copied into repository; local crops removed after analysis",
+    "criteria": "adult, no ambiguous-age subjects; visible vulva/labia or breast/areola; high enough resolution; non-identifying crops; used only for visual traits and aggregate stats, never as textures",
+    "rights_consent": "third-party scraped explicit content; rights/consent/age not verifiable from files; kept local, not redistributed, not used as textures"
+  },
+  "passes": {
+    "pass_1_reference_lookdev": {
+      "files": [
+        "labia_reference_lookdev.png",
+        "breasts_reference_cold.png",
+        "breasts_reference_neutral.png",
+        "comparison_labia_reference.png",
+        "comparison_breasts_reference.png"
+      ],
+      "note": "first Cycles look-dev + reference-informed hair/pigmentation/areola changes"
+    },
+    "pass_2_photoreal_procedural": {
+      "files": [
+        "labia_photoreal_pass.png",
+        "breasts_photoreal_cold.png",
+        "breasts_photoreal_neutral.png",
+        "comparison_labia_photoreal.png",
+        "comparison_breasts_photoreal.png",
+        "detail_labia_photoreal.png",
+        "detail_breasts_photoreal.png"
+      ],
+      "note": "folded minora/hood, irregular introitus, 3-layer hair + vellus, droplets, microrelief/sheen, areola mound+freckles, room HDRI bokeh, lens/halation/clarity post"
+    },
+    "pass_3_photoreal_resting": {
+      "files": [
+        "labia_photoreal_pass3.png",
+        "breasts_photoreal_pass3_cold.png",
+        "breasts_photoreal_pass3_neutral.png",
+        "comparison_labia_photoreal_pass3.png",
+        "comparison_breasts_photoreal_pass3.png",
+        "detail_labia_photoreal_pass3.png",
+        "detail_breasts_photoreal_pass3.png"
+      ],
+      "note": "resting/closed vulva silhouette + softer palette + reduced hair + shifted framing; chest medial areola crease fixed by fading streak bump at areola edge"
+    },
+    "pass_4_photoreal_petals": {
+      "files": [
+        "labia_photoreal_pass4.png",
+        "breasts_photoreal_pass4_cold.png",
+        "breasts_photoreal_pass4_neutral.png",
+        "comparison_labia_photoreal_pass4.png",
+        "comparison_breasts_photoreal_pass4.png",
+        "detail_labia_photoreal_pass4.png",
+        "detail_breasts_photoreal_pass4.png"
+      ],
+      "note": "labia minora petal rims + midline cleft, prepuce shortened 22%, lighter perineum, macro edge blur; chest vellus reduced to 3300 for cleaner coat"
+    },
+    "pass_5_photoreal_hair_groom": {
+      "files": [
+        "labia_photoreal_pass5.png",
+        "comparison_labia_photoreal_pass5.png",
+        "detail_labia_photoreal_pass5.png"
+      ],
+      "note": "clumped/curled pubic hair + scattered singles, lower-side concentration, stubble dots, outer-skin creases; chest unchanged from pass 4"
+    },
+    "pass_6_photoreal_chest_portrait": {
+      "files": [
+        "breasts_photoreal_pass6_portrait.png",
+        "comparison_breasts_photoreal_pass6.png",
+        "detail_breasts_photoreal_pass6.png"
+      ],
+      "note": "portrait 4:5 chest framing, softer/irregular areola border, stronger veins; labia unchanged from pass 5; full-body context WIP"
+    },
+    "pass_7_photoreal_hair_droplet_polish": {
+      "files": [
+        "labia_photoreal_pass7.png",
+        "comparison_labia_photoreal_pass7.png",
+        "detail_labia_photoreal_pass7.png"
+      ],
+      "note": "even hair distribution with fewer clumps/flyaways, 22 larger droplets; body-context collar WIP"
+    },
+    "pass_8_photoreal_sss": {
+      "files": [
+        "labia_photoreal_pass8.png",
+        "breasts_photoreal_pass8_portrait.png",
+        "comparison_labia_photoreal_pass8.png",
+        "comparison_breasts_photoreal_pass8.png",
+        "detail_labia_photoreal_pass8.png",
+        "detail_breasts_photoreal_pass8.png"
+      ],
+      "note": "Random Walk Skin SSS; vulva dry weight 0.075/radius 2.9-0.9-0.5mm; chest weight 0.13; body-context collar WIP concluded"
+    },
+    "pass_9_photoreal_striae_moles": {
+      "files": [
+        "breasts_photoreal_pass9_portrait.png",
+        "comparison_breasts_photoreal_pass9.png",
+        "detail_breasts_photoreal_pass9.png"
+      ],
+      "note": "soft striae on lower/outer breasts, 7 moles; relief-transfer-to-body WIP (torn due to base anatomy mismatch)"
+    },
+    "pass_10_photoreal_chest_vellus": {
+      "files": [
+        "breasts_photoreal_pass10_portrait.png",
+        "comparison_breasts_photoreal_pass10.png",
+        "detail_breasts_photoreal_pass10.png"
+      ],
+      "note": "chest vellus grooming (finer/shorter/breast-concentrated); 3D-weight relief-transfer WIP still shows deep groin creases"
+    },
+    "pass_11_photoreal_skin_microrelief": {
+      "files": [
+        "labia_photoreal_pass11.png",
+        "comparison_labia_photoreal_pass11.png",
+        "detail_labia_photoreal_pass11.png"
+      ],
+      "note": "softer pore/cell/grain bump stack on outer vulva skin (less leathery); rest from pass 8"
+    },
+    "pass_12_photoreal_areola_nipple": {
+      "files": [
+        "breasts_photoreal_pass12_portrait.png",
+        "comparison_breasts_photoreal_pass12.png",
+        "detail_breasts_photoreal_pass12.png"
+      ],
+      "note": "lighter rose areola/nipple, 1.5mm nipple mound, atan2 branch-cut streak seam fixed"
+    },
+    "pass_13_photoreal_mons_hair": {
+      "files": [
+        "labia_photoreal_pass13.png",
+        "comparison_labia_photoreal_pass13.png",
+        "detail_labia_photoreal_pass13.png"
+      ],
+      "note": "sparse mons pubis hair (mons weight 0.16->0.62, total 2400); shadow-ring body-context composite tested and rejected"
+    },
+    "pass_14_photoreal_hood_glans": {
+      "files": [
+        "labia_photoreal_pass14.png",
+        "comparison_labia_photoreal_pass14.png",
+        "detail_labia_photoreal_pass14.png"
+      ],
+      "note": "smaller/narrower prepuce (x -20%, z -36%, inward 1.45mm), glans +0.92mm; mons hair and soft microrelief retained"
+    },
+    "pass_15_photoreal_outer_volume": {
+      "files": [
+        "labia_photoreal_pass15.png",
+        "comparison_labia_photoreal_pass15.png",
+        "detail_labia_photoreal_pass15.png"
+      ],
+      "note": "outer-labia fullness + mons convexity + sulcus/crease shading; less flat board"
+    },
+    "pass_16_photoreal_minora_frills": {
+      "files": [
+        "labia_photoreal_pass16.png",
+        "comparison_labia_photoreal_pass16.png",
+        "detail_labia_photoreal_pass16.png"
+      ],
+      "note": "frilled minora free edges + rose edge tint; less smooth balloon petals"
+    },
+    "pass_17_photoreal_window_light": {
+      "files": [
+        "breasts_photoreal_pass17_window.png",
+        "comparison_breasts_photoreal_pass17.png",
+        "detail_breasts_photoreal_pass17.png"
+      ],
+      "note": "window/side-key lighting variant; deeper shadows, med/luma closer to broad refs, lower highlights; soft frontal pass 12 kept as alternative"
+    },
+    "pass_18_photoreal_areola_macro": {
+      "files": [
+        "breasts_photoreal_pass18_areola_macro.png",
+        "comparison_breasts_photoreal_pass18.png"
+      ],
+      "note": "areola/nipple macro close view (85mm, 1400x1400, f/3.4) with window light; no new geometry"
+    },
+    "pass_19_photoreal_side_light": {
+      "files": [
+        "labia_photoreal_pass19_side_window.png",
+        "comparison_labia_photoreal_pass19.png"
+      ],
+      "note": "side/window key light for vulva close-up; med/sat/luma/p10 close to broad reference range; soft pass 16 kept as primary"
+    },
+    "pass_20_photoreal_wet_gloss": {
+      "files": [
+        "labia_photoreal_pass20.png",
+        "comparison_labia_photoreal_pass20.png",
+        "current-best-set_pass20.png"
+      ],
+      "note": "wet coat 0.66->0.82 and coat roughness lowered; current-best contact sheet (vulva soft/side, chest window/macro)"
+    },
+    "pass_21_photoreal_areola_macro_refined": {
+      "files": [
+        "breasts_photoreal_pass21_areola_macro.png",
+        "comparison_breasts_photoreal_pass21.png"
+      ],
+      "note": "stronger Montgomery glands + radial nipple creases in macro; window light; no tone change"
+    },
+    "pass_22_photoreal_chest_refresh": {
+      "files": [
+        "breasts_photoreal_pass22_window.png",
+        "comparison_breasts_photoreal_pass22.png",
+        "current-best-set_pass22.png"
+      ],
+      "note": "window chest portrait refreshed with pass 21 areola/nipple material; updated current-best set"
+    },
+    "pass_23_photoreal_outer_moles": {
+      "files": [
+        "labia_photoreal_pass23.png",
+        "comparison_labia_photoreal_pass23.png",
+        "detail_labia_photoreal_pass23.png"
+      ],
+      "note": "6 small outer-skin moles/freckles + 24 slightly larger droplets; wet gloss and soft light retained"
+    },
+    "pass_24_photoreal_droplets_restored": {
+      "files": [
+        "labia_photoreal_pass24.png",
+        "comparison_labia_photoreal_pass24.png",
+        "detail_labia_photoreal_pass24.png",
+        "current-best-set_pass24.png"
+      ],
+      "note": "restored procedural droplets (18) and actual mons pubis hair (weight 0.62); corrections to earlier documentation"
+    },
+    "pass_25_photoreal_side_window_refresh": {
+      "files": [
+        "labia_photoreal_pass25_side_window.png",
+        "comparison_labia_photoreal_pass25.png",
+        "current-best-set_pass25.png"
+      ],
+      "note": "side/window vulva close-up with restored droplets and mons hair; surround experiment rejected"
+    },
+    "pass_26_photoreal_chest_soft_refresh": {
+      "files": [
+        "breasts_photoreal_pass26_soft.png",
+        "comparison_breasts_photoreal_pass26.png"
+      ],
+      "note": "soft frontal chest portrait refreshed with pass 21 areola/nipple material; both soft and window variants now current"
+    },
+    "pass_27_photoreal_macro_dof": {
+      "files": [
+        "labia_photoreal_pass27_soft_dof.png",
+        "labia_photoreal_pass27_side_dof.png",
+        "comparison_labia_photoreal_pass27.png",
+        "detail_labia_photoreal_pass27.png",
+        "current-best-set_pass27.png"
+      ],
+      "note": "macro DOF f/8 on soft and side/window vulva close-ups; outer skin/hair blurred, mucosa sharp"
+    },
+    "pass_28_photoreal_chest_tight": {
+      "files": [
+        "breasts_photoreal_pass28_tight.png",
+        "comparison_breasts_photoreal_pass28.png",
+        "current-best-set_pass28.png"
+      ],
+      "note": "tighter window chest portrait (lens 40) with current material; asset-path check: no suitable CC0 anatomical scan"
+    },
+    "pass_29_photoreal_oblique_macro": {
+      "files": [
+        "labia_photoreal_pass29_oblique.png",
+        "comparison_labia_photoreal_pass29.png",
+        "detail_labia_photoreal_pass29.png"
+      ],
+      "note": "mild 3/4 oblique macro with f/8 DOF; stays inside patch (no board edges); alternate angle"
+    },
+    "pass_30_photoreal_chest_veins": {
+      "files": [
+        "breasts_photoreal_pass30_veins.png",
+        "comparison_breasts_photoreal_pass30.png",
+        "current-best-set_pass30.png"
+      ],
+      "note": "stronger subcutaneous veins (0.42) on tight window chest portrait; blocker unchanged"
+    },
+    "pass_31_photoreal_chest_asymmetry": {
+      "files": [
+        "breasts_photoreal_pass31_asym.png",
+        "comparison_breasts_photoreal_pass31.png",
+        "current-best-set_pass31.png"
+      ],
+      "note": "mild natural breast asymmetry (left fuller/lower, right smaller/higher); rest pass 30; blocker unchanged"
+    },
+    "pass_32_photoreal_finer_hair": {
+      "files": [
+        "labia_photoreal_pass32_hair.png",
+        "comparison_labia_photoreal_pass32.png",
+        "current-best-set_pass32.png"
+      ],
+      "note": "finer/smoother pubic hair (12 segs, 0.047mm root, taper 0.86; stubble 4 segs) on soft DOF close-up"
+    },
+    "pass_33_photoreal_chest_soft_refresh": {
+      "files": [
+        "breasts_photoreal_pass33_soft.png",
+        "comparison_breasts_photoreal_pass33.png",
+        "current-best-set_pass33.png"
+      ],
+      "note": "soft chest portrait refreshed with pass 31 asymmetry, pass 30 veins, pass 28 tight camera, pass 21 material"
+    },
+    "pass_34_photoreal_set_consistency": {
+      "files": [
+        "labia_photoreal_pass34_side.png",
+        "breasts_photoreal_pass34_areola_macro.png",
+        "comparison_pass34_refresh.png",
+        "current-best-set_pass34.png"
+      ],
+      "note": "side vulva and areola macro refreshed on current hair/asymmetry/veins state; whole set consistent"
+    },
+    "pass_35_photoreal_body_context_fit": {
+      "files": [
+        "body_context_pass35_fit.png",
+        "comparison_body_context_pass35.png"
+      ],
+      "note": "integrated body context: outer 10mm patch band fitted to nearest body surface and tucked 0.8mm under skin; no wings/black creases; residual seam/tonal patch; WIP"
+    },
+    "pass_36_photoreal_body_context_fit_v2": {
+      "files": [
+        "body_context_pass36_fit_v2.png",
+        "comparison_body_context_pass36.png"
+      ],
+      "note": "body-context fit v2: body-like outer normals, deeper tuck, boundary vellus, crease shading; residual right seam; WIP"
+    },
+    "pass_37_photoreal_body_seam_retouch": {
+      "files": [
+        "body_context_pass37_retouched.png",
+        "comparison_body_context_pass37.png",
+        "detail_body_context_pass37_seam.png"
+      ],
+      "note": "local seam retouch on body-context WIP (post-only); residual pale zone; not in best set"
+    },
+    "pass_38_photoreal_body_context_v3": {
+      "files": [
+        "body_context_pass38_fit_v3.png",
+        "comparison_body_context_pass38.png"
+      ],
+      "note": "body-context v3: local body tone/mottle, tighter lens-68 frame, vellus 3600 incl. right band, seam retouched x≈1002; residual pale right zone; WIP"
+    },
+    "pass_39_photoreal_body_balanced_light": {
+      "files": [
+        "body_context_pass39_balanced.png",
+        "comparison_body_context_pass39.png"
+      ],
+      "note": "body-context balanced light (mild front fill; key 1.6x, fill 0.11W) + seam retouched x≈995; residual pale right zone; WIP"
+    },
+    "pass_40_photoreal_body_tight_frame": {
+      "files": [
+        "body_context_pass40_tight.png",
+        "comparison_body_context_pass40.png"
+      ],
+      "note": "body-context tighter frame: lens 80, eye (0.012,-0.276,0.054), target (0,-0.055,0.032); seam retouched x≈1050; residual pale right zone; WIP"
+    },
+    "pass_41_photoreal_body_stray_hair": {
+      "files": [
+        "body_context_pass41_bodyhair.png",
+        "comparison_body_context_pass41.png"
+      ],
+      "note": "stray body hair + darker/mottled right band; seam retouched x≈1052; residual pale right zone; WIP"
+    },
+    "pass_42_photoreal_body_oblique": {
+      "files": [
+        "body_context_pass42_oblique.png",
+        "comparison_body_context_pass42.png"
+      ],
+      "note": "3/4 oblique body-context: eye (0.045,-0.272,0.062), target (0,-0.055,0.030), lens 80; seam retouched x≈1045; best body-context WIP"
+    },
+    "pass_43_photoreal_body_side_light": {
+      "files": [
+        "body_context_pass43_side_lit.png",
+        "comparison_body_context_pass43.png"
+      ],
+      "note": "3/4 body-context with lateral window light; seam retouched x≈1042; residual lighter upper-right zone; WIP"
+    },
+    "pass_44_photoreal_chest_threequarter": {
+      "files": [
+        "breasts_photoreal_pass44_threequarter.png",
+        "breasts_photoreal_pass44_areola.png",
+        "comparison_breasts_photoreal_pass44.png",
+        "current-best-set_pass44.png"
+      ],
+      "note": "3/4 chest studies: portrait (lens 55) + right-areola focus (lens 62); window light/grade pass 17; material/mesh pass 31/21"
+    },
+    "pass_45_photoreal_areola_folds": {
+      "files": [
+        "breasts_photoreal_pass45_areola_folds.png",
+        "comparison_breasts_photoreal_pass45.png",
+        "detail_areola_pass45_folds.png",
+        "current-best-set_pass45.png"
+      ],
+      "note": "warped irregular areola radial folds (prepare_female.py streak); 3/4 areola camera/window light/material from pass 44/21"
+    },
+    "pass_46_photoreal_hood_macro": {
+      "files": [
+        "labia_photoreal_pass46_hood_macro.png",
+        "comparison_labia_photoreal_pass46.png"
+      ],
+      "note": "clitoral hood/glans macro, lens 70 f/13 DOF, 1200x1800; added detail view; not in best set"
+    },
+    "pass_47_photoreal_hood_soft": {
+      "files": [
+        "labia_photoreal_pass47_hood_soft.png",
+        "comparison_labia_photoreal_pass47.png",
+        "detail_hood_pass47_soft.png"
+      ],
+      "note": "hood rim softened + irregular folds; vulva natural/full rebuilt; hood macro pass 46 camera/grade; not in best set"
+    },
+    "pass_48_photoreal_upper_macro": {
+      "files": [
+        "labia_photoreal_pass48_upper_macro.png",
+        "comparison_labia_photoreal_pass48.png"
+      ],
+      "note": "reframed hood + upper minora macro (target z=38mm); pass 47 sculpt; not in best set"
+    },
+    "pass_49_photoreal_minora_soft_edges": {
+      "files": [
+        "labia_photoreal_pass49_soft_edges.png",
+        "comparison_labia_photoreal_pass49.png"
+      ],
+      "note": "softer/irregular minora free-edge frills (warped phases, lower amplitude); upper macro pass 48 camera/grade; not in best set"
+    },
+    "pass_50_photoreal_body_current": {
+      "files": [
+        "body_context_pass50_current.png",
+        "comparison_body_context_pass50.png",
+        "detail_body_context_pass50_vulva.png"
+      ],
+      "note": "body-context rebuilt on pass 49 sculpt; pass 43 camera/lateral light; seam retouched x≈1044.5; WIP"
+    },
+    "pass_51_photoreal_left_areola": {
+      "files": [
+        "breasts_photoreal_pass51_left_areola.png",
+        "comparison_breasts_photoreal_pass51.png",
+        "current-best-set_pass51.png"
+      ],
+      "note": "left 3/4 areola/nipple; nipple reads more projected; best chest frame; entered best set"
+    },
+    "pass_52_photoreal_nipple_cracks": {
+      "files": [
+        "breasts_photoreal_pass52_nipple_cracks.png",
+        "comparison_breasts_photoreal_pass52.png",
+        "detail_nipple_pass52.png",
+        "current-best-set_pass52.png"
+      ],
+      "note": "nipple micro-crack network (Voronoi distance-to-edge); replaces pass 51 in best set"
+    },
+    "pass_53_photoreal_areola_macro": {
+      "files": [
+        "breasts_photoreal_pass53_areola_macro.png",
+        "comparison_breasts_photoreal_pass53.png"
+      ],
+      "note": "closer left areola/nipple 3/4 macro (lens 75, f/4); more detail, less breast context; not in best set"
+    },
+    "pass_54_best_of": {
+      "files": [
+        "best-of_pass54.png",
+        "BEST-OF.md"
+      ],
+      "note": "best-of sheet + consolidated status/limitations/reproduction doc; best set unchanged (pass 52)"
+    },
+    "pass_55_photoreal_nipple_shape": {
+      "files": [
+        "breasts_photoreal_pass55_nipple_shape.png",
+        "comparison_breasts_photoreal_pass55.png",
+        "detail_nipple_pass55.png",
+        "current-best-set_pass55.png"
+      ],
+      "note": "nipple tip lobulation + central dimple; replaces pass 52 in best set"
+    },
+    "pass_56_photoreal_areola_macro_lobulated": {
+      "files": [
+        "breasts_photoreal_pass56_areola_macro.png",
+        "comparison_breasts_photoreal_pass56.png"
+      ],
+      "note": "closer areola macro with pass 55 lobulated nipple; alternate to pass 55; not in best set"
+    },
+    "pass_57_photoreal_mucosa_microrelief": {
+      "files": [
+        "labia_photoreal_pass57_mucosa.png",
+        "comparison_labia_photoreal_pass57.png",
+        "detail_mucosa_pass57.png"
+      ],
+      "note": "mucosal micro-cobble bump in wet zones; upper macro pass 48 camera/grade; not in best set"
+    },
+    "pass_58_photoreal_soft_refresh": {
+      "files": [
+        "labia_photoreal_pass58_current_soft.png",
+        "comparison_labia_photoreal_pass58.png",
+        "current-best-set_pass58.png"
+      ],
+      "note": "soft DOF close-up refreshed on current sculpt/material; replaces pass 32 in best set"
+    },
+    "pass_59_photoreal_side_refresh": {
+      "files": [
+        "labia_photoreal_pass59_side_current.png",
+        "comparison_labia_photoreal_pass59.png",
+        "current-best-set_pass59.png"
+      ],
+      "note": "side/window close-up refreshed on current sculpt/material; replaces pass 34 in best set"
+    },
+    "pass_60_best_of_refresh": {
+      "files": [
+        "best-of_pass60.png",
+        "BEST-OF.md"
+      ],
+      "note": "best-of refreshed for passes 55-59 (pass 58/59 close-ups, pass 55/56 chest); best set pass 59"
+    },
+    "pass_61_photoreal_areola_texture": {
+      "files": [
+        "breasts_photoreal_pass61_areola_texture.png",
+        "comparison_breasts_photoreal_pass61.png",
+        "detail_areola_pass61.png",
+        "current-best-set_pass61.png"
+      ],
+      "note": "fine areola microrelief; replaces pass 55 in best set"
+    },
+    "pass_62_photoreal_body_light_left": {
+      "files": [
+        "body_context_pass62_light.png",
+        "comparison_body_context_pass62.png"
+      ],
+      "note": "body-context light shifted left (front fill -0.06, fill 0.055, key 1.8x, env 0.06, exp 0.50); seam retouched x≈1046; WIP"
+    },
+    "pass_63_best_of_refresh": {
+      "files": [
+        "best-of_pass63.png",
+        "BEST-OF.md"
+      ],
+      "note": "best-of refreshed for passes 58-62 (pass 61 areola texture, pass 62 body-context light); best set pass 61"
+    },
+    "pass_64_blocker_update": {
+      "files": [
+        "BLOCKER.md"
+      ],
+      "note": "blocker re-evaluated after 63 passes; concrete condition unchanged (no scan/PBR/SSS assets); body-context path found but WIP; best set pass 61; best-of pass 63"
+    },
+    "pass_65_photoreal_body_refined": {
+      "files": [
+        "body_context_pass65_refined.png",
+        "comparison_body_context_pass65.png"
+      ],
+      "note": "body-context on refined body + freckles/mottle; combined mesh 82.9k verts; seam retouched x≈1035; WIP"
+    },
+    "pass_66_best_of_refresh": {
+      "files": [
+        "best-of_pass66.png",
+        "BEST-OF.md"
+      ],
+      "note": "best-of refreshed with pass 65 refined-body body-context; cut-face experiment under patch abandoned (holes); best set pass 61"
+    },
+    "pass_67_photoreal_body_crease": {
+      "files": [
+        "body_context_pass67_crease.png",
+        "comparison_body_context_pass67.png"
+      ],
+      "note": "soft labia-majora/thigh crease on refined body + crease shading; breaks flat pale right band; seam retouched x≈1036; WIP"
+    },
+    "pass_68_best_of_refresh": {
+      "files": [
+        "best-of_pass68.png",
+        "BEST-OF.md"
+      ],
+      "note": "best-of refreshed with pass 67 crease body-context; best set pass 61"
+    },
+    "pass_69_photoreal_soft_refresh": {
+      "files": [
+        "breasts_photoreal_pass69_soft_current.png",
+        "comparison_breasts_photoreal_pass69.png",
+        "current-best-set_pass69.png"
+      ],
+      "note": "soft frontal chest refreshed on current mesh/material; replaces pass 33 in best set"
+    },
+    "pass_70_best_of_refresh": {
+      "files": [
+        "best-of_pass70.png",
+        "BEST-OF.md"
+      ],
+      "note": "best-of refreshed with pass 69 soft chest; best set pass 69"
+    },
+    "pass_71_photoreal_right_areola": {
+      "files": [
+        "breasts_photoreal_pass71_right_areola.png",
+        "comparison_breasts_photoreal_pass71.png"
+      ],
+      "note": "right 3/4 areola refreshed on current material; alternate to pass 61; not in best set"
+    },
+    "pass_72_photoreal_threequarter_refresh": {
+      "files": [
+        "breasts_photoreal_pass72_threequarter_current.png",
+        "comparison_breasts_photoreal_pass72.png"
+      ],
+      "note": "3/4 chest portrait refreshed on current material/mesh; alternate; not in best set"
+    },
+    "pass_73_verification": {
+      "files": [
+        "VERIFY.md"
+      ],
+      "note": "verification script added + consistency fixes (BLOCKER/README counts → 72 passes/287 artifacts; BEST-OF header → pass 73; alternates pass 71/72); artifact hashes refreshed"
+    },
+    "pass_74_photoreal_wet_macro": {
+      "files": [
+        "labia_photoreal_pass74_wet_macro.png",
+        "comparison_labia_photoreal_pass74.png"
+      ],
+      "note": "wet folds/introitus macro (lens 66, f/16); alternate detail; not in best set"
+    },
+    "pass_75_photoreal_body_portrait": {
+      "files": [
+        "body_context_pass75_portrait.png",
+        "comparison_body_context_pass75.png"
+      ],
+      "note": "portrait 1200x1600 body-context (lens 72, vulva ~59% width); seam retouched x≈872 (v4); WIP"
+    },
+    "pass_76_best_of_refresh": {
+      "files": [
+        "best-of_pass76.png",
+        "BEST-OF.md"
+      ],
+      "note": "best-of refreshed with pass 75 portrait body-context and pass 74 wet macro alternate; best set pass 69"
+    },
+    "pass_77_blocker_update": {
+      "files": [
+        "BLOCKER.md",
+        "photoreal-pass-77.md"
+      ],
+      "note": "blocker re-evaluated after 76 passes (verified 0 errors); condition unchanged; body-context path exists but WIP; best set pass 69; best-of pass 76"
+    },
+    "pass_78_photoreal_nipple_rework": {
+      "files": [
+        "breasts_photoreal_pass78_sculpt_34.png",
+        "breasts_photoreal_pass78_grazing.png",
+        "breasts_photoreal_pass78_soft_frontal.png",
+        "comparison_nipple_pass78_146px.png",
+        "comparison_nipple_pass78_crops.png",
+        "comparison_breasts_photoreal_pass78.png",
+        "comparison_breasts_photoreal_pass78_soft.png",
+        "current-best-set_pass78.png"
+      ],
+      "note": "nipple/areola rework after user crop critique: real sculpted geometry + recomputed normals + material fixes; new grazing macro; best set refreshed"
+    },
+    "pass_79_photoreal_nipple_refine": {
+      "files": [
+        "breasts_photoreal_pass79_sculpt_34.png",
+        "breasts_photoreal_pass79_grazing_soft.png",
+        "breasts_photoreal_pass79_soft_frontal.png",
+        "comparison_nipple_pass79_146px.png",
+        "comparison_breasts_photoreal_pass79.png",
+        "current-best-set_pass79.png"
+      ],
+      "note": "nipple rework refinement: softer grazing key, gentler bulge/cleft, softer highlight; best set refreshed"
+    },
+    "pass_80_photoreal_areola_calibration": {
+      "files": [
+        "breasts_photoreal_pass80_sculpt_34.png",
+        "breasts_photoreal_pass80_grazing_soft.png",
+        "breasts_photoreal_pass80_soft_frontal.png",
+        "comparison_areola_pass80.png",
+        "comparison_breasts_photoreal_pass80.png",
+        "current-best-set_pass80.png"
+      ],
+      "note": "areola pigment calibration after pass 78/79: fewer dark Montgomery dots, less blotchy mottle, softer rim; best set refreshed"
+    },
+    "pass_81_photoreal_vulva_microrelief": {
+      "files": [
+        "labia_photoreal_pass81_soft.png",
+        "labia_photoreal_pass81_side.png",
+        "comparison_labia_photoreal_pass81.png",
+        "comparison_labia_photoreal_pass81_side.png",
+        "comparison_labia_micro_pass81.png",
+        "current-best-set_pass81.png"
+      ],
+      "note": "real vulva mucosal microrelief (glans cobble, vestibular papillae, inner-labia ridges, hood wrinkles, skin crepe); soft + side re-rendered; best set refreshed"
+    },
+    "pass_82_photoreal_body_context_refresh": {
+      "files": [
+        "body_context_pass82_portrait.png",
+        "comparison_body_context_pass82.png"
+      ],
+      "note": "body-context portrait refreshed on pass 81 vulva sculpt; bridge 82,900v/164,625t; seam retouched x≈871; WIP"
+    },
+    "pass_83_best_of_refresh": {
+      "files": [
+        "best-of_pass83.png",
+        "BEST-OF.md"
+      ],
+      "note": "best-of refreshed after pass 78-82: sculpted nipple/areola, calibrated areola, vulva microrelief, body-context pass 82; best set pass 81"
+    },
+    "pass_84_photoreal_vulva_glans": {
+      "files": [
+        "labia_photoreal_pass84_soft.png",
+        "labia_photoreal_pass84_side.png",
+        "comparison_vulva_glans_pass84.png",
+        "comparison_labia_photoreal_pass84.png",
+        "comparison_labia_photoreal_pass84_side.png",
+        "current-best-set_pass84.png"
+      ],
+      "note": "sharper glans/coronal sulcus/hood arch/frenulum/minora edge; soft + side re-rendered; best set refreshed"
+    },
+    "pass_85_body_context_and_best_of": {
+      "files": [
+        "body_context_pass85_portrait.png",
+        "comparison_body_context_pass85.png",
+        "best-of_pass85.png",
+        "BEST-OF.md"
+      ],
+      "note": "body-context refreshed on pass 84 vulva sculpt; best-of refreshed for pass 84/85"
+    },
+    "pass_86_photoreal_vulva_asym_rugae": {
+      "files": [
+        "labia_photoreal_pass86_soft.png",
+        "labia_photoreal_pass86_side.png",
+        "comparison_labia_mid_pass86.jpg",
+        "comparison_labia_top_pass86.jpg",
+        "comparison_labia_photoreal_pass86.png",
+        "comparison_labia_photoreal_pass86_side.png",
+        "current-best-set_pass86.png"
+      ],
+      "note": "minora asymmetry, stronger longitudinal rugae, finer hood folds; soft + side re-rendered; best set refreshed"
+    },
+    "pass_87_photoreal_vulva_edges": {
+      "files": [
+        "labia_photoreal_pass87_soft.png",
+        "labia_photoreal_pass87_side.png",
+        "comparison_labia_edge_pass87.jpg",
+        "comparison_labia_photoreal_pass87.png",
+        "comparison_labia_photoreal_pass87_side.png",
+        "current-best-set_pass87.png"
+      ],
+      "note": "thinner, irregularly fringed minora free edges; soft + side re-rendered; best set refreshed"
+    },
+    "pass_88_blocker_update": {
+      "files": [
+        "BLOCKER.md",
+        "photoreal-pass-88.md"
+      ],
+      "note": "blocker re-evaluated after 87 passes (verified 0 errors); condition unchanged; user crop critique addressed by pass 78–80 (nipple/areola) and pass 81–87 (vulva/body-context)"
+    },
+    "pass_89_photoreal_vulva_oblique": {
+      "files": [
+        "labia_photoreal_pass89_oblique.png",
+        "comparison_labia_photoreal_pass89.png"
+      ],
+      "note": "oblique 3/4 vulva close-up refreshed on pass 87 sculpt; alternate; not in best set"
+    },
+    "pass_90_best_of_refresh": {
+      "files": [
+        "best-of_pass90.png",
+        "BEST-OF.md"
+      ],
+      "note": "best-of refreshed after pass 84-89: vulva pass 87 soft/side + oblique pass 89, body-context pass 85, chest pass 80 soft/3-4/grazing"
+    },
+    "pass_91_photoreal_droplets": {
+      "files": [
+        "labia_photoreal_pass91_soft.png",
+        "labia_photoreal_pass91_side.png",
+        "comparison_labia_droplets_pass91.jpg",
+        "comparison_labia_photoreal_pass91.png",
+        "comparison_labia_photoreal_pass91_side.png",
+        "current-best-set_pass91.png"
+      ],
+      "note": "flatter sessile droplets (contact-angle-like) instead of beads; soft + side re-rendered; best set refreshed"
+    },
+    "pass_92_best_of_refresh": {
+      "files": [
+        "best-of_pass92.png",
+        "BEST-OF.md"
+      ],
+      "note": "best-of refreshed with pass 91 (flat droplets) soft/side; best set pass 91"
+    },
+    "pass_93_photoreal_mucosa_boost": {
+      "files": [
+        "labia_photoreal_pass93_soft.png",
+        "labia_photoreal_pass93_side.png",
+        "comparison_vulva_mucosa_pass93.jpg",
+        "comparison_labia_photoreal_pass93.png",
+        "comparison_labia_photoreal_pass93_side.png",
+        "current-best-set_pass93.png"
+      ],
+      "note": "stronger vestibular papillae (120) and glans cobble; soft + side re-rendered; best set refreshed"
+    },
+    "pass_94_photoreal_hair_density": {
+      "files": [
+        "labia_photoreal_pass94_soft.png",
+        "labia_photoreal_pass94_side.png",
+        "comparison_labia_hair_pass94.jpg",
+        "comparison_labia_photoreal_pass94.png",
+        "comparison_labia_photoreal_pass94_side.png",
+        "best-of_pass94.png",
+        "current-best-set_pass94.png"
+      ],
+      "note": "denser stubble (900→1400) and vellus (850→1100); soft + side re-rendered; best-of + best set refreshed"
+    },
+    "pass_95_progress_since_critique": {
+      "files": [
+        "PROGRESS-SINCE-CRITIQUE.md",
+        "progress_since_critique_detail.png",
+        "progress_since_critique_frames.png"
+      ],
+      "note": "consolidated before/after boards and summary answering the user nipple-crop critique: passes 78–94"
+    },
+    "pass_96_blocker_update": {
+      "files": [
+        "BLOCKER.md",
+        "photoreal-pass-96.md"
+      ],
+      "note": "blocker re-evaluated after 95 passes (verified 0 errors); condition unchanged; pass 89–95 added oblique, flat droplets, stronger papillae, denser hair, best-of and before/after boards"
+    },
+    "pass_97_scan_base_cc0": {
+      "files": [
+        "photoreal-pass-97.md",
+        "scan_vulva_cc0_pass97_probe.png",
+        "scan_vulva_cc0_pass97_plain_wide.png",
+        "scan_chest_cc0_pass97_probe.png"
+      ],
+      "note": "CC0 scan base acquired (We Are Beautiful, Wikimedia Commons: vulva standing/lying + breast; positions-only STL, 35,530/56,937/96,848 tris); assets/anatomy/we-are-beautiful; fetch_we_are_beautiful_scans.py, prep_scan_probe.py; first low-res probes only (old masks mismatch; no UV/PBR/SSS yet); blocker partially lifted"
+    },
+    "pass_98_photoreal_right_light": {
+      "files": [
+        "breasts_photoreal_pass98_soft_frontal.png",
+        "breasts_photoreal_pass98_right_34.png",
+        "breasts_photoreal_pass98_threequarter_portrait.png",
+        "comparison_nipple_light_pass98.png",
+        "comparison_breasts_photoreal_pass98_soft.png",
+        "comparison_breasts_photoreal_pass98_right.png",
+        "comparison_breasts_photoreal_pass98_portrait.png",
+        "best-of_pass98.png",
+        "current-best-set_pass98.png"
+      ],
+      "note": "right 3/4 + portrait refreshed with right-side key; right-nipple dark crater was lighting; right nipple simplified, r_nipshade centre lightened; soft frontal re-rendered; best set updated"
+    },
+    "pass_99_photoreal_areola_macro": {
+      "files": [
+        "breasts_photoreal_pass99_areola_macro.png",
+        "comparison_breasts_photoreal_pass99.png"
+      ],
+      "note": "closer 3/4 areola macro (pass 56 camera) refreshed on pass 98 sculpt/material; alternate; not in best set"
+    },
+    "pass_100_scan_masks_v2": {
+      "files": [
+        "scan_vulva_cc0_pass100_masked.png",
+        "scan_vulva_cc0_pass100_wide.png",
+        "comparison_scan_vulva_pass100.png",
+        "photoreal-pass-100.md"
+      ],
+      "note": "CC0 scan vulva: scan-specific masks v2 (smoothed wet prior, base/mucosa tones, no transferred tones/hair); close + wide probes; still behind procedural best-of"
+    },
+    "pass_101_scan_curvature": {
+      "files": [
+        "scan_vulva_cc0_pass101_curvature.png",
+        "comparison_scan_vulva_pass101.png",
+        "photoreal-pass-101.md"
+      ],
+      "note": "CC0 vulva scan: curvature-aware masks v3 (concavity→wet/pink, crease darkening) + f/14; sharper real relief; probe only, behind procedural best-of"
+    },
+    "pass_102_scan_side": {
+      "files": [
+        "scan_vulva_cc0_pass102_side.png",
+        "comparison_scan_vulva_pass102.png",
+        "photoreal-pass-102.md"
+      ],
+      "note": "CC0 vulva scan side/window light probe on curvature masks v3; hair attempt (scaled masks + wet exclusion) rejected; still behind procedural best-of"
+    },
+    "pass_103_scan_wide": {
+      "files": [
+        "scan_vulva_cc0_pass103_wide_centered.png",
+        "comparison_scan_vulva_pass103.png",
+        "photoreal-pass-103.md"
+      ],
+      "note": "CC0 vulva scan wide centred framing (lens 45, f/14) on curvature masks v3; whole vulva in frame; hair attempt #2 rejected"
+    },
+    "pass_104_ab_assessment": {
+      "files": [
+        "ab_procedural_vs_scan_pass104.png",
+        "photoreal-pass-104.md"
+      ],
+      "note": "A/B board procedural best-of vs CC0 scan probes; assessment of pass 97–103 (what worked, rejected hair/droplets attempts, next: areola/nipple masks, UV/PBR/SSS, body integration)"
+    },
+    "pass_105_scan_oblique": {
+      "files": [
+        "scan_vulva_cc0_pass105_oblique.png",
+        "comparison_scan_vulva_pass105.png",
+        "photoreal-pass-105.md"
+      ],
+      "note": "CC0 vulva scan oblique 3/4 camera (lens 50, f/14); volume/depth of real folds; patch edge visible bottom-left; still behind procedural best-of"
+    },
+    "pass_106_scan_blocker_update": {
+      "files": [
+        "photoreal-pass-106.md",
+        "BLOCKER.md"
+      ],
+      "note": "blocker re-evaluated after scan branch pass 97–105: CC0 scan base partially lifted; scan probes behind procedural best; remaining: UV/PBR/SSS maps, chest scan masks/alignment, body integration"
+    },
+    "pass_107_scan_pbr_integration": {
+      "files": [
+        "SCAN-PBR-ACCEPTANCE-2026-12-20.md",
+        "photoreal-pass-99-vulva-scan.md",
+        "photoreal-pass-99-breast-scan.md",
+        "photoreal-pass-100-baked-pbr.md",
+        "photoreal-pass-100-baked-pbr-breast.md",
+        "photoreal-pass-101-baked-4096-vulva.md",
+        "photoreal-pass-101-baked-4096-breast.md",
+        "photoreal-pass-102-baked4096-1600.md",
+        "photoreal-pass-103-thickness.md",
+        "photoreal-pass-104-sss-scale-clamp-fix.md",
+        "photoreal-pass-105-hair-tuned.md",
+        "photoreal-pass-106-dense-hair.md",
+        "photoreal-pass-107-clumped-hair.md",
+        "comparison_vulva_pass107_clumped_hair.png",
+        "photoreal-pass-108-baked-hair.md",
+        "comparison_vulva_pass108_hair.png",
+        "photoreal-pass-109-candidates-board.md"
+      ],
+      "note": "integration of the parallel scan/PBR/SSS branch (2026-12-20): UV bakes 2048²+4096² for VSNN+BSNN (bake_scan_pbr.py, bake_scan_chest_pbr.py; verify 124/124), thickness/SSS tests (verify 76/76; no SSS gain), SSS scale clamp fix (PSNR 39.674→39.742), 1600×2400 close, scan-hair tuned A/B/C rejected; 56 new artifacts tracked; acceptance doc: SCAN-PBR-ACCEPTANCE-2026-12-20.md; integrated dense/clumped/baked scan-hair follow-ups and candidates board (2026-12-21)"
+    },
+    "pass_108_best_of_scan_pbr": {
+      "files": [
+        "best-of_pass108.png",
+        "BEST-OF.md"
+      ],
+      "note": "best-of refreshed to show both branches: top procedural pass 94/98, bottom CC0 scan-PBR pass 99–102; best set unchanged (procedural pass 98)"
+    },
+    "pass_109_blocker_after_scan_pbr": {
+      "files": [
+        "photoreal-pass-109.md",
+        "BLOCKER.md",
+        "VERIFY.md"
+      ],
+      "note": "blocker re-evaluated after scan/PBR/SSS branch integration and best-of 108: geometry blocker lifted by CC0 scans; remaining: measured PBR/SSS maps, chest scan masks/edges, hair/droplets, body integration, in-engine; procedural best set remains"
+    },
+    "pass_110_baked_4096_wide": {
+      "files": [
+        "photoreal-pass-110-baked-4096-wide.md",
+        "comparison_breast_pass101_baked4096_wide.png",
+        "scan_breast_pass101_baked4096_wide.png"
+      ],
+      "note": "BSNN wide render from the 4096² baked set: MAE 0.983, PSNR 41.614 dB, SSIM 0.9820 against pass 99 wide; heuristic look-dev, not a new best-of"
+    }
+  },
+  "generated_from_scratch_pass_2": [
+    "vulva geometry: minora folds, interlabial sulcus, perineal raphe, irregular introitus with hymenal tags, smaller urethral slit, flattened/narrowed hood with prepuce crease, Fordyce papules, 4 moles",
+    "hair: 2700 pubic (dark + mid-brown), 900 stubble, 1500 vellus; 16 procedural water droplets",
+    "chest: smooth areola mound geometry; 4200 vellus + 220 areola fuzz + 110 terminal hairs; 42 freckles, 5 moles, areola/nipple asymmetry; Montgomery bumps and radial contraction in shader",
+    "procedural microrelief (cell/grain/pores), sheen, wetness/coat changes, roughness breakup, colour mottling/erythema",
+    "hotel-room CC0 HDRI bokeh background; soft key/fill/rim; AgX exposure 0.42 (vulva) / 0.10 (chest); optical post: CA, distortion, halation, clarity, grain, unsharp"
+  ],
+  "artifacts": {
+    "BEST-OF.md": {
+      "bytes": 10710,
+      "sha256": "d5ca035b8eb74f07126cf5edc7260cf334d97d0290f79c3ba5892c055ed1f5db"
+    },
+    "BLOCKER.md": {
+      "bytes": 11507,
+      "sha256": "3be59bf4ff482af5ef1c8d899cc82510331a47d62006bcfa63f89ca73212457b"
+    },
+    "PROGRESS-SINCE-CRITIQUE.md": {
+      "bytes": 4996,
+      "sha256": "2cddff3c17da4d351982e6b342a9446bd4bc8f4d4f240bb1904a7b7652b4d30d"
+    },
+    "README.md": {
+      "bytes": 96428,
+      "sha256": "e9b3f3f36646896263c182eb3c892216bd4ed3b254472eb38cd0b2c4a6f17a7c"
+    },
+    "SCAN-PBR-ACCEPTANCE-2026-12-20.md": {
+      "bytes": 6341,
+      "sha256": "83f303e97522d0a6ac45e37af62b1caa5a1f781ca69541d2d43449e08d7fa18e"
+    },
+    "VERIFY.md": {
+      "bytes": 5811,
+      "sha256": "422fb2eb5a5aee3e5668226cec0fc4958aac2977916c3c97f9f2267a241a0449"
+    },
+    "ab_procedural_vs_scan_pass104.png": {
+      "bytes": 1819395,
+      "sha256": "d3edbd041fd8808cc6134a314c008bc1932ac95b051bc0778bda1299f25aad2a"
+    },
+    "best-of_pass108.png": {
+      "bytes": 1139172,
+      "sha256": "0f73aeb443c93db20432c49ef950a7a756a7d5511f3e63d122a7a18ad3f2ef6e"
+    },
+    "best-of_pass54.png": {
+      "bytes": 1129190,
+      "sha256": "330b12244d7fd0f9d9314e5ce1df0a78c07e884af5e51fa24cf8a40e9e486c7e"
+    },
+    "best-of_pass60.png": {
+      "bytes": 1129621,
+      "sha256": "ce9044c450bec6333184064816e419c9633e835c1833f25dee197df74bc4e336"
+    },
+    "best-of_pass63.png": {
+      "bytes": 1130528,
+      "sha256": "fc06fbb5c080cb87c0843134b2a835e1f4d1b52ed0edbe02c113fe94860edfef"
+    },
+    "best-of_pass66.png": {
+      "bytes": 1130252,
+      "sha256": "c0c3b3c5c33820d8046554342edf0437b6ab4c7915e81567260e530f082c0e97"
+    },
+    "best-of_pass68.png": {
+      "bytes": 1131064,
+      "sha256": "450d42cdb7ecf22029461d18f4628c59009965c0606a21696906a9b38cb3fa2a"
+    },
+    "best-of_pass70.png": {
+      "bytes": 1132219,
+      "sha256": "ab8c2b8c8ddc2d3efe496c942f86c6d8500aad3406555d93b78f26578ca239d4"
+    },
+    "best-of_pass76.png": {
+      "bytes": 1218038,
+      "sha256": "8c12e5aa4bc65119f7fac45e7d7f53232093a978bca1d88303839842d8b81fb3"
+    },
+    "best-of_pass83.png": {
+      "bytes": 1217867,
+      "sha256": "9caf3f00dd5e225e016c88096c7e31c832c5423a251c212f5b0a34021d33bd6a"
+    },
+    "best-of_pass85.png": {
+      "bytes": 1218165,
+      "sha256": "d7a67803e53dd6a857f4bfb60e8118529ba413b18297ae0f6f90f248a8253917"
+    },
+    "best-of_pass90.png": {
+      "bytes": 1217011,
+      "sha256": "73710efc0c339ad447ea90c0bbbe6c055372cf12a6590744d2f0fc78a68597f2"
+    },
+    "best-of_pass92.png": {
+      "bytes": 1217023,
+      "sha256": "bde8e72c6abdda1d2673ce37a49bdb928bb8a203b4b4ea9fda7fbe353af221c4"
+    },
+    "best-of_pass94.png": {
+      "bytes": 1218137,
+      "sha256": "3304601dac0931c5efe15d5d14fcca643d040edb25a0597731f59833dac1b534"
+    },
+    "best-of_pass98.png": {
+      "bytes": 1214582,
+      "sha256": "eb8bf5291b58ef8a6de4a1a4953523ed7608240f207dae0e65109ee6fa56f6b4"
+    },
+    "body_context_pass35_fit.png": {
+      "bytes": 2720706,
+      "sha256": "21f5f835cdb6de6b51dfa3c5d0cc274310bf0c6a5399ba9f076f5abf927feafd"
+    },
+    "body_context_pass36_fit_v2.png": {
+      "bytes": 2718306,
+      "sha256": "e66ae5abaf7bd6c2d8b056c4c1c07ce9977979ef585dd8c4e3e037207784c587"
+    },
+    "body_context_pass37_retouched.png": {
+      "bytes": 2712292,
+      "sha256": "b6e2a644ec6baea823b82529ff253c065dded65a8a2cbe4446965c14fc6faea7"
+    },
+    "body_context_pass38_fit_v3.png": {
+      "bytes": 2709399,
+      "sha256": "deec34cc70c17423f15d1aa24051b64cd2847f559bf7750daa1f3a122d8b37bc"
+    },
+    "body_context_pass39_balanced.png": {
+      "bytes": 2716623,
+      "sha256": "9c45af76edd398f7b9f44b7bd351f6ba845b3979a5031dd0a8080f06c9529249"
+    },
+    "body_context_pass40_tight.png": {
+      "bytes": 2710583,
+      "sha256": "12d3e402c7db383db432d6cddf9abaf512ce2306dc62f460bdbb193b8f44a31c"
+    },
+    "body_context_pass41_bodyhair.png": {
+      "bytes": 2711659,
+      "sha256": "5f24a2c0081a7f8c5a9ee514916d24b4c074ec2af861e8243b3957af7818a44c"
+    },
+    "body_context_pass42_oblique.png": {
+      "bytes": 2729762,
+      "sha256": "4f7854215bc72461579f9ccd625f30c380bd871732c4771b8b45530d851ca356"
+    },
+    "body_context_pass43_side_lit.png": {
+      "bytes": 2729149,
+      "sha256": "450aa0ecfcfe75d7b11dd1ffe7a1d99bdb913e22c21a12af82258099adc27058"
+    },
+    "body_context_pass50_current.png": {
+      "bytes": 2729715,
+      "sha256": "76fdfddb5bce2978d4016ca6977ec2c3b3282830465c6932abc7f1e85bc26804"
+    },
+    "body_context_pass62_light.png": {
+      "bytes": 2726259,
+      "sha256": "744003b6c16e250aa0b15d8ef21bd16a25fba55da318de33a928b8fe796470eb"
+    },
+    "body_context_pass65_refined.png": {
+      "bytes": 2726875,
+      "sha256": "ec4bfcf57b93deac9d2ab69f01623c9dc4e5e8f52a28b54ba54f295584871c2b"
+    },
+    "body_context_pass67_crease.png": {
+      "bytes": 2726564,
+      "sha256": "24fec185a678fd75e41e500435dc6eba380767fe526702b06073236d63070620"
+    },
+    "body_context_pass75_portrait.png": {
+      "bytes": 2844498,
+      "sha256": "3c7649c97ae512a2c8437b74275fc2e5c9ea2ede044bcbd52542dd0d23d6c78d"
+    },
+    "body_context_pass82_portrait.png": {
+      "bytes": 2844763,
+      "sha256": "4cd08711beaf68401ca5d14aeac77a0d778dbc48a532b1445bffe62b417e2ea7"
+    },
+    "body_context_pass85_portrait.png": {
+      "bytes": 2841893,
+      "sha256": "23d171de11c1ddf647037d175f5515b664ec8c798fe08b6f0add0ccb23e660a8"
+    },
+    "breasts_before_inengine.png": {
+      "bytes": 291737,
+      "sha256": "2aa93b823dd75cd8fc45f7e8ffe6738159f7251d948ec51c82bc23b0d7aa414b"
+    },
+    "breasts_cycles_cold.png": {
+      "bytes": 2669114,
+      "sha256": "220ccdcd58ffba75f4de69db9a9c2bf64b1e1cbfee7ccc11874e627190249756"
+    },
+    "breasts_cycles_neutral.png": {
+      "bytes": 2670286,
+      "sha256": "4b413d853208e5ba47a20558f454ba8a4f64495d52f7ec9bfe99d5f5dfa185e0"
+    },
+    "breasts_photoreal_cold.png": {
+      "bytes": 2918531,
+      "sha256": "6785c22395a27f45cf77c1b6a6d8b434eda4c48e11799e276e564f5c9a10a6bf"
+    },
+    "breasts_photoreal_neutral.png": {
+      "bytes": 2919759,
+      "sha256": "f780e2e2be81848212d006dd6457840b2d3888ae5f19ebdd8657c2ab29af2ba8"
+    },
+    "breasts_photoreal_pass10_portrait.png": {
+      "bytes": 3819354,
+      "sha256": "99a82704cae2b9bdda4120bda463999b78a894e40637326e4395b9aa8357ee80"
+    },
+    "breasts_photoreal_pass12_portrait.png": {
+      "bytes": 3817655,
+      "sha256": "caba75d546d03cf02b1e65ceadd066f2cddb3e2cd83787df4bae64a818051795"
+    },
+    "breasts_photoreal_pass17_window.png": {
+      "bytes": 3783890,
+      "sha256": "590f1c2ac8ce2a08d2ae946a28db83f8d1162314c729311eba8c5f3d77ac32fa"
+    },
+    "breasts_photoreal_pass18_areola_macro.png": {
+      "bytes": 2894827,
+      "sha256": "647322acc6cd50bd2a2d5275c8d18d6bee2cfbe14599e1404864ac1e7c974ab5"
+    },
+    "breasts_photoreal_pass21_areola_macro.png": {
+      "bytes": 2895169,
+      "sha256": "26186e255c2949456c7d3b23750915d52711ac95535923cfddac955a14474580"
+    },
+    "breasts_photoreal_pass22_window.png": {
+      "bytes": 3785241,
+      "sha256": "2e6cf96b12b034da3db9ab206e8203c072b9f84729ee6828cd9d5f38321d32c6"
+    },
+    "breasts_photoreal_pass26_soft.png": {
+      "bytes": 3818489,
+      "sha256": "5c73a95f61c6464ee0d8622b0cf34fa5cca5a10cee950ce6f74a8707b9e0e67f"
+    },
+    "breasts_photoreal_pass28_tight.png": {
+      "bytes": 3838914,
+      "sha256": "cf43f184aefbb197852ae7b87616f20f476bea1ca6d0696b0a025eb9dbf9da96"
+    },
+    "breasts_photoreal_pass30_veins.png": {
+      "bytes": 3843455,
+      "sha256": "ea6600e3ec93019381787e75fea4db22e9821abd8c42c9b85610b51b618edb87"
+    },
+    "breasts_photoreal_pass31_asym.png": {
+      "bytes": 3853509,
+      "sha256": "7c9e577359605884e9e3aa2e5f001723c1b2b6de7eeb33c7512d9f00f89d714f"
+    },
+    "breasts_photoreal_pass33_soft.png": {
+      "bytes": 3887486,
+      "sha256": "b643d56e3108d29e0759dfe991406a33f84b12b1d5692c67865303b24bfa8b60"
+    },
+    "breasts_photoreal_pass34_areola_macro.png": {
+      "bytes": 2897591,
+      "sha256": "c9360f0fe90f6c9c510c81a36fd5a6a5365eddedf25cd334c834044e15bb59ef"
+    },
+    "breasts_photoreal_pass3_cold.png": {
+      "bytes": 2918468,
+      "sha256": "f0e2ae221590781c27bbc59e42a1ff2004923e7a1ee2fcde0c876bd16c29b95e"
+    },
+    "breasts_photoreal_pass3_neutral.png": {
+      "bytes": 2920166,
+      "sha256": "28d38b2b421c37eedbc40bf41b28780a4687ea989c263540faac3480b279ceee"
+    },
+    "breasts_photoreal_pass44_areola.png": {
+      "bytes": 3400046,
+      "sha256": "25e15f20509fac31ca53ba8d5f328cc60d3e8f93fbfd54baf794ff042b2ddb38"
+    },
+    "breasts_photoreal_pass44_threequarter.png": {
+      "bytes": 3563053,
+      "sha256": "acf657d54aacaf03ca355eb74664d7f5d6d4b701a201d74ab540c8e952c5977f"
+    },
+    "breasts_photoreal_pass45_areola_folds.png": {
+      "bytes": 3401530,
+      "sha256": "14fb08e4d37188b43930ea9add182b2a562f82fd2fde4cee1f0d934989b53c61"
+    },
+    "breasts_photoreal_pass4_cold.png": {
+      "bytes": 2918084,
+      "sha256": "cfb56e023e2fca84867fa40d3617707998822df16ff20b3d585d5a2438e8dfda"
+    },
+    "breasts_photoreal_pass4_neutral.png": {
+      "bytes": 2918515,
+      "sha256": "c9d7f9500e06da6e11c9ee2d960eb1b303526550505f2d05ae3a8bdb3faba9d0"
+    },
+    "breasts_photoreal_pass51_left_areola.png": {
+      "bytes": 3368887,
+      "sha256": "1bd9c98f730fdd94c55147f815f3ef362eae0ca561c6ca39891367794a01f70f"
+    },
+    "breasts_photoreal_pass52_nipple_cracks.png": {
+      "bytes": 3369099,
+      "sha256": "6b9973d71fd1d03a814b108f9ed087a28d0495a3711d1b2ec84b6dcc504dea66"
+    },
+    "breasts_photoreal_pass53_areola_macro.png": {
+      "bytes": 3446779,
+      "sha256": "94a2a49556fde6ee61ab2dd9fe39ab1d2fc9091837ca4e2d60eb372df46ad28c"
+    },
+    "breasts_photoreal_pass55_nipple_shape.png": {
+      "bytes": 3369554,
+      "sha256": "19b4701eb6deceb8d4d5b4d49684ad745e113eb62e4f9f2733e5622c8c6a8a5b"
+    },
+    "breasts_photoreal_pass56_areola_macro.png": {
+      "bytes": 3447506,
+      "sha256": "497e1f31e1760c912fcc7ca48af2cbddc0bd837337840d8ee11eef40dfba1223"
+    },
+    "breasts_photoreal_pass61_areola_texture.png": {
+      "bytes": 3370114,
+      "sha256": "a7d949afd59407b9bab18f3231c3e5d41b615e9d376980bc4a6f5924c905f213"
+    },
+    "breasts_photoreal_pass69_soft_current.png": {
+      "bytes": 3895752,
+      "sha256": "d797b71e174a92b167485223f011b99aa5943008daed0c14e2432cca01961ae0"
+    },
+    "breasts_photoreal_pass6_portrait.png": {
+      "bytes": 3853125,
+      "sha256": "c56cd6f76a2694104336a6db6b57bd76325af6e632031da56f8baea4d3071272"
+    },
+    "breasts_photoreal_pass71_right_areola.png": {
+      "bytes": 3400962,
+      "sha256": "ccf965d94620b820b908d6bd7d4648d7af85f8622bc1191d2e96f068ac3601cb"
+    },
+    "breasts_photoreal_pass72_threequarter_current.png": {
+      "bytes": 3562758,
+      "sha256": "59be59d9fac6454aa8b439a513dbb93ce501d8b1aa00903bd8b94d43b6deb2f4"
+    },
+    "breasts_photoreal_pass78_grazing.png": {
+      "bytes": 3444618,
+      "sha256": "be1bcf4bbf11a538222e0204abfd15a09a46e5ad1d8fd2b5a2f759cceba1e167"
+    },
+    "breasts_photoreal_pass78_sculpt_34.png": {
+      "bytes": 3369311,
+      "sha256": "391457bfc472d5898a8c047eb9f63a064538a1a9977cb67e1c3eeb4852c29601"
+    },
+    "breasts_photoreal_pass78_soft_frontal.png": {
+      "bytes": 3889592,
+      "sha256": "aab44844ade892c0522ff10e710c11a0d3600d147b70ac04d5d52e6f9155b54a"
+    },
+    "breasts_photoreal_pass79_grazing_soft.png": {
+      "bytes": 3386002,
+      "sha256": "46039a976500bb6e459f446b41a76a623524c06541efa34826fa3977e50de633"
+    },
+    "breasts_photoreal_pass79_sculpt_34.png": {
+      "bytes": 3370288,
+      "sha256": "dc2ee51c1bc562d69d274add0543b30029f91b523a25a908daeef04c625cb3ff"
+    },
+    "breasts_photoreal_pass79_soft_frontal.png": {
+      "bytes": 3887820,
+      "sha256": "dd9ede9faa6da7aa40c0fec3e10180b7d92119c144706c0c2c1e2d231348a6c0"
+    },
+    "breasts_photoreal_pass80_grazing_soft.png": {
+      "bytes": 3377872,
+      "sha256": "bed6c84198c3eecc0df8824e7d69776bb7dd69e5e06982fb30f4ef2d3b855c0b"
+    },
+    "breasts_photoreal_pass80_sculpt_34.png": {
+      "bytes": 3367877,
+      "sha256": "0a240c9f16b2652e5a23b6caa5f6be9028c50fcd0738817405ecb4a769d82576"
+    },
+    "breasts_photoreal_pass80_soft_frontal.png": {
+      "bytes": 3887244,
+      "sha256": "773fb0beb0583d12615dcccbe8b808d975ab1bde341d09aa160b6dd4590af75d"
+    },
+    "breasts_photoreal_pass8_portrait.png": {
+      "bytes": 3828462,
+      "sha256": "aeefc2f27dc672ad5264aa7fbddfc2b77edaa16e8307e6b7172d282fc9200292"
+    },
+    "breasts_photoreal_pass98_right_34.png": {
+      "bytes": 3328654,
+      "sha256": "cb0425e8f4c48d6a660fb8e553372b59ca33d141a0c17d0aecf6f918fb1f517c"
+    },
+    "breasts_photoreal_pass98_soft_frontal.png": {
+      "bytes": 3886909,
+      "sha256": "faf5327d01e5ca216a160a30d385c60d115c4d910f33a2dec0eecdef7cae2bf6"
+    },
+    "breasts_photoreal_pass98_threequarter_portrait.png": {
+      "bytes": 3459065,
+      "sha256": "16f3b5eb1a07421615a09836c87348ea6f499efdd9f00b772b98c21ea83d258c"
+    },
+    "breasts_photoreal_pass99_areola_macro.png": {
+      "bytes": 3441717,
+      "sha256": "08522f9186c12b5e97a496b5a65074fd373ec51a6a080ee3007b382ebf4b6005"
+    },
+    "breasts_photoreal_pass9_portrait.png": {
+      "bytes": 3819535,
+      "sha256": "afcf872c71e718c73677db95e5c1bffe06ed7ec1e3c24a324884498fbc722182"
+    },
+    "breasts_reference_cold.png": {
+      "bytes": 2721494,
+      "sha256": "89ecc5b58e07cdd172f89f2729979bb8f5ca8bbebab1cc3bbf86aff274d1ba3e"
+    },
+    "breasts_reference_neutral.png": {
+      "bytes": 2723079,
+      "sha256": "3b71a03c743e3f4a226fb924563879c441a01bddc486b5e310fb6c00ff2731c2"
+    },
+    "comparison_areola_pass80.png": {
+      "bytes": 614700,
+      "sha256": "ef19aea79960f600f2732f7f7bf2ef1cbdf1a4c7136ee1e1c6942a3166cb8b41"
+    },
+    "comparison_body_context_pass35.png": {
+      "bytes": 1717000,
+      "sha256": "f68cc12d70be9e2a2f949c924180c02dc21c22e74910cb5e56267b23e06f606d"
+    },
+    "comparison_body_context_pass36.png": {
+      "bytes": 2182832,
+      "sha256": "c504f23882c435e668e7dfbd4682daa4e1f0512b826c1b8b7ef80253f8295542"
+    },
+    "comparison_body_context_pass37.png": {
+      "bytes": 1195641,
+      "sha256": "57de7f88a245925423dadbef93b6e6b32c170f8769fcee5fc22be698dfe982dc"
+    },
+    "comparison_body_context_pass38.png": {
+      "bytes": 2187593,
+      "sha256": "55992b75f7053eeff52414e996937637881b4e72e4a6360ed8def5bb38b336ab"
+    },
+    "comparison_body_context_pass39.png": {
+      "bytes": 2203242,
+      "sha256": "04e191a5ed991cc88eefea7d6ddc10fdfb22fb8402f6e5ed3c1f9014e307c2c5"
+    },
+    "comparison_body_context_pass40.png": {
+      "bytes": 2210287,
+      "sha256": "755821d2b4e528c9aa97e9a24a49010bc8aeab426a3cf75a1c76f4561877c900"
+    },
+    "comparison_body_context_pass41.png": {
+      "bytes": 2195335,
+      "sha256": "73f0fcf68d950b19b9a40c6defca366728441c2b9d5a98c9b21b72b01a6132cc"
+    },
+    "comparison_body_context_pass42.png": {
+      "bytes": 2227049,
+      "sha256": "75456d57a9ef7af2008131394fafe6f41aed76a57f6a6c18aaffce3042dd09c0"
+    },
+    "comparison_body_context_pass43.png": {
+      "bytes": 2227173,
+      "sha256": "6f10cd8a1b839f29f9ae88c4c277ecb0949a0bf7eb24554e83770f54b865f954"
+    },
+    "comparison_body_context_pass50.png": {
+      "bytes": 1935543,
+      "sha256": "4445b47292b11d8fc2b6d81ad158c8f6f41e93e856e6188334bf11afbd24957f"
+    },
+    "comparison_body_context_pass62.png": {
+      "bytes": 2229768,
+      "sha256": "fa47f24b3b3d15168f4f4ab9ca6929d590efeacf2496a06f41d984bcd97d4342"
+    },
+    "comparison_body_context_pass65.png": {
+      "bytes": 2236004,
+      "sha256": "2f769f7a6536b0bcfdb1f76268a721b27f505111cef9b0c40855f5955ef33afc"
+    },
+    "comparison_body_context_pass67.png": {
+      "bytes": 2182430,
+      "sha256": "983c4b628a12af942e5c7239b1885d186030a3ff23e6da2162fa60a9283c944f"
+    },
+    "comparison_body_context_pass75.png": {
+      "bytes": 580123,
+      "sha256": "8228da69de4cd0d62552469bc70043d5142ff85669bebd764452736f18942a81"
+    },
+    "comparison_body_context_pass82.png": {
+      "bytes": 725020,
+      "sha256": "4a9ed63dd2a580beed2999afc7dd20ee650192a6f9ea273de23e418a43544568"
+    },
+    "comparison_body_context_pass85.png": {
+      "bytes": 725837,
+      "sha256": "278a73e8fb9a9a69aae8fcabb0ca50a7548bff315eb8ec52f2dde85ad6d563c7"
+    },
+    "comparison_breast_pass101_baked4096.png": {
+      "bytes": 1903316,
+      "sha256": "43871c42ef529af8a8bb0c22da4c04471f667ba28bab4516d4aaf4edb701d114"
+    },
+    "comparison_breast_pass101_baked4096_wide.png": {
+      "bytes": 1004013,
+      "sha256": "517c39b070df6da18d275c91954eb6287458c9542254c10fdc25b91c385b3962"
+    },
+    "comparison_breasts.png": {
+      "bytes": 3218856,
+      "sha256": "d4a422801acbc885a2ab6b864ddc3dc2ab395b791f63cc1a7083170509a953cb"
+    },
+    "comparison_breasts_photoreal.png": {
+      "bytes": 2904667,
+      "sha256": "b54725a4c8f7b7039480d4805a8d1e721b8204759e90e911647756f49c889f86"
+    },
+    "comparison_breasts_photoreal_pass10.png": {
+      "bytes": 1567032,
+      "sha256": "617381513e135cbf538bf73235407c9c2a83ca845ad5eec95af17614c8b2b264"
+    },
+    "comparison_breasts_photoreal_pass12.png": {
+      "bytes": 1762554,
+      "sha256": "06d32fcb8b26a00fa192068b2a38430935ae191266c367dbaeccd6db0073181a"
+    },
+    "comparison_breasts_photoreal_pass17.png": {
+      "bytes": 1904719,
+      "sha256": "cd36ed0e9d0d1958e901f79760302db71ce8fc0cafdae00652f868ee67db4cd9"
+    },
+    "comparison_breasts_photoreal_pass18.png": {
+      "bytes": 1490943,
+      "sha256": "f632e454ca61535b94ab272e07b9c4df9ec5bfaa1a9f8563a31bf3ab48fc55b7"
+    },
+    "comparison_breasts_photoreal_pass21.png": {
+      "bytes": 1015439,
+      "sha256": "ac53b0f5f89f1de91fb9aeb493e968aa8f2805bfde22131b4db07617c26d3ba6"
+    },
+    "comparison_breasts_photoreal_pass22.png": {
+      "bytes": 1138089,
+      "sha256": "be8ae6b65848aac7571dec93d727e3f5ad167efe42b58ec34ceafc10e8b0371d"
+    },
+    "comparison_breasts_photoreal_pass26.png": {
+      "bytes": 1160967,
+      "sha256": "3d2a42e81d9e57d04eaaf9e4a3a1e57e3250328085e50eceaf477f4f6395321e"
+    },
+    "comparison_breasts_photoreal_pass28.png": {
+      "bytes": 1693884,
+      "sha256": "57f895629e30e0599acb38be23d933959a7bb55d445c1b250266081970121801"
+    },
+    "comparison_breasts_photoreal_pass3.png": {
+      "bytes": 2766693,
+      "sha256": "b1a83e2f1ebdd04c8e9c7b716b0df5c090a7f5f462f7e1f38ee8acdefdde1c80"
+    },
+    "comparison_breasts_photoreal_pass30.png": {
+      "bytes": 1637968,
+      "sha256": "44f46b898b2592e70706270b0c7fde3ea2277c9985577e1d3fc289f5e9f5c760"
+    },
+    "comparison_breasts_photoreal_pass31.png": {
+      "bytes": 1670411,
+      "sha256": "a6b1ddf7f78d4e676916a90d4c06b4b20725adc5f285798a998804ae89b9075d"
+    },
+    "comparison_breasts_photoreal_pass33.png": {
+      "bytes": 1726974,
+      "sha256": "da7e08ee5dd4968d1c8e8754d145b980697cc8760d65131646da3fd72e14d716"
+    },
+    "comparison_breasts_photoreal_pass4.png": {
+      "bytes": 2108148,
+      "sha256": "44d18163df9e2d5c1a9d1b4064eda3a37327c1da13142741d0982ef8151d1f2d"
+    },
+    "comparison_breasts_photoreal_pass44.png": {
+      "bytes": 2009939,
+      "sha256": "ea1fb9a85877753a5902041d2a0f5d8368defdb9e476b37da8053f3180b8259d"
+    },
+    "comparison_breasts_photoreal_pass45.png": {
+      "bytes": 837495,
+      "sha256": "5fc6b8d6c0790f478cb40396232b1b3c4bdd1b2a6676291c24aefd7a12bb889d"
+    },
+    "comparison_breasts_photoreal_pass51.png": {
+      "bytes": 1184396,
+      "sha256": "037e72823371e3e346b2f14cd15ddead67669daa77ad6d7cbcc8a013f3a295d1"
+    },
+    "comparison_breasts_photoreal_pass52.png": {
+      "bytes": 686819,
+      "sha256": "abb8d603f6a2a5cec1b32d9cb80b4c62dcbe5bab28099eb58da52d9e7781ffec"
+    },
+    "comparison_breasts_photoreal_pass53.png": {
+      "bytes": 1207905,
+      "sha256": "b2289fe7f148874e2c0f1b02f625f2a08d2f374ec9a7e11ecba74c1d6dfccd1c"
+    },
+    "comparison_breasts_photoreal_pass55.png": {
+      "bytes": 737595,
+      "sha256": "cd32cd631ae8f0e9b65c73a3f290c0ff4a17296871cb36806590a5cbf4991c1e"
+    },
+    "comparison_breasts_photoreal_pass56.png": {
+      "bytes": 803709,
+      "sha256": "2b98688377a6ea9e92f84ea0e0bca309ad4c34d2c297930173197cb51f5b4d43"
+    },
+    "comparison_breasts_photoreal_pass6.png": {
+      "bytes": 2472762,
+      "sha256": "1dd54ada87e2f074199684a8ab8cb8ecb6ebc88796354de12ee2cb85ad03d2e2"
+    },
+    "comparison_breasts_photoreal_pass61.png": {
+      "bytes": 750520,
+      "sha256": "6ba13b6eb73ec940096dbf8660d60a2b3db696cb66a483157cce7adc40dde9f4"
+    },
+    "comparison_breasts_photoreal_pass69.png": {
+      "bytes": 1424532,
+      "sha256": "766035635a700fdeaf67edca3b00fcf71648b904aa500820bd50cc2b89f212cc"
+    },
+    "comparison_breasts_photoreal_pass71.png": {
+      "bytes": 1184156,
+      "sha256": "3195d1f7173f2e17f250b383e5ede80e78bbf4f11b1bc73d3a192eda4c1c045d"
+    },
+    "comparison_breasts_photoreal_pass72.png": {
+      "bytes": 925796,
+      "sha256": "8aa5f3d8d8ee6e72ac4dea73c3e8bdccb62182087bdad0c88a2fb575d8cb1d70"
+    },
+    "comparison_breasts_photoreal_pass78.png": {
+      "bytes": 1170793,
+      "sha256": "48d78f11bc01b51ad5c61e15308a84083ca30fe4e9212ee297cd0e05dd620f10"
+    },
+    "comparison_breasts_photoreal_pass78_soft.png": {
+      "bytes": 1442454,
+      "sha256": "b19a81d7f7d6cf4841c6ab391becb061da66c208d6bb66d98f8c18ad4625644a"
+    },
+    "comparison_breasts_photoreal_pass79.png": {
+      "bytes": 1217249,
+      "sha256": "85ea3a2362a318f71009ee90c39490146b475588122157b0a521995e633fe053"
+    },
+    "comparison_breasts_photoreal_pass8.png": {
+      "bytes": 1545838,
+      "sha256": "22f5f671815f0007fa6148245ed0789e164ac6232900455f7dac4872838d5da8"
+    },
+    "comparison_breasts_photoreal_pass80.png": {
+      "bytes": 1359931,
+      "sha256": "86f1079275c3e2be3ff5cd1e4ce870e2946e1589ef06b6024d325d2b2aa2210e"
+    },
+    "comparison_breasts_photoreal_pass9.png": {
+      "bytes": 1605439,
+      "sha256": "4e647a085a08eb27e13a7ceed9c9eb446b65cc4b40f328cbab0e24681d981f69"
+    },
+    "comparison_breasts_photoreal_pass98_portrait.png": {
+      "bytes": 1267280,
+      "sha256": "ae1a315e6630209339b49e25f4d674cb9724c37641313b48d379029c8679bf1c"
+    },
+    "comparison_breasts_photoreal_pass98_right.png": {
+      "bytes": 1167269,
+      "sha256": "0fca02d323954d56f2388d5a0995df0ffae2767eb42ca6a6f774ad731a886bb2"
+    },
+    "comparison_breasts_photoreal_pass98_soft.png": {
+      "bytes": 1109728,
+      "sha256": "9e53569874ff875e9cf448e213f333c5d17660fcce2d36400fd13f23f4d8f72c"
+    },
+    "comparison_breasts_photoreal_pass99.png": {
+      "bytes": 1227404,
+      "sha256": "4090cc8a0fdd1f9d89f88e7acfc2ebda716148cf0a3406339c4103d944afd996"
+    },
+    "comparison_breasts_reference.png": {
+      "bytes": 3271963,
+      "sha256": "e4ab0a290a7686ea060dc2fb14d2a5543d9f7ce8f8a0dfe804b6c63503b69e13"
+    },
+    "comparison_labia.png": {
+      "bytes": 1913950,
+      "sha256": "6897690efe3a64eaad69a05fac4a9694c642491c19a85ec6c8cf893124353293"
+    },
+    "comparison_labia_droplets_pass91.jpg": {
+      "bytes": 177062,
+      "sha256": "7223b42ccab47ecce7325f0e1838fb76a46ea3c16154d010fe8c276664d6814a"
+    },
+    "comparison_labia_edge_pass87.jpg": {
+      "bytes": 248184,
+      "sha256": "1f26d456ef8abad9e17e20c206cbd00591721b6039882a38f0cac6c106092dbb"
+    },
+    "comparison_labia_hair_pass94.jpg": {
+      "bytes": 141988,
+      "sha256": "428adc7469fec73c07e5782aaff6a2954b662a287edb8b9d937492102ede79d8"
+    },
+    "comparison_labia_micro_pass81.png": {
+      "bytes": 529883,
+      "sha256": "cb7a414017b27ee25468cd4a66e3c8948d82e561691169717109f12438b48e4a"
+    },
+    "comparison_labia_mid_pass86.jpg": {
+      "bytes": 217661,
+      "sha256": "748a8625c6229d4b6f6fd8194207511da840b261a5b711ccc5cd9b3bba2b9ffb"
+    },
+    "comparison_labia_photoreal.png": {
+      "bytes": 2865680,
+      "sha256": "96d96410231b4167971566f07ec8dbe7016769583ce27a97e4417a88f3598373"
+    },
+    "comparison_labia_photoreal_pass11.png": {
+      "bytes": 1954756,
+      "sha256": "490076ac716a701571dc4f5121a8e2d6b44856971413832c15bc29477649dcf4"
+    },
+    "comparison_labia_photoreal_pass13.png": {
+      "bytes": 1024381,
+      "sha256": "96677730e5f764e655bb632965f83b53c66a4bf2ddd4d0ef7128f2d86fd856ed"
+    },
+    "comparison_labia_photoreal_pass14.png": {
+      "bytes": 1903702,
+      "sha256": "8e6fd4de31f09e2e1b677b642e993f62e6331827b5526d32300fc05b818d4a4e"
+    },
+    "comparison_labia_photoreal_pass15.png": {
+      "bytes": 1943850,
+      "sha256": "908bff7c54b34d1d3b269d951d85145f12beef3f624477efc53ffd472f7c2937"
+    },
+    "comparison_labia_photoreal_pass16.png": {
+      "bytes": 1716333,
+      "sha256": "2e17629edeca96acaf6e4871082bf3336192a7321aafa8af246e5d7020bae194"
+    },
+    "comparison_labia_photoreal_pass19.png": {
+      "bytes": 1977980,
+      "sha256": "c2c4945afafd82fc8e989abb4a2b94ac767e9aa12b424ed661a2621a488b875c"
+    },
+    "comparison_labia_photoreal_pass20.png": {
+      "bytes": 1626366,
+      "sha256": "ce8656c4eac4236a49c339adf9af37c08ea9245c0d02af01fa8d8a9c7c3c14a4"
+    },
+    "comparison_labia_photoreal_pass23.png": {
+      "bytes": 1179637,
+      "sha256": "dd727e257ee06a9338f50ab401a7359171ad76348fcc039e62604db72f7d7fcb"
+    },
+    "comparison_labia_photoreal_pass24.png": {
+      "bytes": 1839592,
+      "sha256": "fc2cd96ed74c5b4733da6d95541017e0309b479f4e3b426bd8cf1582b5489cff"
+    },
+    "comparison_labia_photoreal_pass25.png": {
+      "bytes": 1974420,
+      "sha256": "6eebf55c93d286ed9331b0d7e433c7c3ba46787ac3cbda325132a968a4a29026"
+    },
+    "comparison_labia_photoreal_pass27.png": {
+      "bytes": 2993404,
+      "sha256": "6d175740af52ca95a42b15c33fae323ae48f3832fb82efe493533e01e07ccfda"
+    },
+    "comparison_labia_photoreal_pass29.png": {
+      "bytes": 1499555,
+      "sha256": "e1841fc7999fca46b1c61186d3062d2f90f059841ae86034ce09dff313612a3b"
+    },
+    "comparison_labia_photoreal_pass3.png": {
+      "bytes": 3394264,
+      "sha256": "401e0ec5ab1b12bb0a1201b6736a2d88bdddca9e823fbdeaef2ef3206d79f959"
+    },
+    "comparison_labia_photoreal_pass32.png": {
+      "bytes": 1510276,
+      "sha256": "fa92665ffb2ab8648556b14185eb5c8a50265b67c03779154c0c03b34feb1b40"
+    },
+    "comparison_labia_photoreal_pass4.png": {
+      "bytes": 4017843,
+      "sha256": "dca407b07ef084b61845408ba292856a9b19616734df19d54fdd6e680d528368"
+    },
+    "comparison_labia_photoreal_pass46.png": {
+      "bytes": 1230930,
+      "sha256": "0fb5fd503570611fc1600177aa55fc5530c78f568d5e10fe94073bcdb1ca8361"
+    },
+    "comparison_labia_photoreal_pass47.png": {
+      "bytes": 1063699,
+      "sha256": "3b8209ced45905200971f902e498c1de53c54c73bd8e468b55c4fa483132c839"
+    },
+    "comparison_labia_photoreal_pass48.png": {
+      "bytes": 1180355,
+      "sha256": "d1f9f84512719038485d8676ccff306d610106074f906b20cfe5eb9896707ecc"
+    },
+    "comparison_labia_photoreal_pass49.png": {
+      "bytes": 1110990,
+      "sha256": "c1dd71f047441eea4b4ff548a0231ba3ccb59c28cc0f8d6e1ad0f9814d0010d5"
+    },
+    "comparison_labia_photoreal_pass5.png": {
+      "bytes": 2995437,
+      "sha256": "03f717d80ac3b7e774c7102bedbee4a617cd3348b03c49fb2044a5fadaaed7e0"
+    },
+    "comparison_labia_photoreal_pass57.png": {
+      "bytes": 1120530,
+      "sha256": "93346b68616fee09a1aa47a1da4b88bae0a64117fc74de2fc31e42091e9f2408"
+    },
+    "comparison_labia_photoreal_pass58.png": {
+      "bytes": 1276202,
+      "sha256": "f78bbf45c873ed3dfca4738613522e64c2cb9aed9902d711a9c6a08eb2bc9e89"
+    },
+    "comparison_labia_photoreal_pass59.png": {
+      "bytes": 1335951,
+      "sha256": "d5b185da2426d09c0f041b5f187af7ed9c1109bf148045677b308c6fb8831078"
+    },
+    "comparison_labia_photoreal_pass7.png": {
+      "bytes": 2921607,
+      "sha256": "8c44530abfb68876c08f6e78fd740ea07d04bc5875ccc9241d797c91a77a9403"
+    },
+    "comparison_labia_photoreal_pass74.png": {
+      "bytes": 1213103,
+      "sha256": "27d0efd8f29383131dddc580b37ac80c04eb17ab0aeeec08479dd6418283f075"
+    },
+    "comparison_labia_photoreal_pass8.png": {
+      "bytes": 1971508,
+      "sha256": "bc4080687c79ef2873875ebdf353e3bf168687b3426e056ca0de25429cce9a74"
+    },
+    "comparison_labia_photoreal_pass81.png": {
+      "bytes": 1178446,
+      "sha256": "7e8f74f4e1c66fabcaeff4305643eb5855db871461a5cf9f12f73b780e492594"
+    },
+    "comparison_labia_photoreal_pass81_side.png": {
+      "bytes": 1209720,
+      "sha256": "54d34e020fc50026a99c3d33201dd3fe2a8165dcffa407b990fc4aa41cca3bf6"
+    },
+    "comparison_labia_photoreal_pass84.png": {
+      "bytes": 1183792,
+      "sha256": "2982d089385d63ab2889c33dac2625b387d9a642770bcb4372b9bf512ed7e63d"
+    },
+    "comparison_labia_photoreal_pass84_side.png": {
+      "bytes": 1211507,
+      "sha256": "85649745932993ef23c693ba204326a9f662745064d664900521472f42f1f9bc"
+    },
+    "comparison_labia_photoreal_pass86.png": {
+      "bytes": 1153165,
+      "sha256": "d00af7e36903bd29163d7ba42b6aae311e671411f0726c1a2b734773d852d024"
+    },
+    "comparison_labia_photoreal_pass86_side.png": {
+      "bytes": 1181127,
+      "sha256": "a002b672f6e4792d098978609fc49ef473dc75851bb35b4cea54b89e79e0633c"
+    },
+    "comparison_labia_photoreal_pass87.png": {
+      "bytes": 1160970,
+      "sha256": "fdebee1657e4356a7ce3eae3f2cdd479d03b10793b680381e9edb8b5a36fffd6"
+    },
+    "comparison_labia_photoreal_pass87_side.png": {
+      "bytes": 1187145,
+      "sha256": "76c223bffecbba558296bc56dc5c03a058d0c74dc60f98bc6976db3365e437b4"
+    },
+    "comparison_labia_photoreal_pass89.png": {
+      "bytes": 1066411,
+      "sha256": "c2a362e0dad274c69350165e1fdf0d91da928a551f3fe53b139268289a205ee7"
+    },
+    "comparison_labia_photoreal_pass91.png": {
+      "bytes": 814220,
+      "sha256": "015c6c2e145de85291e37c102fa36abc96b392e7a4540cd3031170f3f1450a0c"
+    },
+    "comparison_labia_photoreal_pass91_side.png": {
+      "bytes": 828986,
+      "sha256": "7da9980be1c40b66e3a6b085d7f4b78613fc716121474b9a4792b634fca950d5"
+    },
+    "comparison_labia_photoreal_pass93.png": {
+      "bytes": 1092124,
+      "sha256": "64a2859153e0b6918e8d4d0998097dd6e70f8f247028d90addf107ad460db1ef"
+    },
+    "comparison_labia_photoreal_pass93_side.png": {
+      "bytes": 1123194,
+      "sha256": "f85bb2b63e164d4794ac78d2ec76ae9ce9dbabfac1161ba43eb859861f0c7b4e"
+    },
+    "comparison_labia_photoreal_pass94.png": {
+      "bytes": 1118957,
+      "sha256": "67f98911ee89289117f27aed4ae643f59564ef3d13db38b1986ed41db24ebdf2"
+    },
+    "comparison_labia_photoreal_pass94_side.png": {
+      "bytes": 1154089,
+      "sha256": "a1e05d6075e111a42bdfeb97a4fd3823bd810ebe779e832c4ba2f3aed2a5700d"
+    },
+    "comparison_labia_reference.png": {
+      "bytes": 2072205,
+      "sha256": "2e3a285aa8b4754004e51960562227d40cbc190cbe32779cefe470484e5b6dc2"
+    },
+    "comparison_labia_top_pass86.jpg": {
+      "bytes": 158801,
+      "sha256": "ea125b61f3b19766262bb385b3fdcdb1d97e8b52e01b8a7df865e08da1d834ab"
+    },
+    "comparison_nipple_light_pass98.png": {
+      "bytes": 998313,
+      "sha256": "107c699c6cf130a33351073ece239017b3812c7c41c9882b5d1d304723312a05"
+    },
+    "comparison_nipple_pass78_146px.png": {
+      "bytes": 106599,
+      "sha256": "23771b08deb1f90fb12746b341b09433b16b49a03b7fa8a0fcaccc8fd7390edc"
+    },
+    "comparison_nipple_pass78_crops.png": {
+      "bytes": 761911,
+      "sha256": "975f2d106e0e41320a67013200507f5db9736cacd4eea3559a8277a8b3eb25cc"
+    },
+    "comparison_nipple_pass79_146px.png": {
+      "bytes": 139578,
+      "sha256": "2e9a78b378647426334beff732de20b6c6dd30b315ad10c7e75a006638321f89"
+    },
+    "comparison_pass34_refresh.png": {
+      "bytes": 2800601,
+      "sha256": "1c6a13568107072e23e06deb28935c6a364b02d437921ad29fcca81cab2a650c"
+    },
+    "comparison_scan_vulva_pass100.png": {
+      "bytes": 830222,
+      "sha256": "2695a00f52568381507f9713ab5c7c5bbe1cb102f7418a80c7d3101720d5951e"
+    },
+    "comparison_scan_vulva_pass101.png": {
+      "bytes": 999249,
+      "sha256": "55ac4d462010c32a8ab492d5a1d30c75e57e12a7c92f2957d124b1d379ea2f09"
+    },
+    "comparison_scan_vulva_pass102.png": {
+      "bytes": 1018522,
+      "sha256": "02c2f5fe087a968ff3d213fcd3d4dfc2c7d624a12715e991d7ffea606d615934"
+    },
+    "comparison_scan_vulva_pass103.png": {
+      "bytes": 929323,
+      "sha256": "978e0440f0f6e860b52a59f08216a1f10b3d933cf830963750cb0f702c1c14e8"
+    },
+    "comparison_scan_vulva_pass105.png": {
+      "bytes": 1027473,
+      "sha256": "34e309dcdcda75d6608d472b7e8f949b3709700fd27bc51f7d225d68d11e2c27"
+    },
+    "comparison_scan_vulva_pass99.png": {
+      "bytes": 2786144,
+      "sha256": "29b98e6d1127727579324fdc1ef54c748b3fccdc77fa8f16a04096ecb65d0a35"
+    },
+    "comparison_vulva_glans_pass84.png": {
+      "bytes": 504788,
+      "sha256": "b33bc947d3bec3449a3fcfcfbabc09bddb18918a033f2cb12e334ab918ef9c5e"
+    },
+    "comparison_vulva_mucosa_pass93.jpg": {
+      "bytes": 107329,
+      "sha256": "01876c46ae8ada87038ccb66946cb29132236e69f19cd99cdb144b5c91f863f3"
+    },
+    "comparison_vulva_pass101_baked4096.png": {
+      "bytes": 1890853,
+      "sha256": "227714d2cffd643aff415e8d2951cadd8ffc875fea0408422cd97acb6a06cf95"
+    },
+    "comparison_vulva_pass105_hair.png": {
+      "bytes": 1368799,
+      "sha256": "cf86730653992df0c961feaeb4e315917873ff37f9921b984acb7abe07960af2"
+    },
+    "comparison_vulva_pass107_clumped_hair.png": {
+      "bytes": 2024107,
+      "sha256": "974cceafd22db6f9dd4b542d1f7dd0480296996e210debb191aecc9722e38846"
+    },
+    "comparison_vulva_pass108_hair.png": {
+      "bytes": 958554,
+      "sha256": "d83744d7574dde8f6c70b25f1782952eb4f709e2701af3d5e2309615a9240a0d"
+    },
+    "current-best-set_pass20.png": {
+      "bytes": 2095394,
+      "sha256": "08de1fee52ad07f96130b812afb8de1baee2cd2afa662d7e280d15bd07621522"
+    },
+    "current-best-set_pass22.png": {
+      "bytes": 2095903,
+      "sha256": "43a14d15150d12af22b735a6c6aa61876e4c57ee8d949846186391e47840ae72"
+    },
+    "current-best-set_pass24.png": {
+      "bytes": 2095647,
+      "sha256": "360e6350bc29f3bda59143ef8b9ad86972be67a578a56fb2b4dd98199cbdd9f1"
+    },
+    "current-best-set_pass25.png": {
+      "bytes": 2094100,
+      "sha256": "7349553d256520725016c7cb77721bf7a910b42e65e66f12538e694c9de9711f"
+    },
+    "current-best-set_pass27.png": {
+      "bytes": 1916223,
+      "sha256": "c784d72572488c3e4ebe1bc86333868716194b242a5c704810ca4106b76692e1"
+    },
+    "current-best-set_pass28.png": {
+      "bytes": 1925488,
+      "sha256": "b6e07a314f4d62d6d39d73825f948f8d7da9e7bf2ee50f45722cc7a06750aa27"
+    },
+    "current-best-set_pass30.png": {
+      "bytes": 1928468,
+      "sha256": "cd319ebf662dc5fb50ad27539c8d589462c4e755135ac2b34ad981e5b49fb754"
+    },
+    "current-best-set_pass31.png": {
+      "bytes": 1930540,
+      "sha256": "502892660a8d2d53c9b53f1a24eca17376e5601d4e03661e2caee8fa4f532879"
+    },
+    "current-best-set_pass32.png": {
+      "bytes": 1929200,
+      "sha256": "b52587df0d4d90766e6001395d3198e6d8b48c7e72ddf839d415a28c3631afd6"
+    },
+    "current-best-set_pass33.png": {
+      "bytes": 1939530,
+      "sha256": "1caba4f707d5fef5750d023c794d5a23c4625028093b190fb40aa0b6dccf333d"
+    },
+    "current-best-set_pass34.png": {
+      "bytes": 1938837,
+      "sha256": "06e18686a9271a249c560b576239eafa6af36b3576e0831a52c9975b1b69509f"
+    },
+    "current-best-set_pass44.png": {
+      "bytes": 1766453,
+      "sha256": "d2ad91364ab7d8e783e3dacd5fa23644b4b2400f78921fb055d7c1b736019672"
+    },
+    "current-best-set_pass45.png": {
+      "bytes": 1767570,
+      "sha256": "e76e27de62d3c0fe9969be78b17304b71c2f1c728779dedf61fea37aea6734ad"
+    },
+    "current-best-set_pass51.png": {
+      "bytes": 1764453,
+      "sha256": "d8593bce8c61683ad74f6dc9427cda9d3622fc75b8a5dcefca7152a1c0e9d9ce"
+    },
+    "current-best-set_pass52.png": {
+      "bytes": 1765268,
+      "sha256": "49715d46624c52504c3e9260b24207f2ecf628cae5d1dd1ff7012b7c617e4d0b"
+    },
+    "current-best-set_pass55.png": {
+      "bytes": 1765391,
+      "sha256": "492a22142c733555de203db2dedb16fa23941776b2e67a9e3aa530886ab01efd"
+    },
+    "current-best-set_pass58.png": {
+      "bytes": 1768514,
+      "sha256": "b3e3a92f8b2ab16881b32cfa874aa16a25f4c1ee887090e609e28c12f237e42b"
+    },
+    "current-best-set_pass59.png": {
+      "bytes": 1770205,
+      "sha256": "582fd4461019d32dc89bcd90d7be69d59d08eadf2f7ba45152c6325ca41e8983"
+    },
+    "current-best-set_pass61.png": {
+      "bytes": 1770037,
+      "sha256": "685a52df5f6840acc689727dd5297e2ae9dc56ecd9c75b550726a2540529654a"
+    },
+    "current-best-set_pass69.png": {
+      "bytes": 1774223,
+      "sha256": "75ed0f5a474e3cf506526c815939fde2eeb98064a8d0e527a625a9b86a679088"
+    },
+    "current-best-set_pass78.png": {
+      "bytes": 1773057,
+      "sha256": "8bed9c3e284c1baa7f91ace31d9c5d8483088cc42b7d8335cc4c7c88b84eb55d"
+    },
+    "current-best-set_pass79.png": {
+      "bytes": 1772928,
+      "sha256": "4bd2011f8bfa32de242873bfd89a18b43435c35b0be61b7a8cd7dc7c567df612"
+    },
+    "current-best-set_pass80.png": {
+      "bytes": 1771468,
+      "sha256": "b31deaf35667b55c122a971738af2d0feb84c2aace5e59fccbd5588284d973ff"
+    },
+    "current-best-set_pass81.png": {
+      "bytes": 1769002,
+      "sha256": "3e09fb9e1ec3140a51ae2b64d95174e4fffde3f14ea9390b3565bb7040cd9a4a"
+    },
+    "current-best-set_pass84.png": {
+      "bytes": 1769575,
+      "sha256": "ce6ad24fbe098ac48d55764fd0db0ff5a15f23b1d5c119467ae32a9e85924432"
+    },
+    "current-best-set_pass86.png": {
+      "bytes": 1770054,
+      "sha256": "91e80614377b2606ada362357e9cd86a05977b51c36f83747748262393b941bd"
+    },
+    "current-best-set_pass87.png": {
+      "bytes": 1769339,
+      "sha256": "e5e66fa424dbef979404c4eaf329e0d83c3f89fafdcfde041c312e826ea2a220"
+    },
+    "current-best-set_pass91.png": {
+      "bytes": 1768786,
+      "sha256": "141492cffdc881cee0019b0e1f2f5f351a0415a437eb9bcc531d750d5a8d8790"
+    },
+    "current-best-set_pass93.png": {
+      "bytes": 1768691,
+      "sha256": "e5e531b65200553a77efe7b6d72abfa2b9813d9c1a3dfd9a2c48f37230e899f6"
+    },
+    "current-best-set_pass94.png": {
+      "bytes": 1776392,
+      "sha256": "8a2115a44c4cb22bfeecd57155e7cf1de6f29a0140f6d830d73fabfd44cde516"
+    },
+    "current-best-set_pass98.png": {
+      "bytes": 1777078,
+      "sha256": "fd798613ff834616c7fb3707df4f4bea8f78e02d878a7c00f8a7eea316ca54fd"
+    },
+    "detail_areola_pass45_folds.png": {
+      "bytes": 931411,
+      "sha256": "b792e62bcedcc8f8bfbabe0ed2835f5f06a1be5cea6f55d1f997c144b444975d"
+    },
+    "detail_areola_pass61.png": {
+      "bytes": 1066511,
+      "sha256": "ba7210aeb83a99a1e9599c49b7eb5dc65c2faa0e59fca28079193b6f628adf26"
+    },
+    "detail_body_context_pass37_seam.png": {
+      "bytes": 490393,
+      "sha256": "48fb7ffae7b5c53d9d17035791e2c1a83f0946bf917e049e0f086e6df363eca8"
+    },
+    "detail_body_context_pass50_vulva.png": {
+      "bytes": 923559,
+      "sha256": "665a45e0f0b341d08a8950651d7dccdc91a38181120a4cc6692ccb396b17e1a8"
+    },
+    "detail_breasts_photoreal.png": {
+      "bytes": 580268,
+      "sha256": "365f3a6e044f1baa8feb9fbed7134428c002b30cb2a63f34ca9b794ffa9336db"
+    },
+    "detail_breasts_photoreal_pass10.png": {
+      "bytes": 838143,
+      "sha256": "d51eb12658a88016a1b8352896e2c320bbc3f7616e1b9001bd55f44a1d2b6c96"
+    },
+    "detail_breasts_photoreal_pass12.png": {
+      "bytes": 299203,
+      "sha256": "4a40fed884935c2b072563b80ce2c1a3f9e1491326059e5436a2499b7cd55f0c"
+    },
+    "detail_breasts_photoreal_pass17.png": {
+      "bytes": 302168,
+      "sha256": "c23a72023d0055f6864326afe0d5f523de90b1956b446e1718587b6721f47144"
+    },
+    "detail_breasts_photoreal_pass3.png": {
+      "bytes": 580212,
+      "sha256": "272d8e281e179fa02af3ba3b9accf99cb8b60d839ce37b8a3479c7ae26db0ff2"
+    },
+    "detail_breasts_photoreal_pass4.png": {
+      "bytes": 580231,
+      "sha256": "194fa65690acfad4a8c0cdb8be352bfd91fb3f046b69d1f6f779a0c71723f303"
+    },
+    "detail_breasts_photoreal_pass6.png": {
+      "bytes": 706656,
+      "sha256": "42fef0f2e12142c4b85e7c706f954779c0f16620d95b18919f2b4b529b1aee9a"
+    },
+    "detail_breasts_photoreal_pass8.png": {
+      "bytes": 700171,
+      "sha256": "15509266159c8c832c517498c650ce2857f27052a9bdc1bf03c2136e835b5d41"
+    },
+    "detail_breasts_photoreal_pass9.png": {
+      "bytes": 489381,
+      "sha256": "a79f23e7d60cb5a0d87c9d6325d79675f75d13f43b781bcfaaf1f31029abfe48"
+    },
+    "detail_hood_pass47_soft.png": {
+      "bytes": 926403,
+      "sha256": "0d333f71325469cd3e67d5b75b423671ffe164b8b8ae188f48fadd837b59eb87"
+    },
+    "detail_labia_photoreal.png": {
+      "bytes": 998262,
+      "sha256": "bae599bf91cdaac130ee5064eacee01ddeeaca0d10e368692e6e911320409a0b"
+    },
+    "detail_labia_photoreal_pass11.png": {
+      "bytes": 1340838,
+      "sha256": "e639dcd27b8f5bfeac0681da30862aad0c57bfe450ae35a7f442b23f382fcbfb"
+    },
+    "detail_labia_photoreal_pass13.png": {
+      "bytes": 935715,
+      "sha256": "8ed4453409e1416cfe092f9ad07b049268d4c0a95be37b503f4c8a7fd410c742"
+    },
+    "detail_labia_photoreal_pass14.png": {
+      "bytes": 746819,
+      "sha256": "2cbe6633ef18a1e271678307a489d729e9586c180b84fd8b0ea5f643d2fb570f"
+    },
+    "detail_labia_photoreal_pass15.png": {
+      "bytes": 1651379,
+      "sha256": "c897a431284bac570e11b8a5feeec2a95c5741a4b19bc7c5ea99ffd4c72ffb4f"
+    },
+    "detail_labia_photoreal_pass16.png": {
+      "bytes": 1264232,
+      "sha256": "6122dbe69583b6f6ca4e912f957f1970fdd2386e0235be20129e9672fa3d0dd8"
+    },
+    "detail_labia_photoreal_pass23.png": {
+      "bytes": 1966192,
+      "sha256": "6f3a52adbf597327608af2e3aebc0f6793aa82d037d8db09cb0d85cc59da11d0"
+    },
+    "detail_labia_photoreal_pass24.png": {
+      "bytes": 1708146,
+      "sha256": "69ed42dcbead6b32fbb26cf5aadd473764cdbfef475cdfe83351383d2de91435"
+    },
+    "detail_labia_photoreal_pass27.png": {
+      "bytes": 1292204,
+      "sha256": "d97acf5f0cb05ad0ae885f5e963fc4a044a27ffaf240c19aa78e3d3d9e93cd9c"
+    },
+    "detail_labia_photoreal_pass29.png": {
+      "bytes": 1599462,
+      "sha256": "558acbae5a4c192a59f7e4495c4cde0a2e4da136bf1c1bc93cfaf61941249e56"
+    },
+    "detail_labia_photoreal_pass3.png": {
+      "bytes": 1158474,
+      "sha256": "6f156a3786b56d68028f305dbdd03f4a8320b49f2ce9b5f0440ff9528ac0cef9"
+    },
+    "detail_labia_photoreal_pass4.png": {
+      "bytes": 1152742,
+      "sha256": "e687d2f3bd3f3d379acdabfddd9cf8d9c0e8da18bb390908bf852b85781f1e12"
+    },
+    "detail_labia_photoreal_pass5.png": {
+      "bytes": 1310692,
+      "sha256": "1a032743105c68f310d94684ffe81ae61324803db48c75060b706989c507c236"
+    },
+    "detail_labia_photoreal_pass7.png": {
+      "bytes": 1367605,
+      "sha256": "ab64348671c3e78f8f53ecb81bc0c021b8f625eb252a91458a4fcaa1be624d6e"
+    },
+    "detail_labia_photoreal_pass8.png": {
+      "bytes": 1112904,
+      "sha256": "4060dcbaf7ff06b17e91765e117dc634e4602ceeff5170aff3e364c0683c6f9d"
+    },
+    "detail_mucosa_pass57.png": {
+      "bytes": 1053403,
+      "sha256": "6c26a5ca5dd690b19c1144f920e097ae23a67b00975c0e07f53b392339d25d1f"
+    },
+    "detail_nipple_pass52.png": {
+      "bytes": 540736,
+      "sha256": "10e8bb255c88474087c5863f365d2db0c79eec2ec3dc2c5562eb66650c0df0ab"
+    },
+    "detail_nipple_pass55.png": {
+      "bytes": 429401,
+      "sha256": "04b7062ba575caafddc75f4e6767097becf35aed9ec4dcbf1f781c67e1957e6c"
+    },
+    "labia_before_inengine.png": {
+      "bytes": 269503,
+      "sha256": "89e11cd0c2cdb8c9e320819a6274754d36fe95395865263352efcfc25ef7f7d7"
+    },
+    "labia_cycles_lookdev.png": {
+      "bytes": 3424689,
+      "sha256": "43f72312598fc15803dd13bed9c6a6210453674bd3d94eee6bcb8f1d3fbdce8a"
+    },
+    "labia_photoreal_pass.png": {
+      "bytes": 4069518,
+      "sha256": "61aea8082f9ab4b6ebe30ae2ca4cb396535a7d499d5b51294524bd127c1fafe2"
+    },
+    "labia_photoreal_pass11.png": {
+      "bytes": 3798647,
+      "sha256": "a52671f04536c8f06e0670f962afb066edb8a7cbe27c26f7824a55a43735021e"
+    },
+    "labia_photoreal_pass13.png": {
+      "bytes": 3798618,
+      "sha256": "1cb7ed2a1a780baa36aba9749884baf5fb6dcfc24af3ceb8408ceba45687314a"
+    },
+    "labia_photoreal_pass14.png": {
+      "bytes": 3796661,
+      "sha256": "06b782e5b72eb67ae9284ca08da3b75a8b40e248e478f3d9a7aa298e37bee2f2"
+    },
+    "labia_photoreal_pass15.png": {
+      "bytes": 3802131,
+      "sha256": "05c3fd7d5178d2438848ce08c81838cc32540dfd242781ad360d063380f2914d"
+    },
+    "labia_photoreal_pass16.png": {
+      "bytes": 3805546,
+      "sha256": "7279165def3810563e11084f7069cdcbadebc3feffcebbeb95713438c627a7bb"
+    },
+    "labia_photoreal_pass19_side_window.png": {
+      "bytes": 3864455,
+      "sha256": "39eddc9075b3589cb882f27edf858b2df56331ca1afc57a43b6bb249c87d59bc"
+    },
+    "labia_photoreal_pass20.png": {
+      "bytes": 3805275,
+      "sha256": "49fc071ed16fdb7595010471b8f9bacd4afdf7fb3be9724c978feb8d4c225269"
+    },
+    "labia_photoreal_pass23.png": {
+      "bytes": 3805757,
+      "sha256": "d696170b8a11dce5458a9ac5e5d43a99260c67fb757d7fbd48efe6dcb0d1cdf6"
+    },
+    "labia_photoreal_pass24.png": {
+      "bytes": 3796991,
+      "sha256": "d9a2630fd209441f58fa4fe963079722138d37e82ef1a6c9a01cbd76a9d62a16"
+    },
+    "labia_photoreal_pass25_side_window.png": {
+      "bytes": 3861674,
+      "sha256": "5e60578c381e9fe2bc04fca295d913e7984b6b567a78b6abf3208f5252f3cab5"
+    },
+    "labia_photoreal_pass27_side_dof.png": {
+      "bytes": 3240473,
+      "sha256": "3384b845f5fe12350f33a06f55c5d35c7d97975ba00b958b1b5bcf54b599872a"
+    },
+    "labia_photoreal_pass27_soft_dof.png": {
+      "bytes": 3203445,
+      "sha256": "63469ccebcded0033584154ad592b8b3c0abde48b01da985ef31b32d719947ce"
+    },
+    "labia_photoreal_pass29_oblique.png": {
+      "bytes": 2973606,
+      "sha256": "708c22d5c7a193dd8ab1ce5f7c2e4182eba3eb55cb20a557ba46473b486fed94"
+    },
+    "labia_photoreal_pass3.png": {
+      "bytes": 3951467,
+      "sha256": "91faa3da51c11555d3ac9ce59fd5f27e4b3a7b0717a45e9f2511b917febbc0a7"
+    },
+    "labia_photoreal_pass32_hair.png": {
+      "bytes": 3189857,
+      "sha256": "0126d2e32ad5fbdb87c7fcdb9701c7d48a1de347687f75f285cae56afc01d20c"
+    },
+    "labia_photoreal_pass34_side.png": {
+      "bytes": 3231042,
+      "sha256": "42625310ec7f8938e8c256d248f4bcfc3dfc57b2d6d6f0f8daccc967d8e9e1e5"
+    },
+    "labia_photoreal_pass4.png": {
+      "bytes": 3823401,
+      "sha256": "5d8a86c21b3d5dad848fa22c78c637480c189494f828f9e22beed3bd7407789d"
+    },
+    "labia_photoreal_pass46_hood_macro.png": {
+      "bytes": 2921684,
+      "sha256": "8bcfced26d510bcf87f4489b2375fd0d1c86eff63f20a1a64d20e554de942860"
+    },
+    "labia_photoreal_pass47_hood_soft.png": {
+      "bytes": 2916415,
+      "sha256": "bab6bab52a7e4d4af8d48cdcba2b706f689fbb545bbbc0a670ca59583d23273b"
+    },
+    "labia_photoreal_pass48_upper_macro.png": {
+      "bytes": 3049956,
+      "sha256": "653c6a42c582507891401c1d57014cafc20022310b71b5f2e44061190d2cfbfd"
+    },
+    "labia_photoreal_pass49_soft_edges.png": {
+      "bytes": 3049315,
+      "sha256": "9e480d6f555f01a6c7e0603d91ebe20ae250f6b26ec560666dd8bea0d371ccbb"
+    },
+    "labia_photoreal_pass5.png": {
+      "bytes": 3876538,
+      "sha256": "ef7b2b188c3d8b50465ad34db5a96b10c9f7a74b20d6f5d4021d18ceb95dcbc0"
+    },
+    "labia_photoreal_pass57_mucosa.png": {
+      "bytes": 3054426,
+      "sha256": "642bdc7d497f1c64fcb01625b1abf5e47b4f6eea500803c31a32d397f22757f2"
+    },
+    "labia_photoreal_pass58_current_soft.png": {
+      "bytes": 3194803,
+      "sha256": "457be27183aa138d340fc60c8e17e156435402f825678b1de5ae48921f8727b7"
+    },
+    "labia_photoreal_pass59_side_current.png": {
+      "bytes": 3238267,
+      "sha256": "c5279a4ccba2ebd4e52ac989f9c3fa6881676264d36545e5e9b7342d1d37231c"
+    },
+    "labia_photoreal_pass7.png": {
+      "bytes": 3871062,
+      "sha256": "ae224ef8d5f8eb86d6ad60319e9f56d1fdbfc94f0d9af861a8c10d734b5d8d42"
+    },
+    "labia_photoreal_pass74_wet_macro.png": {
+      "bytes": 2992186,
+      "sha256": "2740d7ea94f78d8668c174a6cc4243c0fff19d39b7827aa3460af5184ef12d2f"
+    },
+    "labia_photoreal_pass8.png": {
+      "bytes": 3845397,
+      "sha256": "be4422fbfcb43951d93a0e355c5010a8e49db9bff2f9a36a5e5af0c175d069c6"
+    },
+    "labia_photoreal_pass81_side.png": {
+      "bytes": 3237920,
+      "sha256": "9e5553d28943f05944a4b25c16e43722dbf6bb23d31871a82c64efc415963e2c"
+    },
+    "labia_photoreal_pass81_soft.png": {
+      "bytes": 3194893,
+      "sha256": "7fe6fb09992c9619f1f362e1732043201edcd3c8f4b30e5fac29addc2293e580"
+    },
+    "labia_photoreal_pass84_side.png": {
+      "bytes": 3239019,
+      "sha256": "9cb20851e62327ba9f49ee0b24ef90a00187aee84fb36ccc383212eaf9232669"
+    },
+    "labia_photoreal_pass84_soft.png": {
+      "bytes": 3196821,
+      "sha256": "68bc8dce399a2c7841f1327dd43c4aced0ebee55279df0c4428b6047c76a0907"
+    },
+    "labia_photoreal_pass86_side.png": {
+      "bytes": 3237797,
+      "sha256": "f006f354babb821dab8f70f2fc2a6c20c568e4bfd2a0bb0e664248d7b4cd8fff"
+    },
+    "labia_photoreal_pass86_soft.png": {
+      "bytes": 3198951,
+      "sha256": "26f1774f3e3e2ec308d2f27354b33047d3bec75273b4030466075871eee55e9b"
+    },
+    "labia_photoreal_pass87_side.png": {
+      "bytes": 3239297,
+      "sha256": "fb0052673a3aa2008bf167449fbdf4058a70492245593239482a406b1b2f796d"
+    },
+    "labia_photoreal_pass87_soft.png": {
+      "bytes": 3195584,
+      "sha256": "d35ad16825fe386b9186e997009be518630d3e309913757fefa6a19fda1f9ddf"
+    },
+    "labia_photoreal_pass89_oblique.png": {
+      "bytes": 2980149,
+      "sha256": "7f1e7c349f7c100c6ba36b968431412fff37027e85595602eae6e6401b29cc6b"
+    },
+    "labia_photoreal_pass91_side.png": {
+      "bytes": 3238434,
+      "sha256": "243d54f7e836e8c833579753ebcc728f84feec3cad3902804eff6dfed54569a0"
+    },
+    "labia_photoreal_pass91_soft.png": {
+      "bytes": 3195744,
+      "sha256": "3c85cff29fed7b2a507b45c3161b1cb1e8dbdd27bcfd5eb0b81eacc0c7ebd967"
+    },
+    "labia_photoreal_pass93_side.png": {
+      "bytes": 3236799,
+      "sha256": "b421395c1ca3f567d314e9b704e3841b5b7005e950a715cd4300747137efabaa"
+    },
+    "labia_photoreal_pass93_soft.png": {
+      "bytes": 3194517,
+      "sha256": "f4eca4bbf6f3731970a34c11895cb5e3b0f5bde61b88570e4e82b0ee65ff2261"
+    },
+    "labia_photoreal_pass94_side.png": {
+      "bytes": 3259346,
+      "sha256": "9b571c86449fb931188374b00b96185d3ef471920df06a0357580daa30e26464"
+    },
+    "labia_photoreal_pass94_soft.png": {
+      "bytes": 3218375,
+      "sha256": "d7215e12dc923bfc7988eed583e208019d0e7b66ec91230f63b828ea7b65b921"
+    },
+    "labia_reference_lookdev.png": {
+      "bytes": 3657251,
+      "sha256": "78c7aebe00fc6b5cda706ad0704e909df67bec313d8c495485394d461e7c01d7"
+    },
+    "photoreal-pass-10.md": {
+      "bytes": 5013,
+      "sha256": "a6154d430ac15e7cefc795dab502b189270b06a60b8718b2a9d2a172d6b5cc50"
+    },
+    "photoreal-pass-100-baked-metrics.json": {
+      "bytes": 962,
+      "sha256": "977d0af73e99ea6254d4c46b6f1ff100ff6c051c6ee86d1e2fd7d3146cbf8d91"
+    },
+    "photoreal-pass-100-baked-pbr-breast-metrics.json": {
+      "bytes": 3079,
+      "sha256": "3fbc872bdc543e09a0a7a568a258787a746d4b462376a4a8fff049a879324ceb"
+    },
+    "photoreal-pass-100-baked-pbr-breast-verify.json": {
+      "bytes": 1097,
+      "sha256": "442a7c5d8e6256492271d28b1fd3c6c0f8370d6f378ef92ed20a3599b1857e3d"
+    },
+    "photoreal-pass-100-baked-pbr-breast.md": {
+      "bytes": 30800,
+      "sha256": "13d564c97c81ff25da532bbd06d54bfbba99aad7948549e0a53d37bfe971d822"
+    },
+    "photoreal-pass-100-baked-pbr.md": {
+      "bytes": 23481,
+      "sha256": "5802271453206add7ba6fefabdcea6539f8b27867651fd19afbcb154c567ccde"
+    },
+    "photoreal-pass-100-verify.json": {
+      "bytes": 1098,
+      "sha256": "be47f14f511dd8b9dc21e2dbf8b14b0ea30b06993cbe6f10836b67201bc9ed24"
+    },
+    "photoreal-pass-100.md": {
+      "bytes": 3379,
+      "sha256": "c02b1517efe0172d80e2d0f81eb372140f16ce1a6944d585ce4f8d71b5c375dd"
+    },
+    "photoreal-pass-101-baked-4096-breast.md": {
+      "bytes": 2684,
+      "sha256": "b7c1f1348e0ca49cd6df799c10f0b7ba1a5b42d247f10135b6fbd26d8a6262cb"
+    },
+    "photoreal-pass-101-baked-4096-vulva.md": {
+      "bytes": 2225,
+      "sha256": "8f2349ba62d4d4ff229e291151b05761e935bd1c1e76acb7d831c6ee61b2ec94"
+    },
+    "photoreal-pass-101.md": {
+      "bytes": 2599,
+      "sha256": "587df36ccaa777d82825c29da1a9cb195c3374b4f8a6e8725cefd60effbb9b06"
+    },
+    "photoreal-pass-102-baked4096-1600.md": {
+      "bytes": 979,
+      "sha256": "04c2195a07eddcf767118b06e168afbed838eb7ce686f9f836f80a66aaf24eee"
+    },
+    "photoreal-pass-102.md": {
+      "bytes": 2466,
+      "sha256": "674669be01b72a131a1d5ee4e618be17d2f8a39e51b48f77532e5a78130358b2"
+    },
+    "photoreal-pass-103-thickness-metrics.json": {
+      "bytes": 8639,
+      "sha256": "39adf5667b902698d7d23792230c785a0dfe1137c20b91155330faa6ed0a9c6a"
+    },
+    "photoreal-pass-103-thickness-verify.json": {
+      "bytes": 13208,
+      "sha256": "439574fd41712480d831de7c5df84fc3b9613674195e48fbd3838525e0b00852"
+    },
+    "photoreal-pass-103-thickness.md": {
+      "bytes": 25999,
+      "sha256": "096b39341f6490c2e746effa5bc298e258782b112382b2ead31c2fe8ff426ec7"
+    },
+    "photoreal-pass-103.md": {
+      "bytes": 2404,
+      "sha256": "1889f3dafd369afd12e3d60b6e0dd4ad0d5844cc3c50f29bf4f37e9d310beb7f"
+    },
+    "photoreal-pass-104-sss-scale-clamp-fix.md": {
+      "bytes": 1764,
+      "sha256": "7220d4ca3a21b3e11488cf042c6937767bf2a3c9a1b481b168608922234017ee"
+    },
+    "photoreal-pass-104.md": {
+      "bytes": 3162,
+      "sha256": "651d73f85d38ab6fbf2e7fd7085818871c4b4f9b818210b816a5934c6de5db9a"
+    },
+    "photoreal-pass-105-hair-tuned.md": {
+      "bytes": 1688,
+      "sha256": "3f5f21744f9f365017757e431d389421e81c7d5ce5ad986db798f841ffd4da83"
+    },
+    "photoreal-pass-105.md": {
+      "bytes": 2256,
+      "sha256": "9649049a9b4dbd41db6f7dbbd23c5db808ba8c9fbd5180c580d3b3756e85cbbf"
+    },
+    "photoreal-pass-106-dense-hair.md": {
+      "bytes": 1015,
+      "sha256": "ec873b9534dae8ec53c27e426dbe730539b781d1e142aea3da91696b4b541a7d"
+    },
+    "photoreal-pass-106.md": {
+      "bytes": 3248,
+      "sha256": "7b1020607e8891c1160daebef94ca3ac76bbbda108c90e766a4b616313215d94"
+    },
+    "photoreal-pass-107-clumped-hair.md": {
+      "bytes": 10309,
+      "sha256": "1f5d0bfdde1a424945dc61bb3424d3bb449cc5c74854f2eb9bac7c6192385f79"
+    },
+    "photoreal-pass-108-baked-hair.md": {
+      "bytes": 1436,
+      "sha256": "35106037d3b09bac8441d30621b1704e2fcc02c92b086333dbe01dfa4779f1a1"
+    },
+    "photoreal-pass-109-candidates-board.md": {
+      "bytes": 1595,
+      "sha256": "eb030c152acffc4737ba0015fa405ce734ab752dd5990034cdc89c97aa42a192"
+    },
+    "photoreal-pass-109.md": {
+      "bytes": 3258,
+      "sha256": "7ab97a23fc953cb93d1aa4c7dcea519153c28c8b9a42ae4039b6e6de511ac84a"
+    },
+    "photoreal-pass-11.md": {
+      "bytes": 3482,
+      "sha256": "eb12395b9e984ed27248e65f681c2ef6af9b77c34bb5c335d067e8f4aa4fa170"
+    },
+    "photoreal-pass-110-baked-4096-wide.md": {
+      "bytes": 1120,
+      "sha256": "7b8f47bba61a1d0fda724ca8e0b197decb8287f95b048d438d9e2b2f0eab7066"
+    },
+    "photoreal-pass-111-breast-candidates-board.md": {
+      "bytes": 1171,
+      "sha256": "98c3f3d14134001538b4aea3022d958e461f72d647b9fb6f59a07929f9b3c44e"
+    },
+    "photoreal-pass-12.md": {
+      "bytes": 3615,
+      "sha256": "6f18fc01bd0ae3ad8455d6ea9fba7e17d87684f4a2e5e8b8b3be99bd820567d0"
+    },
+    "photoreal-pass-13.md": {
+      "bytes": 4328,
+      "sha256": "d28db067e8e37aa8c5e3f3193545937c8aa1e48bf1de047a3cff4a805b9b2660"
+    },
+    "photoreal-pass-14.md": {
+      "bytes": 2909,
+      "sha256": "0861b95179d421c2f8474955df01a2ac75dbc13f4e12664c484981d89c19858c"
+    },
+    "photoreal-pass-15.md": {
+      "bytes": 3229,
+      "sha256": "ac3d25c91e2a8a460be56ba3ccc5f775409684d8c765e15bd37694839ba8942d"
+    },
+    "photoreal-pass-16.md": {
+      "bytes": 2845,
+      "sha256": "7da0516e2b3c6e4e6b69a283986d649588b752264c356ed88b6c9b830b5f903e"
+    },
+    "photoreal-pass-17.md": {
+      "bytes": 3454,
+      "sha256": "617d46d9771b48e72f91b26ee0f4c27c1034c21787189b6276d113b943260d1a"
+    },
+    "photoreal-pass-18.md": {
+      "bytes": 3008,
+      "sha256": "92426a2a326d770967275160f978f045bc2f0ec05dd49b7e3feded46a50f0ebf"
+    },
+    "photoreal-pass-19.md": {
+      "bytes": 3180,
+      "sha256": "f715bd95f3eddb0dfdd449f1411a05b8ea69f17ac6750d301f2740538468f919"
+    },
+    "photoreal-pass-2.md": {
+      "bytes": 11028,
+      "sha256": "0b12f07994f0ac0e7878a63affaf5ae1fb1748ba18727f9e891eee883b7d3ce9"
+    },
+    "photoreal-pass-20.md": {
+      "bytes": 3240,
+      "sha256": "696588b9486e0945338fd163b1b6047fcc4c09e5b569f9d7f7623bb381476233"
+    },
+    "photoreal-pass-21.md": {
+      "bytes": 2662,
+      "sha256": "a06e4abb67f88e49762d800eb84ad3f12a613291d8e50d07adb8af25ea35364b"
+    },
+    "photoreal-pass-22.md": {
+      "bytes": 2493,
+      "sha256": "532253165c8aa2268588fef7f81d6ae05e1c84a9070d97b734e3ff1d5593891e"
+    },
+    "photoreal-pass-23.md": {
+      "bytes": 3069,
+      "sha256": "e1e4c1d2c5f91bd8a759394e0a09c0faf855d36d7e43c01910084b318d487308"
+    },
+    "photoreal-pass-24.md": {
+      "bytes": 4696,
+      "sha256": "fde43f556151510b1511736e3d224b04cea33f704788db8b42a558d24f251434"
+    },
+    "photoreal-pass-25.md": {
+      "bytes": 3676,
+      "sha256": "62a58522766469f3320701236419fa6e6f7c2f47296fe6bc9e0ad1c392df2f30"
+    },
+    "photoreal-pass-26.md": {
+      "bytes": 3014,
+      "sha256": "874d5aaa1250c82e2492a3d26943c781376b80d751131427cdac6b5c70d77186"
+    },
+    "photoreal-pass-27.md": {
+      "bytes": 3227,
+      "sha256": "98c942b3b9686cb3553b3c32fadc3a62c1600c44a5895b3e1544cc829d63ef91"
+    },
+    "photoreal-pass-28.md": {
+      "bytes": 3543,
+      "sha256": "a2314a448b201289e6de79e2eba9a6166346b78eab82d367b5efaa3b2585c2a6"
+    },
+    "photoreal-pass-29.md": {
+      "bytes": 2837,
+      "sha256": "3b8b8c3279aa4d9068e99077a3819a02e2220574bf60e5c4ca9574fc8ad5cee6"
+    },
+    "photoreal-pass-3.md": {
+      "bytes": 9289,
+      "sha256": "5a8a1eeee3c212387285f2f0065678feea6a1e645cc866ba76a9dc6632c895f6"
+    },
+    "photoreal-pass-30.md": {
+      "bytes": 2607,
+      "sha256": "4a1fc79b871c53bfa62a8f57f95661c5761190d6aebeba05336d7fa38eb7d4c8"
+    },
+    "photoreal-pass-31.md": {
+      "bytes": 3178,
+      "sha256": "c5d21d09f18b97aec511f880a0e598569823478df0ea33616fe71b2accb10010"
+    },
+    "photoreal-pass-32.md": {
+      "bytes": 2546,
+      "sha256": "147a1ac7cf70e139d6f7c1edc4080e90f10283d7ed38dc139fc7292622fad45a"
+    },
+    "photoreal-pass-33.md": {
+      "bytes": 2804,
+      "sha256": "558f9501db995c1cfb3e1d7e0ab9e5ca1a1643836eba758f6f931bc9bc030668"
+    },
+    "photoreal-pass-34.md": {
+      "bytes": 2827,
+      "sha256": "777a8215d1e949d4da7e4654e061e642524e7b378d7b3d0e0f71839d24160f70"
+    },
+    "photoreal-pass-35.md": {
+      "bytes": 5122,
+      "sha256": "3eecd839f926efd6314e6a1fd6f82470bad65de35c3dfd9ec7def1d9b08d9d49"
+    },
+    "photoreal-pass-36.md": {
+      "bytes": 3062,
+      "sha256": "0ed36ff5af55f8157ef1a43e267e5f7f39389e1c9565ff399f7b3be1447fe8fe"
+    },
+    "photoreal-pass-37.md": {
+      "bytes": 2824,
+      "sha256": "52cf7f5b291a30d2ebaa130dc4cd95f1cb8024a61bd8969b05e26a728142b39e"
+    },
+    "photoreal-pass-38.md": {
+      "bytes": 3030,
+      "sha256": "8102008e4f9216f5446cb84f13567565f847e39de8ec42a370f956e1305e634a"
+    },
+    "photoreal-pass-39.md": {
+      "bytes": 2826,
+      "sha256": "d6739115c4931373976263a1157fffb5a3634c5c14aae3a6503c9d6cf0be7090"
+    },
+    "photoreal-pass-4.md": {
+      "bytes": 6016,
+      "sha256": "e385177bd2dae3b0011422e7fa24794ad9fa6e7f145dc83d7fd34604994eff6e"
+    },
+    "photoreal-pass-40.md": {
+      "bytes": 2648,
+      "sha256": "da83ac608b4dbb339b8407bdd44be2f14c98c12cb85ea1ebe5ee9bac6e2b6302"
+    },
+    "photoreal-pass-41.md": {
+      "bytes": 3154,
+      "sha256": "12e7503753ac44a8fc61890ba96f089cff0cf56a39c076c412126f4438cfb1e5"
+    },
+    "photoreal-pass-42.md": {
+      "bytes": 2618,
+      "sha256": "33fd72e775f4ea3e5585d620baba2eb62972e4421113d30652809bcdc2f3b22d"
+    },
+    "photoreal-pass-43.md": {
+      "bytes": 2468,
+      "sha256": "7895215b8f8cb6cf9d49392cf482ee1bb67686db48e28a3d4acd6d8ed601408a"
+    },
+    "photoreal-pass-44.md": {
+      "bytes": 3449,
+      "sha256": "16ea8ddc34d87b14b5665b2651d10ce2fc46b1284ee9b4a2d210a82f14af4239"
+    },
+    "photoreal-pass-45.md": {
+      "bytes": 3010,
+      "sha256": "3026866e84c4217d032b48931655242964f3a80c2fda70e330ccec821d2f75ef"
+    },
+    "photoreal-pass-46.md": {
+      "bytes": 2520,
+      "sha256": "bec2fe50cfdc980fdc0d9ae56701cd157e624bd256ae2e29ff8213e94fa08254"
+    },
+    "photoreal-pass-47.md": {
+      "bytes": 2883,
+      "sha256": "1980223a62193bd633d0c0950b4a06060fe55f2cfe07847da122ae1e0311edeb"
+    },
+    "photoreal-pass-48.md": {
+      "bytes": 2794,
+      "sha256": "d9d6e8859c086a9041761cf951c03014fe108dba2059509f35ad0744ddbd7a56"
+    },
+    "photoreal-pass-49.md": {
+      "bytes": 2524,
+      "sha256": "41e05a7c1006bd700ea6c7dd181b313a158596184ebc68bb0558085a3677a0d0"
+    },
+    "photoreal-pass-5.md": {
+      "bytes": 5266,
+      "sha256": "0143d743972a518cee5897f615b0c8b2be646d07d8873f07b49c3441cfb8f98d"
+    },
+    "photoreal-pass-50.md": {
+      "bytes": 2811,
+      "sha256": "472d4501023f1d396e19d52fbbbdfc96545f37d6e4e50b1b5ef67cea7e206288"
+    },
+    "photoreal-pass-51.md": {
+      "bytes": 3084,
+      "sha256": "e892e7b370dcddceeb2afced69423ab7b26898331aa7d5ed4a3c34f97604a766"
+    },
+    "photoreal-pass-52.md": {
+      "bytes": 2438,
+      "sha256": "e39401b5eb181740c8c4fa4c5e95b5b89677780d58e3b2c015b912e7e20a9214"
+    },
+    "photoreal-pass-53.md": {
+      "bytes": 2838,
+      "sha256": "1c038bfd479cd69c052c12ee2226cdf57b5678d19ee373220bd04ba34da25a4a"
+    },
+    "photoreal-pass-55.md": {
+      "bytes": 2901,
+      "sha256": "764f66a1b584b09eb54ad00293e4741046253ae6f20393df7bc475d9a8a98402"
+    },
+    "photoreal-pass-56.md": {
+      "bytes": 2357,
+      "sha256": "5bbcdf6f22dfbc0c3ab91b3d5513a5832ffe89a81b82eea3235e27314b0dde69"
+    },
+    "photoreal-pass-57.md": {
+      "bytes": 2489,
+      "sha256": "974fe610ba56e09457554f54262517fcc7cff5f03ece862516a0bd7a37e9ebf7"
+    },
+    "photoreal-pass-58.md": {
+      "bytes": 2539,
+      "sha256": "5cb21a67a53bf53281161ddec6696c0508015dcd10bc6341241cb85f9a1cc931"
+    },
+    "photoreal-pass-59.md": {
+      "bytes": 2466,
+      "sha256": "46558f86b6edcb2dfd108c416acf46800da6391ec137eb82b7d9a730fdc98573"
+    },
+    "photoreal-pass-6.md": {
+      "bytes": 6423,
+      "sha256": "6875a351c6a9b2be4c6061f2d512c0e2f76d76c93b815d00c57e0bd988aaaf52"
+    },
+    "photoreal-pass-61.md": {
+      "bytes": 2643,
+      "sha256": "a5f76caee78f0f03d93261f9de8d9565ff949f04ca15592e771215483e9e4520"
+    },
+    "photoreal-pass-62.md": {
+      "bytes": 2474,
+      "sha256": "e7444307bb5e0ab07fa7032811ec7898dff741710d01f1118413033244cef862"
+    },
+    "photoreal-pass-63.md": {
+      "bytes": 1173,
+      "sha256": "e4b005466068c583ba24627521bc7b387f2074fa22ef4136848c1a0ccae82016"
+    },
+    "photoreal-pass-64.md": {
+      "bytes": 2305,
+      "sha256": "d7eeb2349ff2416310e2b3a825abf09987b49427df5e747f97ed7b2718f86fb2"
+    },
+    "photoreal-pass-65.md": {
+      "bytes": 3458,
+      "sha256": "87ec90e55184793771746b2c7668ecb2973c8e388ab81314d36ae3a8e0486a6e"
+    },
+    "photoreal-pass-66.md": {
+      "bytes": 1341,
+      "sha256": "8733d6493ebdbc27742104b16fc0a6646dfdced31b33e0b7ed517bc57b242b07"
+    },
+    "photoreal-pass-67.md": {
+      "bytes": 3306,
+      "sha256": "1b2653ce6146afdf10a29df06666821ec6436f9c7a87608ac893a6c5b7176162"
+    },
+    "photoreal-pass-68.md": {
+      "bytes": 1059,
+      "sha256": "5f1fa8059c03a697dd3830de9aa5381ee9109e89f4974dd4b20d3551fba8bdd3"
+    },
+    "photoreal-pass-69.md": {
+      "bytes": 2769,
+      "sha256": "b57e8b342aa1a58545af932ffc5ffb7275fe17777b12328f139ac613389cb015"
+    },
+    "photoreal-pass-7.md": {
+      "bytes": 5788,
+      "sha256": "13c29fe77fb6b8807272b02f5681e0a85660119a5a49164096a20eed7d61edac"
+    },
+    "photoreal-pass-70.md": {
+      "bytes": 1049,
+      "sha256": "29deeb9d1eea13e346ff2f9a6a975d35fdcb346d0801bf8aea3a0c66c6b52258"
+    },
+    "photoreal-pass-71.md": {
+      "bytes": 2895,
+      "sha256": "d4273018251480322f8da1477b3893cb99753d56022396dac7884125addebe5f"
+    },
+    "photoreal-pass-72.md": {
+      "bytes": 2510,
+      "sha256": "c049cdb6d60e396eb6195bd8c822586b505db94da9c4f9198b98a7e7ee64474b"
+    },
+    "photoreal-pass-73.md": {
+      "bytes": 1634,
+      "sha256": "ec74182f0e89513a13f022a6bc4bf99b1388104b2411eb4f09e8bf07ee5e656b"
+    },
+    "photoreal-pass-74.md": {
+      "bytes": 2589,
+      "sha256": "43dcaa6098061dc2952c76003888a4875f74091f0e8f6cbeead00f9d0643086f"
+    },
+    "photoreal-pass-75.md": {
+      "bytes": 3053,
+      "sha256": "bedb70d21acad264da441e753e8608f973af587876aa645f0608150cb549cdcc"
+    },
+    "photoreal-pass-76.md": {
+      "bytes": 1093,
+      "sha256": "c21a870a1b39f36be6959ae4de456178a5a88f633cd8449638ecce19acbf5809"
+    },
+    "photoreal-pass-77.md": {
+      "bytes": 2443,
+      "sha256": "5419724944df45aadb4076cc44d9648c74d2cb56992ddd4efdce720c0aa1c9be"
+    },
+    "photoreal-pass-78.md": {
+      "bytes": 7365,
+      "sha256": "c5759421e4205c6a02fa4b1931f425ff38e792db20ad77f54e1da9308081d71a"
+    },
+    "photoreal-pass-79.md": {
+      "bytes": 3582,
+      "sha256": "80a7988beef2fb6501dfc4475186c6396c30f11dc4e4becf103fcf453467fab9"
+    },
+    "photoreal-pass-8.md": {
+      "bytes": 5686,
+      "sha256": "d6fd6a6b9d4bdc4eab807a9ed05570f7636cca5c20080153e6fe392dd1f297bd"
+    },
+    "photoreal-pass-80.md": {
+      "bytes": 2878,
+      "sha256": "42becf8dccd3a11521068d45a7b2c91a129efe0f28c442d533866433afd02b66"
+    },
+    "photoreal-pass-81.md": {
+      "bytes": 3726,
+      "sha256": "9ab0f526f436bd17cc2956946cacdd6aa51d5f2cddea359a07ce499805cb56a8"
+    },
+    "photoreal-pass-82.md": {
+      "bytes": 2120,
+      "sha256": "a0064db7b6946330a0bce8ccf401b9b54d5fb8f868aa308704b4d4dda80ed6a3"
+    },
+    "photoreal-pass-83.md": {
+      "bytes": 1181,
+      "sha256": "55eb06c0bba2f3a442817372ebf805b8aba16ce2adc893e145fd1102b385a374"
+    },
+    "photoreal-pass-84.md": {
+      "bytes": 3281,
+      "sha256": "b525d873c1698db2006e710b64dfdf365c7f64f468a3f52b88a0a30c5214f150"
+    },
+    "photoreal-pass-85.md": {
+      "bytes": 959,
+      "sha256": "d822387ae3c4f79454797ec20434b3b178b3a2fee73052669ed2c5c662fa2f44"
+    },
+    "photoreal-pass-86.md": {
+      "bytes": 3133,
+      "sha256": "2b610c26a6fbb1ba57419b0f7d4b82792d186c67ac19a25fe149ad5f29550d4e"
+    },
+    "photoreal-pass-87.md": {
+      "bytes": 2515,
+      "sha256": "5985647b324bef3082f8a78e957f24a312401321557c13ce0f5dae36f9a0ff7c"
+    },
+    "photoreal-pass-88.md": {
+      "bytes": 3200,
+      "sha256": "accba5fd10db7fc17a96c6eb04bf360560a1794f62d372677d3d0b936f287c4d"
+    },
+    "photoreal-pass-89.md": {
+      "bytes": 2538,
+      "sha256": "845c223c68482b459dfcb65f13b6588a01907d297a08c6bfbddab674304bff33"
+    },
+    "photoreal-pass-9.md": {
+      "bytes": 5964,
+      "sha256": "525a3065fd71717f7609894010e82b3ce5a98483626a6c592be5ec7b1e721cfb"
+    },
+    "photoreal-pass-90.md": {
+      "bytes": 896,
+      "sha256": "9836cacec0002958c23cce494e4f1ef4d41010b3fae72aeb5f48d9a18209bf21"
+    },
+    "photoreal-pass-91.md": {
+      "bytes": 2934,
+      "sha256": "376e7c4420ac07a2ef0d8cb1ec2e401e42ad502b55ea14e0b49fd80217df104d"
+    },
+    "photoreal-pass-92.md": {
+      "bytes": 620,
+      "sha256": "37e9b1e56a0fff85fdeee27d392fbfcfd7fc0dc9059fad294ded6dd3566b4de9"
+    },
+    "photoreal-pass-93.md": {
+      "bytes": 2542,
+      "sha256": "f4f3367e37da3790b1450942226bd56abb0876f0c72250d8ae5fd81ff339a4d7"
+    },
+    "photoreal-pass-94.md": {
+      "bytes": 2532,
+      "sha256": "ef197aecd74e938e17b4bc3c316bbf2126e631733a634f5d57386a072710fd02"
+    },
+    "photoreal-pass-95.md": {
+      "bytes": 940,
+      "sha256": "83140d0cd177491080910b7e7e73a6d3ac41f6ff925a7995d9c7110f9b2d6d12"
+    },
+    "photoreal-pass-96.md": {
+      "bytes": 2192,
+      "sha256": "0b2a8b7bb4ff631835a1affdf71dcf6c9fd716808cfc03f2ec4bd372112b05a1"
+    },
+    "photoreal-pass-97.md": {
+      "bytes": 5302,
+      "sha256": "e488abf20b95254036804e590fbfb45d5c051f9abb326244b23083e5b89d9ed1"
+    },
+    "photoreal-pass-98.md": {
+      "bytes": 3249,
+      "sha256": "3affb5aac3d1703acef188795d9b67de650e60efd930ec3d6db93e5d355b1575"
+    },
+    "photoreal-pass-99-breast-scan.md": {
+      "bytes": 14256,
+      "sha256": "12da4ca75b04d098894f83a45d9977f995a318c59bb3088b5e62aa41ea3d5719"
+    },
+    "photoreal-pass-99-vulva-scan.md": {
+      "bytes": 19786,
+      "sha256": "3689dc26ad0a003410213cde7af1f94ce75aa8bfdaf5e33daf8f4cdcaa2e3a55"
+    },
+    "photoreal-pass-99.md": {
+      "bytes": 2172,
+      "sha256": "83846cec954cc4efb638aae405e66d6d6c5b8efe2e269a4d141acbebe927db4b"
+    },
+    "progress_since_critique_detail.png": {
+      "bytes": 2196390,
+      "sha256": "4602990ac0df940efeb09df6631e281053d1b6fe1d41fddd7d3669e61d33b16a"
+    },
+    "progress_since_critique_frames.png": {
+      "bytes": 1394376,
+      "sha256": "8dcad7da0bf9a593d612fdff44e0598cecd193d8fff1e75deb2b65530c5c9a09"
+    },
+    "reference-analysis.md": {
+      "bytes": 8018,
+      "sha256": "9bd2790183b9fbe6cb936b91b7ca754fcfb7cc11f642ef270b511c3734656372"
+    },
+    "reference-selection.md": {
+      "bytes": 9155,
+      "sha256": "4b38d4da28eae675038e259ac736d5160114d3826ca6662472b86a509ee8ec9a"
+    },
+    "reference_stats.json": {
+      "bytes": 93253,
+      "sha256": "4adad2213a71d9f38ed5b8b35fbb96a8a17938a76fb8d72d8d6e57be446bf81d"
+    },
+    "scan_breast_candidates_board_2026-12-21.png": {
+      "bytes": 1723594,
+      "sha256": "7d434d784aa0d3e2244b2a65f2633b0d5098ab76d95f0216d0ee2782295cc581"
+    },
+    "scan_breast_pass100_baked_ab_board.png": {
+      "bytes": 3677082,
+      "sha256": "7e8273f5c47842cb907d6331c8f203260a4f3f3a3014bc623b663fd9cd4bd142"
+    },
+    "scan_breast_pass100_baked_crop100.png": {
+      "bytes": 2309877,
+      "sha256": "5f04b085d1cb129a1cd31c35d85961bc6cd4e2a5a3bc06d7489de729d79eae87"
+    },
+    "scan_breast_pass100_baked_macro.png": {
+      "bytes": 2751030,
+      "sha256": "114d4dd067a26a269dda44238d8b2509a38de235fd4e1c57278cff12be92603d"
+    },
+    "scan_breast_pass100_baked_maps.png": {
+      "bytes": 1291620,
+      "sha256": "a6577b26a7da504166249e7d145df1c8eea4a8dbb448cdd2b577481325155711"
+    },
+    "scan_breast_pass100_baked_uv_layout.png": {
+      "bytes": 663631,
+      "sha256": "b85ed71c448ad8ba0633ebfd892233cfda4b4c4cd9d0747b867d681cf5c39f94"
+    },
+    "scan_breast_pass100_baked_wide.png": {
+      "bytes": 2493472,
+      "sha256": "7389b037f56b24c05c208040b542d4b45be737c4420c452e31f632a813400c81"
+    },
+    "scan_breast_pass100_baked_wide_ab_board.png": {
+      "bytes": 2828069,
+      "sha256": "6b4b2c0ee923df245a749976ada6d35a1dfeb4dc32939da876a724c2d17c0feb"
+    },
+    "scan_breast_pass101_baked4096_macro.png": {
+      "bytes": 2831557,
+      "sha256": "d9fb9d7bc7bdf396e19cdb56e1fd1d18f1afa064200ca6842a3b78d0ba887a2e"
+    },
+    "scan_breast_pass101_baked4096_wide.png": {
+      "bytes": 2467851,
+      "sha256": "1d71d6d84116710210dc19867e08fe61d56423feb177578703ececd1fd187f99"
+    },
+    "scan_breast_pass103_thickness_maps.png": {
+      "bytes": 983548,
+      "sha256": "a2fa930f99c1008a7dc4b0fd21a677cdd90f922345e6aee8d3ca483d84b85363"
+    },
+    "scan_breast_pass99_macro.png": {
+      "bytes": 2853873,
+      "sha256": "0ba97ae9c3290844ffb1174082380b60fab2358c9b611f01895ad246e787a33b"
+    },
+    "scan_breast_pass99_macro_pierced.png": {
+      "bytes": 1631868,
+      "sha256": "8fc19b02102690add2e66347b30d44f383c62d9f1392987d5596d6432f552715"
+    },
+    "scan_breast_pass99_threeq.png": {
+      "bytes": 2460911,
+      "sha256": "66e95048ef500286b69e32b6746d064d9b09b8c2afa63542544ed122a7ecb686"
+    },
+    "scan_breast_pass99_wide.png": {
+      "bytes": 2453086,
+      "sha256": "d10007c785087398119abe1bd92db1cb8214fe923f8c693ad961bd7ac2cd6105"
+    },
+    "scan_chest_cc0_pass97_probe.png": {
+      "bytes": 827502,
+      "sha256": "346a7554a174915441a2d55853c1d6a1abaf7983a9c50f542317a9d7b52150c2"
+    },
+    "scan_vulva_candidates_board_2026-12-21.png": {
+      "bytes": 2510173,
+      "sha256": "e56e46e9f11d9cb9e7b37fc459b2893b73ba96fc958a2088e35f5ebec490788f"
+    },
+    "scan_vulva_cc0_pass100_masked.png": {
+      "bytes": 2076037,
+      "sha256": "1f240a01466a2a24d6d8d7def73f3d80414a26e58651a52b2e5e89cc3d8b4037"
+    },
+    "scan_vulva_cc0_pass100_wide.png": {
+      "bytes": 939340,
+      "sha256": "9ec858b1fc5faf665c656ae3ebaaff03c2338934e312b5a70e518d4525f16609"
+    },
+    "scan_vulva_cc0_pass101_curvature.png": {
+      "bytes": 2118928,
+      "sha256": "2e1a98bc45496dd4d82fd8cba4094e750fd4b111def907456dbe253f78bbd105"
+    },
+    "scan_vulva_cc0_pass102_side.png": {
+      "bytes": 2105460,
+      "sha256": "cab7cc9b52f4fd59bb04cbb56fd11927dfc21ba584647eb16f217f091d005e16"
+    },
+    "scan_vulva_cc0_pass103_wide_centered.png": {
+      "bytes": 1893647,
+      "sha256": "b26cc1d1dd1aad21fad72aa9ecb13a0ded6da74d14b2da7ff2ce8c0caaef6519"
+    },
+    "scan_vulva_cc0_pass105_oblique.png": {
+      "bytes": 1991250,
+      "sha256": "238901d75beb7bedae446ea32dad73a8745dfa1595d3c94770d54bd4f88273f2"
+    },
+    "scan_vulva_cc0_pass97_plain_wide.png": {
+      "bytes": 3055321,
+      "sha256": "37a1f523944713a19376479281f1bb3d2b5bff02b7b149fcbea920994e5970cd"
+    },
+    "scan_vulva_cc0_pass97_probe.png": {
+      "bytes": 3085696,
+      "sha256": "66f5c1321a13d72de1a423c2f362752fce10c6e24ee35c0d04031ba9e6ce19cb"
+    },
+    "scan_vulva_pass100_baked_ab_board.png": {
+      "bytes": 2918966,
+      "sha256": "12d76192cf242acfe4152c94e812156e4ab46988232f7f53e6d2e6e57fd97abc"
+    },
+    "scan_vulva_pass100_baked_close.png": {
+      "bytes": 2868717,
+      "sha256": "6ae5e12e0142eaa5c5fe3fe824ff0ebd2ffad34c28af81a3e946f12337afdc51"
+    },
+    "scan_vulva_pass100_baked_crop100.png": {
+      "bytes": 2015720,
+      "sha256": "1672514d2cbb7130e21aa60054df41c15bedf01b4b056ffe3a77bec21e923d17"
+    },
+    "scan_vulva_pass100_baked_maps.png": {
+      "bytes": 1089877,
+      "sha256": "c98d8c6e7eef2263918e581b1574a68f27bc6bba201ea1fc1cfd928f1c5a961a"
+    },
+    "scan_vulva_pass100_uv_layout.png": {
+      "bytes": 447712,
+      "sha256": "dc96475c1463d2469849c5183e6cd0a7d943234ec35e3d3a3640657bd1c627ab"
+    },
+    "scan_vulva_pass101_baked4096_close.png": {
+      "bytes": 2878434,
+      "sha256": "6851e9a0f76909cdbb3784c3c2360163f9461771eac7c4da16fce819f2220b70"
+    },
+    "scan_vulva_pass102_baked4096_close_1600.png": {
+      "bytes": 5043069,
+      "sha256": "7ebd8b54d7e24b9850850a85e7a55fb6c5c6cc52a88b705dd6e278b5b5c23aa1"
+    },
+    "scan_vulva_pass103_thickness_ab_board.png": {
+      "bytes": 2898882,
+      "sha256": "f2cea5d9b32cdd66eb295012b9183d0191e6d136a3ba9a2321bd56b81ad131c2"
+    },
+    "scan_vulva_pass103_thickness_applied_preview.png": {
+      "bytes": 448976,
+      "sha256": "79a7dd80e471d97b8b8f9a83dd99af3a67bd67d6b91de90d292e7232d711f6e1"
+    },
+    "scan_vulva_pass103_thickness_crop100.png": {
+      "bytes": 2038812,
+      "sha256": "0d74e8718f9dd26e1f46bede0ea1d5df0c75ec4006beaabf7a0f6d1499162873"
+    },
+    "scan_vulva_pass103_thickness_maps.png": {
+      "bytes": 650889,
+      "sha256": "a5a021aaf1aa9b9e079a4345f398cc5a498dd676596378d941ceabbfa5685de0"
+    },
+    "scan_vulva_pass103_thickness_measured_mask.png": {
+      "bytes": 166608,
+      "sha256": "332795ab603c3696ad02153e62ec46b7d61d69429466f26accc4fac2122e3269"
+    },
+    "scan_vulva_pass103_thickness_s2_board.png": {
+      "bytes": 3378220,
+      "sha256": "501ab77d2c2550ac796b3419c7a57fe47a7e7b9ce4b24dfad72bf0578e5d79b8"
+    },
+    "scan_vulva_pass103_thickness_sss_close.png": {
+      "bytes": 2875594,
+      "sha256": "88c071e78cb516697390cbc9fef2fc41a162f33f6346b16e2559fb91a484196c"
+    },
+    "scan_vulva_pass103_thickness_sss_s2_close.png": {
+      "bytes": 2873048,
+      "sha256": "91171149aba86c5c132946fdd289f80e3b4325c92afa5d5384dd321b8f978877"
+    },
+    "scan_vulva_pass103_thinness_map.png": {
+      "bytes": 381354,
+      "sha256": "72b093577eb66b8ab65d989637b012087877f91519a2d9d6738e4ded38b23402"
+    },
+    "scan_vulva_pass104_sss_unclamped.png": {
+      "bytes": 2878338,
+      "sha256": "a3ce0797a11e43f3da4ed7791e19dd50c2d2836bf4992d8d5df733c80269e0d7"
+    },
+    "scan_vulva_pass105_hairC.png": {
+      "bytes": 2908262,
+      "sha256": "5365f94b3b55ff6d8f2830056fcfc81b27238e85cd4e51f86416f1fe9e154875"
+    },
+    "scan_vulva_pass106_hairD.png": {
+      "bytes": 2928664,
+      "sha256": "135bbd6329aef4dc330016e896cf0344502b593f5f5133475047a2b3755f0add"
+    },
+    "scan_vulva_pass107_clumped_hair_close.png": {
+      "bytes": 3008622,
+      "sha256": "af5172dc05036946640dfc3d08770bfe5f3dd4127f124e975e000bc367278f7d"
+    },
+    "scan_vulva_pass107_clumped_hair_crop100.png": {
+      "bytes": 1136444,
+      "sha256": "47108d3ec6d09bd2ba2d8f36b2a09ec0c32bd59b254805a63a363dd19c0bb9c4"
+    },
+    "scan_vulva_pass108_baked4096_clumped.png": {
+      "bytes": 3006555,
+      "sha256": "234d838d93223c7786d5d6683baeab3cdda58ebae99d6a2f7482388d67183f8f"
+    },
+    "scan_vulva_pass99_close.png": {
+      "bytes": 2875900,
+      "sha256": "d469f5f03793a83d142c09efcd93956477428bfd78463fb42a383336df067276"
+    },
+    "scan_vulva_pass99_masks.png": {
+      "bytes": 245862,
+      "sha256": "6d3e424b6e234345069f651c554e4320756371f0bf6786e24faffe0751304ed0"
+    },
+    "scan_vulva_pass99_oblique.png": {
+      "bytes": 2091424,
+      "sha256": "de2d744404f794611d7c81ea6e1715bcb99be93e61d803faf9681f62cb40cbb9"
+    },
+    "scan_vulva_pass99_wide.png": {
+      "bytes": 1992706,
+      "sha256": "924b2f9afd544cd29d9325c269e8aeecc859fa3919b9da3d6d9ba65c8d42cafd"
+    }
+  },
+  "known_artifacts": [
+    "vulva geometry remains procedural; pass 81/84 add real mucosal microrelief and sharper glans/hood/frenulum/minora edge, but labia shapes are still smooth procedural folds; clitoral glans reads vaguely",
+    "pubic hair improved (finer/more segments) but remains procedural curves",
+    "nipple/areola carry real sculpted folds, clefts, lobules, ridges and nodules with recomputed+smooth normals (pass 78/79); areola pigmentation calibrated (pass 80) — still procedural on a CC0 mannequin; not photorealistic",
+    "droplets are UV spheres (not fluid), read as beads",
+    "macro DOF is real camera DOF, but lens distortion/CA/bloom/halation/edge blur remain post-only",
+    "body-context pass 82 WIP: seam post-retouched; procedural crease; smooth CC0 body; base-body retopology/scan still desirable",
+    "no suitable CC0 anatomical scan found; licensed scan/PBR/SSS asset required for a qualitative leap"
+  ],
+  "remaining_photorealism_gaps": [
+    "no anatomical scan or high-end sculpt for vulva/breast; procedural grid + CC0 mannequin morphs only",
+    "no photo-derived PBR/SSS texture sets; all skin/areola/hair detail is procedural",
+    "SSS/roughness constants are artistic, not measured; no clinical/photographic validation",
+    "procedural hair grooming/clumping and vellus distribution still stylized",
+    "offline Cycles look-dev only; not wired into Voxy real-time renderer"
+  ],
+  "reference_pass_2_stats": {
+    "labia": {
+      "median_rgb_srgb": [
+        0.769,
+        0.557,
+        0.475
+      ],
+      "median_saturation": 0.36,
+      "median_luma": 0.607,
+      "luma_p10": 0.378,
+      "luma_p90": 0.787
+    },
+    "breasts": {
+      "median_rgb_srgb": [
+        0.8,
+        0.624,
+        0.541
+      ],
+      "median_saturation": 0.325,
+      "median_luma": 0.668,
+      "luma_p10": 0.33,
+      "luma_p90": 0.791
+    }
+  },
+  "verification": {
+    "build": "cargo build -p voxy_app --example labia_tube_insertion --example female_render passed (earlier turn; no Rust changes in pass 2)",
+    "normal_modes": "labia_tube_insertion snapshot PASS; female_render --chest --snapshot PASS (earlier turn)",
+    "scripts": "py_compile passed for tools/photoreal-anatomy/*.py; no Rust changes in pass 108",
+    "format": "rustfmt --edition 2024 --check passed for modified examples (earlier turn)"
+  },
+  "generated_from_scratch_pass_3": [
+    "vulva resting shape: minora adducted 42% toward midline, relief flattened 45%, narrower prepuce, softened interlabial groove",
+    "vulva palette: mucosa lifted+desaturated 42% toward pale rose, lighter perineal/edge pigment",
+    "hair density reduced: 1850 pubic + 750 stubble + 1100 vellus; shorter pubic strands; camera/framing shifted (target z 0.030, ~4.6 cm frame)",
+    "chest: streak bump faded to zero at areola boundary (edge_fade 0..0.38) removing medial crease; color streaks preserved"
+  ],
+  "reference_pass_3_stats": {
+    "labia_photoreal_pass3.png": {
+      "median_rgb_srgb": [
+        0.773,
+        0.592,
+        0.51
+      ],
+      "median_saturation": 0.33,
+      "median_luma": 0.636,
+      "luma_p10": 0.438,
+      "luma_p90": 0.773
+    },
+    "breasts_photoreal_pass3_cold.png": {
+      "median_rgb_srgb": [
+        0.8,
+        0.624,
+        0.541
+      ],
+      "median_saturation": 0.325,
+      "median_luma": 0.668,
+      "luma_p10": 0.33,
+      "luma_p90": 0.791
+    },
+    "breasts_photoreal_pass3_neutral.png": {
+      "median_rgb_srgb": [
+        0.8,
+        0.624,
+        0.541
+      ],
+      "median_saturation": 0.325,
+      "median_luma": 0.668,
+      "luma_p10": 0.331,
+      "luma_p90": 0.791
+    }
+  },
+  "fixes_pass_3": [
+    "medial areola crease removed (root cause: streak bump step at areola mask edge; fixed with edge_fade ramp)"
+  ],
+  "generated_from_scratch_pass_4": [
+    "vulva: narrow midline cleft (1.15 mm inward), petal rims (0.85 mm outward) on minora, z 0.010..0.043; prepuce z compressed 22% toward 0.0448; perineal pigment 0.36->0.28",
+    "post: --edge_blur 6 px peripheral macro falloff on labia",
+    "chest: vellus 4200->3300, areola fuzz 220->200, terminal 110->90; vellus length 0.30..1.25 mm"
+  ],
+  "reference_pass_4_stats": {
+    "labia_photoreal_pass4.png": {
+      "median_rgb_srgb": [
+        0.773,
+        0.592,
+        0.514
+      ],
+      "median_saturation": 0.327,
+      "median_luma": 0.638,
+      "luma_p10": 0.443,
+      "luma_p90": 0.772
+    },
+    "breasts_photoreal_pass4_cold.png": {
+      "median_rgb_srgb": [
+        0.8,
+        0.624,
+        0.541
+      ],
+      "median_saturation": 0.325,
+      "median_luma": 0.668,
+      "luma_p10": 0.33,
+      "luma_p90": 0.791
+    },
+    "breasts_photoreal_pass4_neutral.png": {
+      "median_rgb_srgb": [
+        0.8,
+        0.624,
+        0.541
+      ],
+      "median_saturation": 0.325,
+      "median_luma": 0.668,
+      "luma_p10": 0.331,
+      "luma_p90": 0.791
+    }
+  },
+  "generated_from_scratch_pass_5": [
+    "pubic hair: 34 dark + 16 mid-brown clumps (13-15 hairs each, shared curl axis/flow), plus ~900/420 scattered singles; 8-segment Rodrigues curls, length 0.7-3.9 mm; lower-side z concentration",
+    "stubble: 900 short strands + 190 baked follicle dots in tone; vellus 850",
+    "outer skin: soft inguinal creases (sin ridges 0.45-0.85 mm amplitude, 3.5-4.5 mm wavelength) + 7% crease shadow",
+    "WIP full-body context: prepare_body_context.py + female_body_vulva_scene.py; not in final images"
+  ],
+  "reference_pass_5_stats": {
+    "labia_photoreal_pass5.png": {
+      "median_rgb_srgb": [
+        0.773,
+        0.584,
+        0.506
+      ],
+      "median_saturation": 0.338,
+      "median_luma": 0.632,
+      "luma_p10": 0.418,
+      "luma_p90": 0.768
+    }
+  },
+  "generated_from_scratch_pass_6": [
+    "chest portrait camera: 1400x1750, eye (0.050,0.355,0.450), target (0,0.350,0.140), lens 37.5, f/3.4; hotel-room HDRI bokeh",
+    "areola irregularity amplitudes increased (~1.8x) and border transition softened; vein factor 0.20->0.29",
+    "anal region flattened/muted outside the close-up frame; body-only mesh and two-pass body+patch composite tooling (WIP)"
+  ],
+  "reference_pass_6_stats": {
+    "breasts_photoreal_pass6_portrait.png": {
+      "median_rgb_srgb": [
+        0.776,
+        0.592,
+        0.514
+      ],
+      "median_saturation": 0.338,
+      "median_luma": 0.639,
+      "luma_p10": 0.38,
+      "luma_p90": 0.78
+    }
+  },
+  "generated_from_scratch_pass_7": [
+    "pubic hair: 24 dark + 12 mid clumps (11-13 hairs), rest scattered singles (total 2400), 6% long flyaways (x1.9)",
+    "droplets: 22 procedural water beads, radius 0.28-1.06 mm",
+    "body-context WIP: body-conforming collar generator (make_vulva_collar.py) and single-pass body+collar scene; patch-normal orientation bug fixed; body sampling from 357 pelvis verts too sparse; strip/gaps remain"
+  ],
+  "reference_pass_7_stats": {
+    "labia_photoreal_pass7.png": {
+      "median_rgb_srgb": [
+        0.773,
+        0.588,
+        0.51
+      ],
+      "median_saturation": 0.335,
+      "median_luma": 0.636,
+      "luma_p10": 0.425,
+      "luma_p90": 0.767
+    }
+  },
+  "generated_from_scratch_pass_8": [
+    "Principled BSDF subsurface_method=RANDOM_WALK_SKIN in vulva and chest scenes",
+    "vulva SSS dry weight 0.05->0.075, radius (2.6,0.8,0.45)->(2.9,0.9,0.5) mm; chest SSS weight 0.11->0.13",
+    "body-context rasterized heightfield (0.6 mm grid, 3201 pelvic triangles) in make_vulva_collar.py; collar conforms but creates wings/flaps due to thigh protrusion; not in final"
+  ],
+  "reference_pass_8_stats": {
+    "labia_photoreal_pass8.png": {
+      "median_rgb_srgb": [
+        0.773,
+        0.588,
+        0.506
+      ],
+      "median_saturation": 0.336,
+      "median_luma": 0.633,
+      "luma_p10": 0.414,
+      "luma_p90": 0.767
+    },
+    "breasts_photoreal_pass8_portrait.png": {
+      "median_rgb_srgb": [
+        0.776,
+        0.596,
+        0.514
+      ],
+      "median_saturation": 0.337,
+      "median_luma": 0.64,
+      "luma_p10": 0.38,
+      "luma_p90": 0.781
+    }
+  },
+  "generated_from_scratch_pass_9": [
+    "striae vertex attribute on chest (two wavy pale band families, lower/outer breast quadrants) mixed into base color before freckles/moles",
+    "2 extra chest moles (5 -> 7)",
+    "WIP relief transfer: bmesh local refinement of body pelvis (3 iterations -> 29,387 verts / 58,241 tris); heightfield displacement onto body (11,917 moved verts, 22mm blend); first render tears due to thighs protruding 40-90mm relative to flat vulva patch"
+  ],
+  "reference_pass_9_stats": {
+    "breasts_photoreal_pass9_portrait.png": {
+      "median_rgb_srgb": [
+        0.78,
+        0.604,
+        0.525
+      ],
+      "median_saturation": 0.327,
+      "median_luma": 0.649,
+      "luma_p10": 0.397,
+      "luma_p90": 0.781
+    }
+  },
+  "generated_from_scratch_pass_10": [
+    "chest vellus: 3300->2400, areola 200->180, terminal 90->65; shorter (0.26-1.06mm), finer radius 0.016mm, more curl; breast-concentrated density factor 0.42+0.58*exp(-((|x|-0.085)/0.075)^2)",
+    "WIP relief transfer: wide 4x bmesh local refinement (58,003 verts/115,473 tris); 3D-distance weighting RING 28mm and 50mm; 2D column collapse fixed but deep black groin creases remain"
+  ],
+  "reference_pass_10_stats": {
+    "breasts_photoreal_pass10_portrait.png": {
+      "median_rgb_srgb": [
+        0.78,
+        0.604,
+        0.525
+      ],
+      "median_saturation": 0.327,
+      "median_luma": 0.649,
+      "luma_p10": 0.398,
+      "luma_p90": 0.781
+    }
+  },
+  "generated_from_scratch_pass_11": [
+    "vulva outer-skin bump stack reduced: wrinkle 0.36/0.90mm->0.30/0.80mm; pores 0.40/0.38->0.24/0.28; cells 0.40/0.55->0.24/0.45; grain 0.32/0.28->0.22/0.24; sparse pores 0.48/0.34->0.28/0.28"
+  ],
+  "reference_pass_11_stats": {
+    "labia_photoreal_pass11.png": {
+      "median_rgb_srgb": [
+        0.776,
+        0.592,
+        0.51
+      ],
+      "median_saturation": 0.333,
+      "median_luma": 0.637,
+      "luma_p10": 0.419,
+      "luma_p90": 0.77
+    }
+  },
+  "generated_from_scratch_pass_12": [
+    "areola base linear (0.385,0.165,0.135)->(0.455,0.205,0.160); nipple base (0.345,0.145,0.115)->(0.400,0.170,0.135)",
+    "procedural nipple mound added in chest geometry: disp += 0.0015 * (1-smooth(0.85*nip_radius, 1.35*nip_radius, d_nipple))",
+    "angular streak seam fixed: areola_angle vertex attribute interpolated across atan2 branch cut; replaced by precomputed areola_streak = 0.5*(cos(23*ang)+cos(11*ang)) attribute"
+  ],
+  "reference_pass_12_stats": {
+    "breasts_photoreal_pass12_portrait.png": {
+      "median_rgb_srgb": [
+        0.78,
+        0.608,
+        0.525
+      ],
+      "median_saturation": 0.327,
+      "median_luma": 0.65,
+      "luma_p10": 0.4,
+      "luma_p90": 0.782
+    }
+  },
+  "generated_from_scratch_pass_13": [
+    "pubic hair mons zone weight 0.16->0.62 (total pubic hair 2400 unchanged): sparse curls on mons/upper sides framing hood",
+    "shadow-ring composite parameters (--ring-dark/--ring-range/--edge-dark/--edge-range) added to composite_body_vulva.py; tested, pale oval remains; WIP only"
+  ],
+  "reference_pass_13_stats": {
+    "labia_photoreal_pass13.png": {
+      "median_rgb_srgb": [
+        0.776,
+        0.592,
+        0.51
+      ],
+      "median_saturation": 0.333,
+      "median_luma": 0.637,
+      "luma_p10": 0.419,
+      "luma_p90": 0.77
+    }
+  },
+  "generated_from_scratch_pass_14": [
+    "prepuce: x narrowing 8%->20%, z shortening 22%->36%, inward push 1.10->1.45mm, transverse fold amplitudes 0.20/0.22->0.14/0.16mm",
+    "clitoral glans outward protrusion 0.48->0.92mm"
+  ],
+  "reference_pass_14_stats": {
+    "labia_photoreal_pass14.png": {
+      "median_rgb_srgb": [
+        0.776,
+        0.592,
+        0.51
+      ],
+      "median_saturation": 0.333,
+      "median_luma": 0.638,
+      "luma_p10": 0.419,
+      "luma_p90": 0.771
+    }
+  },
+  "generated_from_scratch_pass_15": [
+    "soft outer-labia fullness: 1.10mm outward along |x|~11.2mm, z 4-51mm",
+    "mons pubis convexity: 1.35mm outward, center x=0,z=56mm, sigma 13.5mm",
+    "tone shadows: interlabial sulcus 10%, outer groin crease 9%"
+  ],
+  "reference_pass_15_stats": {
+    "labia_photoreal_pass15.png": {
+      "median_rgb_srgb": [
+        0.765,
+        0.58,
+        0.498
+      ],
+      "median_saturation": 0.339,
+      "median_luma": 0.626,
+      "luma_p10": 0.411,
+      "luma_p90": 0.762
+    }
+  },
+  "generated_from_scratch_pass_16": [
+    "minora free-edge frills: edge weight |x|~1.9mm+1.1mm*sin((z-10mm)*95), z 11-42mm; folds 0.34mm, lateral 0.32mm, slow wave 0.18mm",
+    "rose edge tint 16% toward [0.76,0.40,0.39] linear along |x|~2.6mm, z 11-43mm"
+  ],
+  "reference_pass_16_stats": {
+    "labia_photoreal_pass16.png": {
+      "median_rgb_srgb": [
+        0.765,
+        0.58,
+        0.498
+      ],
+      "median_saturation": 0.339,
+      "median_luma": 0.626,
+      "luma_p10": 0.411,
+      "luma_p90": 0.762
+    }
+  },
+  "generated_from_scratch_pass_17": [
+    "chest lighting: key (-0.72,0.52,0.56) 13W 0.34m warm; fill 0.58W cool; rim 5.2W; bounce 0.24W; env 0.060; scene exposure 0.17",
+    "window grade: exposure 1.02, contrast 1.10, pivot 0.54, saturation 0.92, warmth 0.012, bloom 0.10, vignette 0.23, grain 0.009, sharpen 0.50, CA 0.0008, distortion -0.0025, halation 0.09, clarity 0.10"
+  ],
+  "reference_pass_17_stats": {
+    "breasts_photoreal_pass17_window.png": {
+      "median_rgb_srgb": [
+        0.729,
+        0.573,
+        0.502
+      ],
+      "median_saturation": 0.318,
+      "median_luma": 0.613,
+      "luma_p10": 0.372,
+      "luma_p90": 0.685
+    }
+  },
+  "generated_from_scratch_pass_18": [
+    "areola/nipple macro study: close view (85mm, eye 0.020/0.382/0.430, target 0.072/0.365/0.147), 1400x1400, f/3.4 DOF; window lighting from pass 17; geometry/material from pass 12"
+  ],
+  "reference_pass_18_stats": {
+    "breasts_photoreal_pass18_areola_macro.png": {
+      "median_rgb_srgb": [
+        0.694,
+        0.529,
+        0.459
+      ],
+      "median_saturation": 0.329,
+      "median_luma": 0.569,
+      "luma_p10": 0.265,
+      "luma_p90": 0.691
+    }
+  },
+  "generated_from_scratch_pass_19": [
+    "vulva lighting: key (-0.160,-0.125,0.115) 0.62*1.02W 0.09m warm; fill 0.085W; rim 0.18W; env 0.095; scene exposure 0.43",
+    "side grade: exposure 1.09, contrast 1.11, pivot 0.56, saturation 1.05, warmth 0.013, bloom 0.08, vignette 0.25, grain 0.009, sharpen 0.45, CA 0.0010, distortion -0.003, halation 0.07, clarity 0.12, edge_blur 6.0"
+  ],
+  "reference_pass_19_stats": {
+    "labia_photoreal_pass19_side_window.png": {
+      "median_rgb_srgb": [
+        0.729,
+        0.533,
+        0.443
+      ],
+      "median_saturation": 0.379,
+      "median_luma": 0.578,
+      "luma_p10": 0.357,
+      "luma_p90": 0.77
+    }
+  },
+  "generated_from_scratch_pass_20": [
+    "wet coat weight 0.66->0.82; coat roughness 0.39-0.27*wet -> 0.36-0.28*wet",
+    "current-best-set contact sheet assembled from pass 20, pass 19, pass 17, pass 18 renders"
+  ],
+  "current_best_set": [
+    "labia_photoreal_pass94_soft.png",
+    "labia_photoreal_pass94_side.png",
+    "breasts_photoreal_pass98_soft_frontal.png",
+    "breasts_photoreal_pass80_sculpt_34.png"
+  ],
+  "reference_pass_20_stats": {
+    "labia_photoreal_pass20.png": {
+      "median_rgb_srgb": [
+        0.765,
+        0.58,
+        0.498
+      ],
+      "median_saturation": 0.339,
+      "median_luma": 0.626,
+      "luma_p10": 0.411,
+      "luma_p90": 0.762
+    }
+  },
+  "generated_from_scratch_pass_21": [
+    "Montgomery glands: gland_fac 0.58->0.74, Voronoi scale 420->380, bump strength 0.86->1.02, gland color (1.27,1.15,1.08)",
+    "nipple radial creases: streak_n*a_nipple*0.65 added to nip bump height"
+  ],
+  "reference_pass_21_stats": {
+    "breasts_photoreal_pass21_areola_macro.png": {
+      "median_rgb_srgb": [
+        0.694,
+        0.529,
+        0.459
+      ],
+      "median_saturation": 0.329,
+      "median_luma": 0.569,
+      "luma_p10": 0.265,
+      "luma_p90": 0.691
+    }
+  },
+  "generated_from_scratch_pass_22": [
+    "chest portrait re-render with pass 21 material (glands 0.74, Voronoi 380, bump 1.02, radial nipple creases); window light/grade from pass 17",
+    "current-best-set contact sheet updated (pass 20, 19, 22, 21)"
+  ],
+  "reference_pass_22_stats": {
+    "breasts_photoreal_pass22_window.png": {
+      "median_rgb_srgb": [
+        0.729,
+        0.573,
+        0.502
+      ],
+      "median_saturation": 0.318,
+      "median_luma": 0.613,
+      "luma_p10": 0.372,
+      "luma_p90": 0.685
+    }
+  },
+  "generated_from_scratch_pass_23": [
+    "6 small moles/freckles baked into tone on outer vulva skin: (0.0118,0.0315), (-0.0102,0.0465), (0.0141,0.0112), (-0.0132,0.0205), (0.0068,0.0512), (-0.0078,0.0085), sigma 0.58-0.90mm, darkening 24-38%",
+    "droplets 22->24, radius 0.30-1.32mm"
+  ],
+  "reference_pass_23_stats": {
+    "labia_photoreal_pass23.png": {
+      "median_rgb_srgb": [
+        0.765,
+        0.58,
+        0.498
+      ],
+      "median_saturation": 0.34,
+      "median_luma": 0.625,
+      "luma_p10": 0.41,
+      "luma_p90": 0.762
+    }
+  },
+  "generated_from_scratch_pass_24": [
+    "restored add_droplets in female_pelvis_scene.py: 18 water beads (r 0.22-1.00mm, IOR 1.333, transmission 1.0, roughness 0.015, normal squash 0.62) on wet mucosa (w>0.55, z 6-36mm, |x|<8mm)",
+    "w_pubic mons weight set to 0.62 (total 2400 pubic hairs); mons/upper-side curls framing hood",
+    "documentation corrections for passes 7, 13, 20, 23; current-best set updated"
+  ],
+  "corrections": [
+    {
+      "passes": "5-23",
+      "item": "procedural droplets",
+      "detail": "add_droplets was absent from female_pelvis_scene.py after pass 4; renders had only specular/wet coat. Restored in pass 24."
+    },
+    {
+      "passes": "13-23",
+      "item": "mons pubis hair weight",
+      "detail": "intended w_mons 0.16->0.62 edit did not match the scene line; effective weight stayed 0.16. Applied in pass 24."
+    }
+  ],
+  "reference_pass_24_stats": {
+    "labia_photoreal_pass24.png": {
+      "median_rgb_srgb": [
+        0.769,
+        0.584,
+        0.502
+      ],
+      "median_saturation": 0.337,
+      "median_luma": 0.628,
+      "luma_p10": 0.41,
+      "luma_p90": 0.761
+    }
+  },
+  "generated_from_scratch_pass_25": [
+    "side/window vulva render (pass 19 light/grade) refreshed with pass 24 geometry/material/droplets/mons",
+    "procedural pelvis/thigh surround experiment make_vulva_surround.py (229,307 verts / 456,672 tris) + female_vulva_surround_scene.py; rejected as soft blob sheet"
+  ],
+  "reference_pass_25_stats": {
+    "labia_photoreal_pass25_side_window.png": {
+      "median_rgb_srgb": [
+        0.729,
+        0.533,
+        0.447
+      ],
+      "median_saturation": 0.378,
+      "median_luma": 0.581,
+      "luma_p10": 0.361,
+      "luma_p90": 0.77
+    }
+  },
+  "generated_from_scratch_pass_26": [
+    "soft frontal chest re-render with pass 21 material (glands 0.74, Voronoi 380, bump 1.02, radial nipple creases); soft lights/grade from pass 12"
+  ],
+  "reference_pass_26_stats": {
+    "breasts_photoreal_pass26_soft.png": {
+      "median_rgb_srgb": [
+        0.78,
+        0.604,
+        0.525
+      ],
+      "median_saturation": 0.327,
+      "median_luma": 0.65,
+      "luma_p10": 0.4,
+      "luma_p90": 0.782
+    }
+  },
+  "generated_from_scratch_pass_27": [
+    "macro DOF: --dof --fstop 8 (focus distance camera-target ~0.106m, 7 aperture blades) on soft (pass 24) and side/window (pass 25) vulva scenes",
+    "current-best set updated with DOF versions"
+  ],
+  "reference_pass_27_stats": {
+    "labia_photoreal_pass27_soft_dof.png": {
+      "median_rgb_srgb": [
+        0.769,
+        0.584,
+        0.502
+      ],
+      "median_saturation": 0.337,
+      "median_luma": 0.63,
+      "luma_p10": 0.418,
+      "luma_p90": 0.759
+    },
+    "labia_photoreal_pass27_side_dof.png": {
+      "median_rgb_srgb": [
+        0.729,
+        0.537,
+        0.447
+      ],
+      "median_saturation": 0.377,
+      "median_luma": 0.582,
+      "luma_p10": 0.365,
+      "luma_p90": 0.771
+    }
+  },
+  "generated_from_scratch_pass_28": [
+    "tighter window chest framing: eye 0.040/0.350/0.440, target 0/0.350/0.140, lens 40, f/3.4, 1400x1750; pass 21 material",
+    "asset-path check: MakeHuman CC0 simplified genitals (low detail), Meshy CC0 stylized anatomy, medical CC BY-SA schematics — none suitable as photoreal base"
+  ],
+  "reference_pass_28_stats": {
+    "breasts_photoreal_pass28_tight.png": {
+      "median_rgb_srgb": [
+        0.725,
+        0.573,
+        0.502
+      ],
+      "median_saturation": 0.316,
+      "median_luma": 0.612,
+      "luma_p10": 0.396,
+      "luma_p90": 0.677
+    }
+  },
+  "generated_from_scratch_pass_29": [
+    "mild 3/4 oblique macro camera: eye 0.050/-0.152/0.050, target 0/-0.060/0.032, lens 62, f/8 DOF, 1200x1800; soft light/grade from pass 24; geometry/droplets/mons from pass 24"
+  ],
+  "reference_pass_29_stats": {
+    "labia_photoreal_pass29_oblique.png": {
+      "median_rgb_srgb": [
+        0.761,
+        0.576,
+        0.498
+      ],
+      "median_saturation": 0.341,
+      "median_luma": 0.621,
+      "luma_p10": 0.446,
+      "luma_p90": 0.752
+    }
+  },
+  "goal_blocker": {
+    "condition": "CC0 scan base acquired pass 97 (positions-only STL); still no UV/PBR/SSS maps or scan-specific chest masks/alignment; procedural best-of remains the better image. Main blocker: scan pipeline maps/masks/integration, not geometry.",
+    "persisted_since": "pass 9 (round 5) through pass 96 (procedural plateau); partially lifted at pass 97 by CC0 scan base; scan probes pass 97–105 remain behind procedural best-of",
+    "evidence": [
+      "no licensed anatomical scan/sculpt with PBR/SSS maps and UV under from-scratch/no-photo-pixels constraint",
+      "vulva is a flat procedural patch: collar→wings; composite→pale oval; relief transfer→groin creases; 229k surround→soft sheet; nearest-surface band fit (pass 35+) integrates it into the body but residual lighter/smoother right zone and seam remain (seam retouched in post only, passes 37-62)",
+      "chest base is a CC0 mannequin; areola/nipple/veins/striae/pubescence are procedural shader geometry (passes 30-61)",
+      "skin/hair/droplets have no measured PBR/SSS maps; CC0 asset/texture search found no suitable source (MakeHuman simplified, Meshy stylized AI, CC BY-SA medical schematics, ambientCG no skin material, Summer Engine provenance unverified)",
+      "pass 30-63: body-context (pass 35-50, 62), 3/4 chest (44/45/51/52/53/55/56/61), finer hair (32), mucosa microrelief (57), close-up refresh (58/59); cosmetic only",
+      "pass 78: user crop critique exposed that chest normals were never recomputed after displacement (N2=N) and nipple roughness was 0.235; fixed with real sculpted nipple/areola geometry, recomputed+smooth normals, rougher material/coat fix — noticeably less ball-like at 146px crop, but still procedural, not photorealistic",
+      "pass 97: CC0 We Are Beautiful scans acquired (assets/anatomy/we-are-beautiful; 35,530/56,937/96,848 tris), first probes scan_*_pass97_*.png; masks/UV/PBR/SSS not yet built",
+      "pass 97–105: CC0 We Are Beautiful scan branch — masks v2/v3, side/wide/oblique probes, A/B board; hair/droplets attempts rejected; scan probes still behind procedural best-of"
+    ],
+    "unblock_options": [
+      "provide a licensed anatomical scan/sculpt (vulva+perineum+thighs; chest) with PBR/SSS maps and UV",
+      "authorize a specific external asset or rights-cleared macro reference set (for color/light/anatomy, not as textures)",
+      "commission/create new base geometry: pelvis/thigh retopology with vulva, asymmetric/gravitational chest, UV + baked PBR/SSS",
+      "or revise the acceptance criterion: accept current offline look-dev as best achievable without scans"
+    ],
+    "document": "docs/photoreal-anatomy-2026-12-16/BLOCKER.md",
+    "current_best_set": "current-best-set_pass98.png (procedural: vulva pass 94 soft+side, chest pass 98 soft + pass 80 3/4); best-of_pass108.png (both branches); scan best: scan_vulva_pass102_baked4096_close_1600.png; acceptance: SCAN-PBR-ACCEPTANCE-2026-12-20.md",
+    "updated": "2026-12-21T01:20+04:00",
+    "scan_base_update": "pass 97: CC0 scan base acquired; next: scan-specific masks (mucosa/areola by curvature/coords), UV/PBR/SSS maps, fit into body; probes are not yet better than procedural best-of",
+    "scan_close": "pass 106: CC0 scan branch (97–105) assessed; blocked on UV/PBR/SSS maps + chest scan masks/alignment + body integration; scan probes are not yet better than procedural best-of.",
+    "scan_pbr_update": "2026-12-20 parallel branch: UV/PBR/SSS maps baked (2048²+4096²), thickness tests, SSS fix, 1600×2400 close, scan hair tuned/rejected; acceptance: photoreal not achieved; procedural best-of pass 94/98 still stronger; see SCAN-PBR-ACCEPTANCE-2026-12-20.md"
+  },
+  "generated_from_scratch_pass_30": [
+    "chest vein factor 0.29->0.42 (vein color 0.74,0.77,0.86 linear); tight window camera/light/grade from pass 28; material pass 21"
+  ],
+  "reference_pass_30_stats": {
+    "breasts_photoreal_pass30_veins.png": {
+      "median_rgb_srgb": [
+        0.725,
+        0.573,
+        0.502
+      ],
+      "median_saturation": 0.316,
+      "median_luma": 0.61,
+      "luma_p10": 0.394,
+      "luma_p90": 0.675
+    }
+  },
+  "generated_from_scratch_pass_31": [
+    "chest geometry asymmetry: left x -1.6mm, y -2.6mm, normal +1.8mm; right x +0.8mm, y +1.2mm, normal -0.8mm; gaussian y=0.325 sigma=0.080, side masks 0.015-0.075"
+  ],
+  "reference_pass_31_stats": {
+    "breasts_photoreal_pass31_asym.png": {
+      "median_rgb_srgb": [
+        0.725,
+        0.569,
+        0.502
+      ],
+      "median_saturation": 0.317,
+      "median_luma": 0.609,
+      "luma_p10": 0.397,
+      "luma_p90": 0.674
+    }
+  },
+  "generated_from_scratch_pass_32": [
+    "pubic hair: segs 8->12 (13 pts), root radius 0.052->0.047mm, taper 0.80->0.86",
+    "stubble: segs 3->4 (5 pts)"
+  ],
+  "reference_pass_32_stats": {
+    "labia_photoreal_pass32_hair.png": {
+      "median_rgb_srgb": [
+        0.773,
+        0.588,
+        0.506
+      ],
+      "median_saturation": 0.335,
+      "median_luma": 0.632,
+      "luma_p10": 0.424,
+      "luma_p90": 0.76
+    }
+  },
+  "generated_from_scratch_pass_33": [
+    "soft chest portrait with current mesh (asymmetry), veins 0.42, tight lens 40 camera, pass 21 material, pass 12 soft light/grade"
+  ],
+  "reference_pass_33_stats": {
+    "breasts_photoreal_pass33_soft.png": {
+      "median_rgb_srgb": [
+        0.784,
+        0.612,
+        0.533
+      ],
+      "median_saturation": 0.322,
+      "median_luma": 0.653,
+      "luma_p10": 0.441,
+      "luma_p90": 0.772
+    }
+  },
+  "generated_from_scratch_pass_34": [
+    "side/window vulva with pass 32 finer hair, pass 24 droplets/mons, pass 19 side light/grade, DOF f/8",
+    "areola/nipple macro with pass 31 asymmetric mesh, pass 30 veins 0.42, pass 21 material, window light"
+  ],
+  "reference_pass_34_stats": {
+    "labia_photoreal_pass34_side.png": {
+      "median_rgb_srgb": [
+        0.733,
+        0.537,
+        0.451
+      ],
+      "median_saturation": 0.376,
+      "median_luma": 0.583,
+      "luma_p10": 0.369,
+      "luma_p90": 0.773
+    },
+    "breasts_photoreal_pass34_areola_macro.png": {
+      "median_rgb_srgb": [
+        0.69,
+        0.529,
+        0.459
+      ],
+      "median_saturation": 0.33,
+      "median_luma": 0.567,
+      "luma_p10": 0.262,
+      "luma_p90": 0.689
+    }
+  },
+  "generated_from_scratch_pass_35": [
+    "exact boundary-to-body-surface distance measured (median 0.2mm, p90 0.6mm, max 1.7mm)",
+    "make_vulva_bridge.py: outer 10mm patch band blended to nearest body triangle surface, offset -0.8mm (tucked under body), normals/tone/wet/rough blended; patch outer tone matched to body",
+    "female_body_fit_scene.py: body context camera eye (0.020,-0.285,0.060), target (0,-0.055,0.030), lens 64, f/8 DOF, 1600x1200; body lights; pubic 2400, vellus 2600 incl. body, stubble 900; 18 droplets"
+  ],
+  "reference_pass_35_stats": {
+    "body_context_pass35_fit.png": {
+      "median_rgb_srgb": [
+        0.663,
+        0.498,
+        0.412
+      ],
+      "median_saturation": 0.373,
+      "median_luma": 0.537,
+      "luma_p10": 0.358,
+      "luma_p90": 0.652
+    }
+  },
+  "generated_from_scratch_pass_36": [
+    "outer patch normals blended to nearest body vertex normals (k=6, sigma 6mm; 22,837 verts); band 12mm; tuck 1.5mm under body; body-tone match",
+    "boundary vellus weight 0.70*exp(-((|x|-17.5mm)/3mm)^2); vellus 3200; groin-crease shading 13% tone + 0.06 roughness"
+  ],
+  "reference_pass_36_stats": {
+    "body_context_pass36_fit_v2.png": {
+      "median_rgb_srgb": [
+        0.663,
+        0.502,
+        0.416
+      ],
+      "median_saturation": 0.37,
+      "median_luma": 0.541,
+      "luma_p10": 0.351,
+      "luma_p90": 0.655
+    }
+  },
+  "generated_from_scratch_pass_37": [
+    "retouch_body_seam.py: detect seam x per row (x~977, y 320-899), horizontal interpolation across ±14 px with gaussian mask sigma 5 px and end fades, then masked 1.2 px blur; geometry/hair untouched"
+  ],
+  "reference_pass_37_stats": {
+    "body_context_pass37_retouched.png": {
+      "median_rgb_srgb": [
+        0.663,
+        0.502,
+        0.416
+      ],
+      "median_saturation": 0.37,
+      "median_luma": 0.541,
+      "luma_p10": 0.351,
+      "luma_p90": 0.655
+    }
+  },
+  "generated_from_scratch_pass_38": [
+    "body local tone near vulva: rosy +0.012/-0.006/-0.012 + mottle ±2%; right band darkened/warmed -0.024/-0.022/-0.024; gaussian |x|~26mm, z 0-90mm",
+    "camera lens 68, eye (0.016,-0.282,0.058), target (0,-0.055,0.032); vellus 3600; right-band vellus weight 0.70*exp(-((|x|-24mm)/7.5mm)^2)",
+    "retouch_body_seam.py v2: seam x≈1002, rows 300-920, horizontal interpolation ±14px, mask sigma 5px, masked blur 1.2px"
+  ],
+  "reference_pass_38_stats": {
+    "body_context_pass38_fit_v3.png": {
+      "median_rgb_srgb": [
+        0.655,
+        0.494,
+        0.404
+      ],
+      "median_saturation": 0.395,
+      "median_luma": 0.534,
+      "luma_p10": 0.317,
+      "luma_p90": 0.635
+    }
+  },
+  "generated_from_scratch_pass_39": [
+    "body-context lighting: key (-0.18,-0.18,0.32) 1.6x0.62W; fill 0.11W; front fill (0.00,-0.27,0.08) 0.17W/0.25m; rim 0.40W; env 0.08; exposure 0.46",
+    "seam retouch x≈995, rows 300-920 (v2)"
+  ],
+  "reference_pass_39_stats": {
+    "body_context_pass39_balanced.png": {
+      "median_rgb_srgb": [
+        0.675,
+        0.502,
+        0.42
+      ],
+      "median_saturation": 0.389,
+      "median_luma": 0.542,
+      "luma_p10": 0.391,
+      "luma_p90": 0.668
+    }
+  },
+  "generated_from_scratch_pass_40": [
+    "camera lens 80, eye (0.012,-0.276,0.054), target (0,-0.055,0.032), f/8 DOF; 1600x1200 192 spp",
+    "seam retouch v3: x≈1050, rows 300-920, horizontal interpolation ±14 px, mask sigma 5 px, masked blur 1.2 px"
+  ],
+  "reference_pass_40_stats": {
+    "body_context_pass40_tight.png": {
+      "median_rgb_srgb": [
+        0.671,
+        0.486,
+        0.404
+      ],
+      "median_saturation": 0.41,
+      "median_luma": 0.529,
+      "luma_p10": 0.385,
+      "luma_p90": 0.658
+    }
+  },
+  "generated_from_scratch_pass_41": [
+    "w_body_stray = ss(10,14mm,|x|)*(1-ss(30,44mm,|x|))*ss(0,10mm,z)*(1-ss(48,64mm,z))*(1-face_patch)*yg; +0.12 into pubic, +0.65 into stubble",
+    "right band tone -0.036/-0.032/-0.034 + bmottle ±2.6%/1.5%; seam retouch x≈1052, rows 300-920"
+  ],
+  "reference_pass_41_stats": {
+    "body_context_pass41_bodyhair.png": {
+      "median_rgb_srgb": [
+        0.667,
+        0.482,
+        0.396
+      ],
+      "median_saturation": 0.418,
+      "median_luma": 0.526,
+      "luma_p10": 0.381,
+      "luma_p90": 0.648
+    }
+  },
+  "generated_from_scratch_pass_42": [
+    "camera eye (0.045,-0.272,0.062), target (0,-0.055,0.030), lens 80, f/8 DOF; 1600x1200 192 spp",
+    "seam retouch v3: x≈1045, rows 300-920"
+  ],
+  "reference_pass_42_stats": {
+    "body_context_pass42_oblique.png": {
+      "median_rgb_srgb": [
+        0.667,
+        0.494,
+        0.396
+      ],
+      "median_saturation": 0.424,
+      "median_luma": 0.539,
+      "luma_p10": 0.365,
+      "luma_p90": 0.664
+    }
+  },
+  "generated_from_scratch_pass_43": [
+    "lateral light: key (-0.30,-0.13,0.19) 1.75x0.62W/0.14m; fill 0.10W; front 0.22W; rim 0.50W; env 0.065; exposure 0.48",
+    "seam retouch x≈1042, rows 300-920"
+  ],
+  "reference_pass_43_stats": {
+    "body_context_pass43_side_lit.png": {
+      "median_rgb_srgb": [
+        0.686,
+        0.51,
+        0.42
+      ],
+      "median_saturation": 0.406,
+      "median_luma": 0.553,
+      "luma_p10": 0.386,
+      "luma_p90": 0.676
+    }
+  },
+  "generated_from_scratch_pass_44": [
+    "3/4 camera portrait: eye (0.175,0.342,0.405), target (0.025,0.345,0.140), lens 55, f/3.4",
+    "3/4 camera areola focus: eye (0.175,0.350,0.400), target (0.075,0.355,0.152), lens 62, f/3.4; areola centre in mesh (0.080,0.359,0.157)"
+  ],
+  "reference_pass_44_stats": {
+    "breasts_photoreal_pass44_threequarter.png": {
+      "median_rgb_srgb": [
+        0.686,
+        0.541,
+        0.475
+      ],
+      "median_saturation": 0.321,
+      "median_luma": 0.577,
+      "luma_p10": 0.352,
+      "luma_p90": 0.661
+    },
+    "breasts_photoreal_pass44_areola.png": {
+      "median_rgb_srgb": [
+        0.675,
+        0.522,
+        0.451
+      ],
+      "median_saturation": 0.32,
+      "median_luma": 0.558,
+      "luma_p10": 0.322,
+      "luma_p90": 0.677
+    }
+  },
+  "generated_from_scratch_pass_45": [
+    "prepare_female.py: ang_w = ang + 0.46sin(4ang+2.2r)+0.28sin(7ang-3.1r+0.7)+0.17sin(11ang+5r+1.9); streak=0.5(cos(23ang_w)+cos(11ang_w+0.8sin(3ang))); radial envelope 0.50+0.50tanh((r-0.32)/0.34)",
+    "chest mesh rebuilt; render 3/4 areola camera (eye 0.175,0.350,0.400; target 0.075,0.355,0.152; lens 62; f/3.4); 1400x1750 192 spp"
+  ],
+  "reference_pass_45_stats": {
+    "breasts_photoreal_pass45_areola_folds.png": {
+      "median_rgb_srgb": [
+        0.675,
+        0.522,
+        0.451
+      ],
+      "median_saturation": 0.32,
+      "median_luma": 0.558,
+      "luma_p10": 0.323,
+      "luma_p90": 0.677
+    }
+  },
+  "generated_from_scratch_pass_46": [
+    "camera eye (0.008,-0.150,0.054), target (0,-0.060,0.044), lens 70, f/13 DOF; 1200x1800 192 spp",
+    "grade exp 0.98, contrast 1.13, pivot 0.55, sat 1.04, vignette 0.28; soft light pass 27"
+  ],
+  "reference_pass_46_stats": {
+    "labia_photoreal_pass46_hood_macro.png": {
+      "median_rgb_srgb": [
+        0.749,
+        0.596,
+        0.529
+      ],
+      "median_saturation": 0.288,
+      "median_luma": 0.632,
+      "luma_p10": 0.434,
+      "luma_p90": 0.747
+    }
+  },
+  "generated_from_scratch_pass_47": [
+    "sculpt_vulva.py: hood_rim = exp(-((Z-0.0482)/0.0022)^2)*(1-smooth(0.0030,0.0058,|X|)); P += (gauss_blur(P,2.6)-P)*0.62*hood_rim",
+    "irregular folds: -0.00024*sin(X*980+2.4*sin(Z*380+0.6)+0.7)*hood_rim -0.00012*sin(Z*1250+1.1*sin(X*520))*hood_rim; rebuild natural/full"
+  ],
+  "reference_pass_47_stats": {
+    "labia_photoreal_pass47_hood_soft.png": {
+      "median_rgb_srgb": [
+        0.753,
+        0.6,
+        0.533
+      ],
+      "median_saturation": 0.287,
+      "median_luma": 0.636,
+      "luma_p10": 0.436,
+      "luma_p90": 0.748
+    }
+  },
+  "generated_from_scratch_pass_48": [
+    "camera eye (0.008,-0.152,0.046), target (0,-0.060,0.038), lens 74, f/13 DOF; 1200x1800 192 spp",
+    "grade pass 46/47: exp 0.98, contrast 1.13, sat 1.04, vignette 0.28"
+  ],
+  "reference_pass_48_stats": {
+    "labia_photoreal_pass48_upper_macro.png": {
+      "median_rgb_srgb": [
+        0.706,
+        0.533,
+        0.463
+      ],
+      "median_saturation": 0.346,
+      "median_luma": 0.578,
+      "luma_p10": 0.395,
+      "luma_p90": 0.695
+    }
+  },
+  "generated_from_scratch_pass_49": [
+    "sculpt_vulva.py: ph1=(Zp-0.010)*590+1.7sin(Zp*1370+0.4)+1.15sin(Xp*2100+Zp*430+0.9); ph2=(Zp-0.010)*410+2.0sin(Zp*1010+1.3)+0.9sin(Xp*1700+0.3); ph3=(Zp-0.010)*310+0.6+0.85sin(Xp*950+Zp*520); amplitudes 0.27/0.27/0.14 mm",
+    "rebuild natural/full; render upper macro camera eye (0.008,-0.152,0.046), target (0,-0.060,0.038), lens 74, f/13; 1200x1800 192 spp"
+  ],
+  "reference_pass_49_stats": {
+    "labia_photoreal_pass49_soft_edges.png": {
+      "median_rgb_srgb": [
+        0.706,
+        0.533,
+        0.459
+      ],
+      "median_saturation": 0.346,
+      "median_luma": 0.577,
+      "luma_p10": 0.393,
+      "luma_p90": 0.695
+    }
+  },
+  "generated_from_scratch_pass_50": [
+    "make_vulva_bridge.py rebuilt from pass 49 natural + female_body_skin: band 12mm, tuck 1.5mm, outer normals to body, body tone/mottle, stray body hair; 38127 verts/75079 tris",
+    "render 3/4 body-context eye (0.045,-0.272,0.062), target (0,-0.055,0.030), lens 80, f/8; 1600x1200 192 spp; seam retouch x≈1044.5"
+  ],
+  "reference_pass_50_stats": {
+    "body_context_pass50_current.png": {
+      "median_rgb_srgb": [
+        0.686,
+        0.51,
+        0.42
+      ],
+      "median_saturation": 0.406,
+      "median_luma": 0.553,
+      "luma_p10": 0.386,
+      "luma_p90": 0.676
+    }
+  },
+  "generated_from_scratch_pass_51": [
+    "camera eye (-0.175,0.350,0.400), target (-0.075,0.355,0.152), lens 62, f/3.4; left areola centre ≈(-0.080,0.359,0.157)"
+  ],
+  "reference_pass_51_stats": {
+    "breasts_photoreal_pass51_left_areola.png": {
+      "median_rgb_srgb": [
+        0.737,
+        0.592,
+        0.525
+      ],
+      "median_saturation": 0.277,
+      "median_luma": 0.626,
+      "luma_p10": 0.512,
+      "luma_p90": 0.737
+    }
+  },
+  "generated_from_scratch_pass_52": [
+    "female_chest_scene.py: Voronoi DISTANCE_TO_EDGE scale 1550, ramp 0-0.045, ×a_nipple ×0.90 added to nip_bump; bump_n strength 0.96 distance 0.00065"
+  ],
+  "reference_pass_52_stats": {
+    "breasts_photoreal_pass52_nipple_cracks.png": {
+      "median_rgb_srgb": [
+        0.737,
+        0.588,
+        0.525
+      ],
+      "median_saturation": 0.277,
+      "median_luma": 0.625,
+      "luma_p10": 0.512,
+      "luma_p90": 0.737
+    }
+  },
+  "generated_from_scratch_pass_53": [
+    "camera eye (-0.150,0.350,0.390), target (-0.078,0.358,0.155), lens 75, f/4.0; 1400x1750 192 spp"
+  ],
+  "reference_pass_53_stats": {
+    "breasts_photoreal_pass53_areola_macro.png": {
+      "median_rgb_srgb": [
+        0.729,
+        0.584,
+        0.522
+      ],
+      "median_saturation": 0.279,
+      "median_luma": 0.621,
+      "luma_p10": 0.482,
+      "luma_p90": 0.717
+    }
+  },
+  "best_of": {
+    "sheet": "best-of_pass108.png",
+    "summary": "BEST-OF.md",
+    "current_best_set": [
+      "labia_photoreal_pass94_soft.png",
+      "labia_photoreal_pass94_side.png",
+      "breasts_photoreal_pass98_soft_frontal.png",
+      "breasts_photoreal_pass80_sculpt_34.png"
+    ]
+  },
+  "generated_from_scratch_pass_55": [
+    "prepare_female.py: disp += 0.00034*a_nip*(0.5+0.5*cos(3*ang_n+0.8*sign(x))-0.5); disp -= 0.00030*a_nip*exp(-(rn/0.0011)^2); ncx=±0.08; chest mesh rebuilt",
+    "render left 3/4 camera eye (-0.175,0.350,0.400), target (-0.075,0.355,0.152), lens 62, f/3.4; 1400x1750 192 spp"
+  ],
+  "reference_pass_55_stats": {
+    "breasts_photoreal_pass55_nipple_shape.png": {
+      "median_rgb_srgb": [
+        0.737,
+        0.588,
+        0.525
+      ],
+      "median_saturation": 0.277,
+      "median_luma": 0.625,
+      "luma_p10": 0.512,
+      "luma_p90": 0.737
+    }
+  },
+  "generated_from_scratch_pass_56": [
+    "re-render pass 53 camera on pass 55 chest mesh (nipple lobulation + central dimple)"
+  ],
+  "reference_pass_56_stats": {
+    "breasts_photoreal_pass56_areola_macro.png": {
+      "median_rgb_srgb": [
+        0.729,
+        0.584,
+        0.522
+      ],
+      "median_saturation": 0.279,
+      "median_luma": 0.621,
+      "luma_p10": 0.482,
+      "luma_p90": 0.717
+    }
+  },
+  "generated_from_scratch_pass_57": [
+    "female_pelvis_scene.py: Voronoi F1 scale 2600, ramp 0-0.38, ×a_wet ×0.90, bump_muc strength 0.26 distance 0.00042 between bump1 and bump2"
+  ],
+  "reference_pass_57_stats": {
+    "labia_photoreal_pass57_mucosa.png": {
+      "median_rgb_srgb": [
+        0.706,
+        0.533,
+        0.459
+      ],
+      "median_saturation": 0.346,
+      "median_luma": 0.577,
+      "luma_p10": 0.392,
+      "luma_p90": 0.695
+    }
+  },
+  "generated_from_scratch_pass_58": [
+    "re-render pass 27/32 soft DOF camera on pass 49 mesh + pass 57 material; 1200x1800 192 spp",
+    "grade exp 1.065, contrast 1.10, pivot 0.56, sat 1.05, vignette 0.24"
+  ],
+  "reference_pass_58_stats": {
+    "labia_photoreal_pass58_current_soft.png": {
+      "median_rgb_srgb": [
+        0.773,
+        0.588,
+        0.51
+      ],
+      "median_saturation": 0.333,
+      "median_luma": 0.635,
+      "luma_p10": 0.427,
+      "luma_p90": 0.761
+    }
+  },
+  "generated_from_scratch_pass_59": [
+    "female_pelvis_side_scene.py rebuilt from current pelvis scene (pass 57 material, pass 49 sculpt, pass 32 hair, pass 24 droplets) + pass 19 side light; exposure 0.42",
+    "render eye (0.030,-0.1615,0.0406), target (0,-0.0605,0.030), lens 55, f/8 DOF; 1200x1800 192 spp"
+  ],
+  "reference_pass_59_stats": {
+    "labia_photoreal_pass59_side_current.png": {
+      "median_rgb_srgb": [
+        0.733,
+        0.537,
+        0.451
+      ],
+      "median_saturation": 0.376,
+      "median_luma": 0.584,
+      "luma_p10": 0.367,
+      "luma_p90": 0.772
+    }
+  },
+  "generated_from_scratch_pass_61": [
+    "female_chest_scene.py: noise 1050/5/0.62/0.5, ramp 0.36-0.66, ×a_areola ×0.75, bump_af strength 0.34 distance 0.00038 between bump_g and bump_n"
+  ],
+  "reference_pass_61_stats": {
+    "breasts_photoreal_pass61_areola_texture.png": {
+      "median_rgb_srgb": [
+        0.737,
+        0.588,
+        0.525
+      ],
+      "median_saturation": 0.277,
+      "median_luma": 0.625,
+      "luma_p10": 0.512,
+      "luma_p90": 0.737
+    }
+  },
+  "generated_from_scratch_pass_62": [
+    "female_body_fit_scene.py: front fill (-0.06,-0.27,0.08) 0.22W; fill 0.055W; key (-0.32,-0.12,0.18) 1.8x0.62W; rim 0.45W; env 0.060; exposure 0.50",
+    "seam retouch v3: x≈1046, rows 300-920"
+  ],
+  "reference_pass_62_stats": {
+    "body_context_pass62_light.png": {
+      "median_rgb_srgb": [
+        0.667,
+        0.498,
+        0.408
+      ],
+      "median_saturation": 0.414,
+      "median_luma": 0.543,
+      "luma_p10": 0.344,
+      "luma_p90": 0.669
+    }
+  },
+  "generated_from_scratch_pass_65": [
+    "make_vulva_bridge_refined.py: refined body 58,003 verts/115,473 tris; band 12mm fit (grid nearest-tri; 16,040 band verts; median 1.0mm); tuck 1.5mm; outer normals k=6 sigma 4.5mm; body tone mottle + 34 freckles + 10 reddish spots + right-band darkening; groin crease 16%",
+    "combined mesh 82,900 verts / 164,625 tris; pass 62 camera/light; seam retouch v3 x≈1035"
+  ],
+  "reference_pass_65_stats": {
+    "body_context_pass65_refined.png": {
+      "median_rgb_srgb": [
+        0.671,
+        0.506,
+        0.416
+      ],
+      "median_saturation": 0.409,
+      "median_luma": 0.547,
+      "luma_p10": 0.344,
+      "luma_p90": 0.673
+    }
+  },
+  "generated_from_scratch_pass_67": [
+    "make_vulva_bridge_refined.py: crease line_x=0.0245+0.003sin((z-0.005)*85); inward +1.8mm, outer bulge -0.6mm; side 1.0/0.78; tone darkening 8.5/10.5/11.5% + rosy +0.010; normals recomputed after deformation",
+    "band fit 12mm to deformed refined surface; combined 82,900 verts / 164,625 tris; pass 62/65 light; seam retouch v3 x≈1036"
+  ],
+  "reference_pass_67_stats": {
+    "body_context_pass67_crease.png": {
+      "median_rgb_srgb": [
+        0.671,
+        0.502,
+        0.412
+      ],
+      "median_saturation": 0.413,
+      "median_luma": 0.544,
+      "luma_p10": 0.343,
+      "luma_p90": 0.669
+    }
+  },
+  "generated_from_scratch_pass_69": [
+    "female_chest_soft_scene.py rebuilt from current chest scene (pass 61 material) + pass 12 soft light: key 11W/0.40m, fill 0.70W, rim 4.2W, bounce 0.38W, env 0.075, exposure 0.10",
+    "render eye (0.040,0.350,0.440), target (0,0.350,0.140), lens 40, f/3.4; 1400x1750 192 spp; soft grade exp 1.11 contrast 1.14 sat 0.88 vignette 0.21"
+  ],
+  "reference_pass_69_stats": {
+    "breasts_photoreal_pass69_soft_current.png": {
+      "median_rgb_srgb": [
+        0.78,
+        0.608,
+        0.529
+      ],
+      "median_saturation": 0.323,
+      "median_luma": 0.65,
+      "luma_p10": 0.437,
+      "luma_p90": 0.77
+    }
+  },
+  "generated_from_scratch_pass_71": [
+    "re-render pass 45 right-areola camera on current mesh/material (pass 61 material, pass 55 nipple geometry); 1400x1750 192 spp"
+  ],
+  "reference_pass_71_stats": {
+    "breasts_photoreal_pass71_right_areola.png": {
+      "median_rgb_srgb": [
+        0.675,
+        0.518,
+        0.451
+      ],
+      "median_saturation": 0.32,
+      "median_luma": 0.557,
+      "luma_p10": 0.323,
+      "luma_p90": 0.677
+    }
+  },
+  "generated_from_scratch_pass_72": [
+    "re-render pass 44 3/4 portrait camera on current mesh/material; 1400x1750 192 spp"
+  ],
+  "reference_pass_72_stats": {
+    "breasts_photoreal_pass72_threequarter_current.png": {
+      "median_rgb_srgb": [
+        0.686,
+        0.541,
+        0.475
+      ],
+      "median_saturation": 0.321,
+      "median_luma": 0.577,
+      "luma_p10": 0.352,
+      "luma_p90": 0.661
+    }
+  },
+  "generated_from_scratch_pass_74": [
+    "camera eye (0.016,-0.148,0.034), target (0,-0.058,0.026), lens 66, f/16 DOF; 1200x1800 192 spp",
+    "grade exp 0.98, contrast 1.13, pivot 0.55, sat 1.04, vignette 0.28"
+  ],
+  "reference_pass_74_stats": {
+    "labia_photoreal_pass74_wet_macro.png": {
+      "median_rgb_srgb": [
+        0.643,
+        0.455,
+        0.384
+      ],
+      "median_saturation": 0.397,
+      "median_luma": 0.502,
+      "luma_p10": 0.34,
+      "luma_p90": 0.627
+    }
+  },
+  "generated_from_scratch_pass_75": [
+    "camera eye (0.045,-0.272,0.062), target (0,-0.055,0.030), lens 72, f/8; 1200x1600 192 spp",
+    "retouch_body_seam_v4.py: rows 360-1240, search x 830-920, seam median x≈872"
+  ],
+  "reference_pass_75_stats": {
+    "body_context_pass75_portrait.png": {
+      "median_rgb_srgb": [
+        0.667,
+        0.49,
+        0.408
+      ],
+      "median_saturation": 0.4,
+      "median_luma": 0.53,
+      "luma_p10": 0.329,
+      "luma_p90": 0.644
+    }
+  },
+  "generated_from_scratch_pass_78": [
+    "prepare_female.make_chest: real nipple/areola geometry — 3 tip lobules ±0.90mm, clefts −0.80mm, 7 side folds ±0.44mm, asymmetric bulge ±0.34mm, central cleft −1.10mm+rim +0.30mm, base groove −0.58mm, 5 lobules 0.34–0.55mm, 8 papules 0.15–0.26mm; areola 17 ridges ±0.30mm, 10 Montgomery nodules +0.34–0.55mm",
+    "prepare_female.make_chest: area-weighted vertex normals recomputed from displaced mesh (faces_r), orientation matched, one 0.58/0.42 smoothing pass; previously N2 = N (untouched source normals) so relief did not shade",
+    "female_chest_scene.py: roughness skin 0.44 / areola 0.37 / nipple 0.375 (was 0.235); coat fixed 0.048 + 0.085·areola + 0.060·nipple, coat roughness 0.30; Specular IOR Level 0.38; Voronoi crack strength 0.72; areola/nipple colour mottle (noise 560)",
+    "cameras: standard left 3/4 (eye −0.175,0.350,0.400; target −0.075,0.355,0.152; lens 62; f/3.4); grazing macro (eye −0.155,0.352,0.245; target −0.080,0.358,0.160; lens 70; f/8); soft frontal pass 69 camera; 1400x1750 192 spp"
+  ],
+  "reference_pass_78_stats": {
+    "breasts_photoreal_pass78_sculpt_34.png": {
+      "median_rgb_srgb": [
+        0.733,
+        0.584,
+        0.522
+      ],
+      "median_saturation": 0.282,
+      "median_luma": 0.621,
+      "luma_p10": 0.505,
+      "luma_p90": 0.73
+    },
+    "breasts_photoreal_pass78_grazing.png": {
+      "median_rgb_srgb": [
+        0.647,
+        0.49,
+        0.424
+      ],
+      "median_saturation": 0.34,
+      "median_luma": 0.529,
+      "luma_p10": 0.423,
+      "luma_p90": 0.643
+    },
+    "breasts_photoreal_pass78_soft_frontal.png": {
+      "median_rgb_srgb": [
+        0.78,
+        0.604,
+        0.525
+      ],
+      "median_saturation": 0.329,
+      "median_luma": 0.646,
+      "luma_p10": 0.433,
+      "luma_p90": 0.764
+    }
+  },
+  "generated_from_scratch_pass_79": [
+    "prepare_female.py: bulge 0.34->0.22mm; groove3 0.80->0.64mm; base groove 0.58->0.48mm; normal smoothing 0.52/0.48",
+    "female_chest_scene.py: nipple roughness 0.395, spec 0.34, coat add 0.030; female_chest_graze_scene.py: key (-0.55,0.36,0.64) 9.5W/0.62m, fill 0.85, bounce 0.42, exposure 0.22",
+    "re-render 3/4, grazing, soft frontal; 1400x1750 192 spp; grazing post exp 1.00"
+  ],
+  "reference_pass_79_stats": {
+    "breasts_photoreal_pass79_sculpt_34.png": {
+      "median_rgb_srgb": [
+        0.733,
+        0.584,
+        0.518
+      ],
+      "median_saturation": 0.284,
+      "median_luma": 0.62,
+      "luma_p10": 0.505,
+      "luma_p90": 0.728
+    },
+    "breasts_photoreal_pass79_grazing_soft.png": {
+      "median_rgb_srgb": [
+        0.725,
+        0.569,
+        0.502
+      ],
+      "median_saturation": 0.293,
+      "median_luma": 0.606,
+      "luma_p10": 0.527,
+      "luma_p90": 0.699
+    },
+    "breasts_photoreal_pass79_soft_frontal.png": {
+      "median_rgb_srgb": [
+        0.78,
+        0.6,
+        0.522
+      ],
+      "median_saturation": 0.33,
+      "median_luma": 0.645,
+      "luma_p10": 0.432,
+      "luma_p90": 0.762
+    }
+  },
+  "generated_from_scratch_pass_80": [
+    "female_chest_scene.py: mont_fac 0.50->0.20 and colour (0.72,0.50,0.42); anm noise 560->360, amp 0.91–1.07; r_radial outer 0.78/0.67/0.61; gland 0.74->0.56",
+    "rebuild soft/graze scenes from updated chest scene; re-render soft frontal, left 3/4, grazing; 1400x1750 192 spp"
+  ],
+  "reference_pass_80_stats": {
+    "breasts_photoreal_pass80_sculpt_34.png": {
+      "median_rgb_srgb": [
+        0.737,
+        0.584,
+        0.522
+      ],
+      "median_saturation": 0.284,
+      "median_luma": 0.621,
+      "luma_p10": 0.507,
+      "luma_p90": 0.729
+    },
+    "breasts_photoreal_pass80_grazing_soft.png": {
+      "median_rgb_srgb": [
+        0.733,
+        0.569,
+        0.506
+      ],
+      "median_saturation": 0.293,
+      "median_luma": 0.609,
+      "luma_p10": 0.531,
+      "luma_p90": 0.701
+    },
+    "breasts_photoreal_pass80_soft_frontal.png": {
+      "median_rgb_srgb": [
+        0.784,
+        0.604,
+        0.525
+      ],
+      "median_saturation": 0.33,
+      "median_luma": 0.646,
+      "luma_p10": 0.434,
+      "luma_p90": 0.763
+    }
+  },
+  "generated_from_scratch_pass_81": [
+    "sculpt_vulva.py: glans cobblestone (24 bumps 0.05–0.11mm), vestibular papillae (68 bumps 0.06–0.14mm), inner-labia longitudinal ridges 0.075mm, hood wrinkles 0.070mm, outer-labia crepe 0.055mm; normals recomputed at end of sculpt",
+    "re-render soft (pass 58 camera/grade) and side/window (pass 59 scene/grade) close-ups on new mesh; 1200x1800 192 spp"
+  ],
+  "reference_pass_81_stats": {
+    "labia_photoreal_pass81_soft.png": {
+      "median_rgb_srgb": [
+        0.773,
+        0.588,
+        0.51
+      ],
+      "median_saturation": 0.335,
+      "median_luma": 0.635,
+      "luma_p10": 0.427,
+      "luma_p90": 0.761
+    },
+    "labia_photoreal_pass81_side.png": {
+      "median_rgb_srgb": [
+        0.733,
+        0.537,
+        0.451
+      ],
+      "median_saturation": 0.376,
+      "median_luma": 0.584,
+      "luma_p10": 0.368,
+      "luma_p90": 0.772
+    }
+  },
+  "generated_from_scratch_pass_82": [
+    "make_vulva_bridge_refined.py: rebuild bridge from refined body (58,003v) + pass81 vulva patch; 82,900 verts / 164,625 tris",
+    "render portrait 1200x1600 lens 72 f/8 pass62 light; retouch v4 seam median x≈871"
+  ],
+  "reference_pass_82_stats": {
+    "body_context_pass82_portrait.png": {
+      "median_rgb_srgb": [
+        0.667,
+        0.49,
+        0.408
+      ],
+      "median_saturation": 0.4,
+      "median_luma": 0.53,
+      "luma_p10": 0.33,
+      "luma_p90": 0.644
+    }
+  },
+  "generated_from_scratch_pass_84": [
+    "sculpt_vulva.py: glans exposure +0.55mm, coronal sulcus ring +0.40mm, hood arch +0.42mm, hood-glans groove +0.30mm, frenulum −0.30mm, extra minora edge fold −0.10mm, sulcus +0.16mm, outer crepe −0.030mm",
+    "re-render soft (pass 58 camera/grade) and side/window (pass 59 scene/grade); 1200x1800 192 spp"
+  ],
+  "reference_pass_84_stats": {
+    "labia_photoreal_pass84_soft.png": {
+      "median_rgb_srgb": [
+        0.773,
+        0.584,
+        0.506
+      ],
+      "median_saturation": 0.336,
+      "median_luma": 0.631,
+      "luma_p10": 0.426,
+      "luma_p90": 0.759
+    },
+    "labia_photoreal_pass84_side.png": {
+      "median_rgb_srgb": [
+        0.729,
+        0.533,
+        0.447
+      ],
+      "median_saturation": 0.377,
+      "median_luma": 0.581,
+      "luma_p10": 0.367,
+      "luma_p90": 0.769
+    }
+  },
+  "generated_from_scratch_pass_86": [
+    "sculpt_vulva.py: left minora fuller (+0.28mm out, −0.22mm X), right slightly flatter (−0.16mm out, +0.14mm X); extra longitudinal rugae 0.050mm modulated by Z; finer asymmetric hood-rim folds 0.085mm",
+    "re-render soft and side close-ups; 1200x1800 192 spp"
+  ],
+  "reference_pass_86_stats": {
+    "labia_photoreal_pass86_soft.png": {
+      "median_rgb_srgb": [
+        0.769,
+        0.584,
+        0.502
+      ],
+      "median_saturation": 0.338,
+      "median_luma": 0.628,
+      "luma_p10": 0.421,
+      "luma_p90": 0.758
+    },
+    "labia_photoreal_pass86_side.png": {
+      "median_rgb_srgb": [
+        0.729,
+        0.533,
+        0.447
+      ],
+      "median_saturation": 0.379,
+      "median_luma": 0.579,
+      "luma_p10": 0.365,
+      "luma_p90": 0.767
+    }
+  },
+  "generated_from_scratch_pass_87": [
+    "sculpt_vulva.py: edge band compressed toward midline 8.5%; fringe/notch modulation ±0.13mm X, −0.06mm Y",
+    "re-render soft and side close-ups; 1200x1800 192 spp"
+  ],
+  "reference_pass_87_stats": {
+    "labia_photoreal_pass87_soft.png": {
+      "median_rgb_srgb": [
+        0.773,
+        0.584,
+        0.506
+      ],
+      "median_saturation": 0.335,
+      "median_luma": 0.632,
+      "luma_p10": 0.426,
+      "luma_p90": 0.76
+    },
+    "labia_photoreal_pass87_side.png": {
+      "median_rgb_srgb": [
+        0.729,
+        0.533,
+        0.447
+      ],
+      "median_saturation": 0.377,
+      "median_luma": 0.581,
+      "luma_p10": 0.368,
+      "luma_p90": 0.769
+    }
+  },
+  "generated_from_scratch_pass_89": [
+    "camera eye (0.050,-0.152,0.050), target (0,-0.060,0.032), lens 62, f/8 DOF; 1200x1800 192 spp; pass 24 light/grade; pass 57 material"
+  ],
+  "reference_pass_89_stats": {
+    "labia_photoreal_pass89_oblique.png": {
+      "median_rgb_srgb": [
+        0.765,
+        0.576,
+        0.498
+      ],
+      "median_saturation": 0.34,
+      "median_luma": 0.623,
+      "luma_p10": 0.448,
+      "luma_p90": 0.752
+    }
+  },
+  "generated_from_scratch_pass_91": [
+    "female_pelvis_scene.add_droplets: radius 0.24–1.06mm, normal axis 0.40–0.50r, centre +0.09r, tangential 0.90–1.10r, random tilt ±0.16 rad",
+    "rebuild side scene from updated pelvis scene; re-render soft and side close-ups; 1200x1800 192 spp"
+  ],
+  "reference_pass_91_stats": {
+    "labia_photoreal_pass91_soft.png": {
+      "median_rgb_srgb": [
+        0.773,
+        0.584,
+        0.506
+      ],
+      "median_saturation": 0.335,
+      "median_luma": 0.632,
+      "luma_p10": 0.426,
+      "luma_p90": 0.76
+    },
+    "labia_photoreal_pass91_side.png": {
+      "median_rgb_srgb": [
+        0.729,
+        0.537,
+        0.447
+      ],
+      "median_saturation": 0.377,
+      "median_luma": 0.582,
+      "luma_p10": 0.368,
+      "luma_p90": 0.769
+    }
+  },
+  "generated_from_scratch_pass_93": [
+    "sculpt_vulva.py: vestibular papillae 68→120, amp 0.09–0.19mm, σx 0.24–0.46, σz 0.46–0.76; glans cobble amp 0.07–0.14mm",
+    "re-render soft and side close-ups; 1200x1800 192 spp"
+  ],
+  "reference_pass_93_stats": {
+    "labia_photoreal_pass93_soft.png": {
+      "median_rgb_srgb": [
+        0.773,
+        0.584,
+        0.506
+      ],
+      "median_saturation": 0.335,
+      "median_luma": 0.632,
+      "luma_p10": 0.427,
+      "luma_p90": 0.76
+    },
+    "labia_photoreal_pass93_side.png": {
+      "median_rgb_srgb": [
+        0.729,
+        0.537,
+        0.447
+      ],
+      "median_saturation": 0.377,
+      "median_luma": 0.582,
+      "luma_p10": 0.368,
+      "luma_p90": 0.769
+    }
+  },
+  "generated_from_scratch_pass_94": [
+    "female_pelvis_scene.py: stubble_count 900→1400, vellus_count 850→1100 (pubic 2400 unchanged)",
+    "rebuild side scene from updated pelvis scene; re-render soft and side; best-of_pass94"
+  ],
+  "reference_pass_94_stats": {
+    "labia_photoreal_pass94_soft.png": {
+      "median_rgb_srgb": [
+        0.769,
+        0.58,
+        0.502
+      ],
+      "median_saturation": 0.34,
+      "median_luma": 0.628,
+      "luma_p10": 0.424,
+      "luma_p90": 0.757
+    },
+    "labia_photoreal_pass94_side.png": {
+      "median_rgb_srgb": [
+        0.725,
+        0.529,
+        0.443
+      ],
+      "median_saturation": 0.382,
+      "median_luma": 0.577,
+      "luma_p10": 0.365,
+      "luma_p90": 0.765
+    }
+  },
+  "goals_audit": {
+    "date": "2026-12-19",
+    "mode": "check+sync (safe: docs only, no code/config/test edits, no deletions)",
+    "scope": "chat (this session)",
+    "sources": [
+      "docs/photoreal-anatomy-2026-12-16/README.md",
+      "BEST-OF.md",
+      "BLOCKER.md",
+      "PROGRESS-SINCE-CRITIQUE.md",
+      "VERIFY.md",
+      "report.json",
+      "reference_stats.json",
+      "photoreal-pass-*.md",
+      "tools/photoreal-anatomy/*.py",
+      "git status (our lane)",
+      "verify.py run"
+    ],
+    "checks": {
+      "verify": "passes=96 artifacts=394 tools_py=31 errors=0 warnings=4",
+      "links": "402 links in main docs, 0 broken",
+      "todo_markers": "none in tools/photoreal-anatomy/*.py and main docs",
+      "pass_docs": "93 docs for 96 report passes; missing doc for pass 1/54/60 (historical best-of notes) -> pass 95 doc added"
+    },
+    "fixed": [
+      "README.md stale status paragraph (said 95 passes, current-best-set_pass61, best-of_pass63, body_context_pass62_light) -> 96 passes, current-best-set_pass94, best-of_pass94, body_context_pass85, pass 30–95 summary, PROGRESS-SINCE-CRITIQUE link",
+      "BLOCKER.md counts 95/392 -> 96/394",
+      "VERIFY.md result section updated from pass 73 (288 artifacts, 29 tools) -> pass 96 (393 artifacts, 31 tools) with current set/best-of/body-context",
+      "BEST-OF.md duplicated phrase removed",
+      "photoreal-pass-95.md added (report pass_95 has entry, doc was missing)"
+    ],
+    "open": [
+      "photorealism not achieved: blocked on licensed anatomical scan/PBR-SSS/UV (BLOCKER.md)",
+      "pass 1/54/60 have report pass entries without separate photoreal-pass-N.md docs (historical best-of/blocker notes; not fixed — low value)",
+      "reference_stats.json has 79 photoreal_pass_* keys vs 96 report passes: passes without new image stats (best-of/blocker/progress) have no stats keys (by design)",
+      "body-context WIP: seam post-retouched, procedural fold, smooth CC0 body",
+      "blockedReason text (goal revision 13) mentions comparison_labia_mucosa_pass93.jpg; actual file is comparison_vulva_mucosa_pass93.jpg (report/verification unaffected; goal message is not editable without a goal-state change)"
+    ]
+  },
+  "generated_from_scratch_pass_99": [
+    "camera eye (−0.150,0.350,0.390), target (−0.078,0.358,0.155), lens 75, f/4; 1400x1750 192 spp; window light/grade pass 17"
+  ],
+  "reference_pass_99_stats": {
+    "breasts_photoreal_pass99_areola_macro.png": {
+      "median_rgb_srgb": [
+        0.725,
+        0.576,
+        0.514
+      ],
+      "median_saturation": 0.286,
+      "median_luma": 0.613,
+      "luma_p10": 0.476,
+      "luma_p90": 0.714
+    }
+  },
+  "generated_from_scratch_pass_98": [
+    "female_chest_right_scene.py: key mirrored to the right (+0.72,0.52,0.56) 13W/0.34m, fill (−0.66,0.34,0.42) 0.58W, rim (−0.44,0.70,0.08) 5.2W for right 3/4 cameras",
+    "prepare_female.py: right nipple kept as gentle base mound (disp=0.00110*a_m+0.00170*a_nip), left keeps full features; r_nipshade centre 0.95/0.85/0.78; removed env diagnostics",
+    "soft scene synced from chest scene (r_nipshade 0.95); re-render soft frontal, right 3/4, 3/4 portrait; 1400x1750 192 spp"
+  ],
+  "reference_pass_98_stats": {
+    "breasts_photoreal_pass98_soft_frontal.png": {
+      "median_rgb_srgb": [
+        0.784,
+        0.604,
+        0.525
+      ],
+      "median_saturation": 0.33,
+      "median_luma": 0.646,
+      "luma_p10": 0.435,
+      "luma_p90": 0.763
+    },
+    "breasts_photoreal_pass98_right_34.png": {
+      "median_rgb_srgb": [
+        0.741,
+        0.592,
+        0.529
+      ],
+      "median_saturation": 0.282,
+      "median_luma": 0.629,
+      "luma_p10": 0.521,
+      "luma_p90": 0.739
+    },
+    "breasts_photoreal_pass98_threequarter_portrait.png": {
+      "median_rgb_srgb": [
+        0.741,
+        0.588,
+        0.518
+      ],
+      "median_saturation": 0.296,
+      "median_luma": 0.624,
+      "luma_p10": 0.487,
+      "luma_p90": 0.705
+    }
+  },
+  "generated_from_scratch_pass_97": [
+    "CC0 We Are Beautiful surface scans fetched (vulva standing/lying + breast: 865997-VSNN-1 35,530 tris, 289574-VLNN-1 56,937 tris, 865997-BSNN-1 96,848 tris); SHA-256 checked; positions-only STL",
+    "prep_scan_probe.py: STL→welded vertices/normals→look-dev coords; optional smoothed k-NN transfer of old masks (probe only)",
+    "first probes: scan_vulva_cc0_pass97_probe.png (700×1050,16 spp), scan_vulva_cc0_pass97_plain_wide.png (800×800,8 spp), scan_chest_cc0_pass97_probe.png (800×800 EEVEE)"
+  ],
+  "generated_from_scratch_pass_100": [
+    "prep_scan_masks_v2.py: adjacency-smoothed wet prior x1.8 clip .75; tones base (0.66,0.43,0.34)→mucosa (0.62,0.29,0.23) by wet; rough .46→.34; patch=0",
+    "close camera eye (0,-0.195,0.042)->target (0,-0.059,0.027) lens 60 f/8 1000x1500 96 spp; wide 800x800 lens 45; post exp 1.55"
+  ],
+  "reference_pass_100_stats": {
+    "scan_vulva_cc0_pass100_masked.png": {
+      "median_rgb_srgb": [
+        0.624,
+        0.412,
+        0.333
+      ],
+      "median_saturation": 0.469,
+      "median_luma": 0.467,
+      "luma_p10": 0.37,
+      "luma_p90": 0.554
+    },
+    "scan_vulva_cc0_pass100_wide.png": {
+      "median_rgb_srgb": [
+        0.647,
+        0.439,
+        0.357
+      ],
+      "median_saturation": 0.447,
+      "median_luma": 0.492,
+      "luma_p10": 0.399,
+      "luma_p90": 0.582
+    }
+  },
+  "generated_from_scratch_pass_101": [
+    "prep_scan_masks_v3.py: Laplacian·normal curvature, cc=clip((−curv−0.15)/0.9); wet=clip(W+0.45cc); tone×(1−0.22cc); rough −0.05cc",
+    "close camera eye (0,-0.195,0.045)->target (0,-0.059,0.028), lens 60, f/14, 1000x1500 96 spp; post exp 1.55"
+  ],
+  "reference_pass_101_stats": {
+    "scan_vulva_cc0_pass101_curvature.png": {
+      "median_rgb_srgb": [
+        0.631,
+        0.416,
+        0.337
+      ],
+      "median_saturation": 0.465,
+      "median_luma": 0.472,
+      "luma_p10": 0.373,
+      "luma_p90": 0.558
+    }
+  },
+  "generated_from_scratch_pass_102": [
+    "side/window light (pass 19) with scan_vulva_pass101_curv.json; close camera eye (0,-0.195,0.045)->target (0,-0.059,0.028), lens 60, f/14; 1000x1500 96 spp; post exp 1.5",
+    "hair attempt: coordinate masks scaled ×1.25 + wet exclusion — still landed on mucosa/hood, rejected"
+  ],
+  "reference_pass_102_stats": {
+    "scan_vulva_cc0_pass102_side.png": {
+      "median_rgb_srgb": [
+        0.592,
+        0.396,
+        0.322
+      ],
+      "median_saturation": 0.457,
+      "median_luma": 0.445,
+      "luma_p10": 0.342,
+      "luma_p90": 0.539
+    }
+  },
+  "generated_from_scratch_pass_103": [
+    "wide camera eye (0,-0.200,0.040)->target (0,-0.060,0.030), lens 45, f/14, 1000x1300 96 spp; soft key pass 24; post exp 1.5",
+    "hair attempt #2 (stricter wet exclusion + central exclusion, density x0.6) still left hair on hood/wrong spots — rejected"
+  ],
+  "reference_pass_103_stats": {
+    "scan_vulva_cc0_pass103_wide_centered.png": {
+      "median_rgb_srgb": [
+        0.627,
+        0.427,
+        0.349
+      ],
+      "median_saturation": 0.44,
+      "median_luma": 0.478,
+      "luma_p10": 0.374,
+      "luma_p90": 0.563
+    }
+  },
+  "generated_from_scratch_pass_104": [
+    "A/B board: vulva procedural pass 94 vs scan pass 103; chest procedural pass 98 vs chest scan EEVEE probe pass 97",
+    "assessment: CC0 scans give real geometry; masks v2/v3 work; hair/droplets attempts rejected; scan path currently behind procedural best-of"
+  ],
+  "generated_from_scratch_pass_105": [
+    "oblique camera eye (0.060,-0.185,0.045)->target (0,-0.060,0.028), lens 50, f/14, 1000x1400 96 spp; soft key pass 24; post exp 1.5"
+  ],
+  "reference_pass_105_stats": {
+    "scan_vulva_cc0_pass105_oblique.png": {
+      "median_rgb_srgb": [
+        0.647,
+        0.443,
+        0.361
+      ],
+      "median_saturation": 0.433,
+      "median_luma": 0.496,
+      "luma_p10": 0.407,
+      "luma_p90": 0.581
+    }
+  },
+  "scan_pbr_branch": {
+    "date": "2026-12-20",
+    "doc": "SCAN-PBR-ACCEPTANCE-2026-12-20.md",
+    "new_artifacts": [
+      "SCAN-PBR-ACCEPTANCE-2026-12-20.md",
+      "comparison_breast_pass101_baked4096.png",
+      "comparison_scan_vulva_pass99.png",
+      "comparison_vulva_pass101_baked4096.png",
+      "comparison_vulva_pass105_hair.png",
+      "photoreal-pass-100-baked-metrics.json",
+      "photoreal-pass-100-baked-pbr-breast-metrics.json",
+      "photoreal-pass-100-baked-pbr-breast-verify.json",
+      "photoreal-pass-100-baked-pbr-breast.md",
+      "photoreal-pass-100-baked-pbr.md",
+      "photoreal-pass-100-verify.json",
+      "photoreal-pass-101-baked-4096-breast.md",
+      "photoreal-pass-101-baked-4096-vulva.md",
+      "photoreal-pass-102-baked4096-1600.md",
+      "photoreal-pass-103-thickness-metrics.json",
+      "photoreal-pass-103-thickness-verify.json",
+      "photoreal-pass-103-thickness.md",
+      "photoreal-pass-104-sss-scale-clamp-fix.md",
+      "photoreal-pass-105-hair-tuned.md",
+      "photoreal-pass-99-breast-scan.md",
+      "photoreal-pass-99-vulva-scan.md",
+      "scan_breast_pass100_baked_ab_board.png",
+      "scan_breast_pass100_baked_crop100.png",
+      "scan_breast_pass100_baked_macro.png",
+      "scan_breast_pass100_baked_maps.png",
+      "scan_breast_pass100_baked_uv_layout.png",
+      "scan_breast_pass100_baked_wide.png",
+      "scan_breast_pass100_baked_wide_ab_board.png",
+      "scan_breast_pass101_baked4096_macro.png",
+      "scan_breast_pass103_thickness_maps.png",
+      "scan_breast_pass99_macro.png",
+      "scan_breast_pass99_macro_pierced.png",
+      "scan_breast_pass99_threeq.png",
+      "scan_breast_pass99_wide.png",
+      "scan_vulva_pass100_baked_ab_board.png",
+      "scan_vulva_pass100_baked_close.png",
+      "scan_vulva_pass100_baked_crop100.png",
+      "scan_vulva_pass100_baked_maps.png",
+      "scan_vulva_pass100_uv_layout.png",
+      "scan_vulva_pass101_baked4096_close.png",
+      "scan_vulva_pass102_baked4096_close_1600.png",
+      "scan_vulva_pass103_thickness_ab_board.png",
+      "scan_vulva_pass103_thickness_applied_preview.png",
+      "scan_vulva_pass103_thickness_crop100.png",
+      "scan_vulva_pass103_thickness_maps.png",
+      "scan_vulva_pass103_thickness_measured_mask.png",
+      "scan_vulva_pass103_thickness_s2_board.png",
+      "scan_vulva_pass103_thickness_sss_close.png",
+      "scan_vulva_pass103_thickness_sss_s2_close.png",
+      "scan_vulva_pass103_thinness_map.png",
+      "scan_vulva_pass104_sss_unclamped.png",
+      "scan_vulva_pass105_hairC.png",
+      "scan_vulva_pass99_close.png",
+      "scan_vulva_pass99_masks.png",
+      "scan_vulva_pass99_oblique.png",
+      "scan_vulva_pass99_wide.png"
+    ],
+    "summary": "scan->look-dev (scan_pelvis_scene, scan_chest_scene, scan-derived masks v4); UV/PBR/SSS baked maps 2048²+4096² (verify 124/124); VSNN baked 37.49 dB/0.958, 4096 close 39.67 dB/0.979; BSNN wide 38.97 dB/0.964, macro 31.06→33.28 dB; thickness verify 76/76 (no SSS gain); SSS clamp fix PSNR 39.674→39.742, MAE 1.420→1.405; 1600×2400 close; hair tuned rejected; acceptance: photoreal not achieved, procedural best-of (pass 94/98) still stronger as an image; blockers: no measured/photo-derived PBR/SSS maps, open surface patches without body, scan hair/droplets not reproduced, not in-engine",
+    "status": "alternative look-dev material path; not a new best-of"
+  }
+}

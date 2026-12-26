@@ -4,6 +4,9 @@
 /// Failures of the editor's import, authoring, playback and preview tools.
 #[derive(Debug, thiserror::Error)]
 pub enum EditorError {
+    /// Accepted skeletal playback or its checkpoint could not be prepared.
+    #[error(transparent)]
+    Playback(#[from] voxy_model_runtime::PlaybackError),
     /// A free-form failure message.
     #[error("{0}")]
     Message(String),
@@ -13,6 +16,9 @@ pub enum EditorError {
     /// The scene graph rejected a node lookup or edit.
     #[error(transparent)]
     SceneGraph(#[from] voxy_scene::SceneGraphError),
+    /// A scene document or authoring history checkpoint failed validation.
+    #[error(transparent)]
+    Document(#[from] voxy_scene::DocumentError),
     /// A gameplay runtime call failed.
     #[error(transparent)]
     Gameplay(#[from] voxy_gameplay::GameplayError),
@@ -82,6 +88,9 @@ pub enum EditorError {
     /// An image asset could not be decoded.
     #[error(transparent)]
     ImageAsset(#[from] voxy_render::ImageAssetError),
+    /// Decal or particle geometry could not be built.
+    #[error(transparent)]
+    Presentation(#[from] voxy_presentation::PresentationError),
     /// The scene camera was invalid.
     #[error(transparent)]
     Camera(#[from] voxy_render::InvalidSceneCamera),

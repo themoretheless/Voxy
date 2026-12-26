@@ -1,0 +1,1007 @@
+{
+  "passed": false,
+  "host": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "editor_sha256": "b44c0a52c187cc0f19b1fa4277a59e17284f99fb556891c2271d5244a7a1e31e",
+  "player_sha256": "890b2959eddfd60923bea3aba3f6e9c7a222342e6b0ff1449ba85724f89cd1a7",
+  "capture": true,
+  "window": true,
+  "benchmark": true,
+  "gpu_timing": true,
+  "projects": {
+    "sky-relay": {
+      "passed": true,
+      "calls": [
+        {
+          "label": "create-template",
+          "code": 0
+        },
+        {
+          "label": "refuse-overwrite",
+          "code": 1
+        },
+        {
+          "label": "validate",
+          "code": 0
+        },
+        {
+          "label": "build",
+          "code": 0
+        },
+        {
+          "label": "rebuild",
+          "code": 0
+        },
+        {
+          "label": "editor-project",
+          "code": 0
+        },
+        {
+          "label": "player-project",
+          "code": 0
+        },
+        {
+          "label": "checkpoint",
+          "code": 0
+        },
+        {
+          "label": "quick-save",
+          "code": 0
+        },
+        {
+          "label": "import-named",
+          "code": 0
+        },
+        {
+          "label": "reject-named",
+          "code": 1
+        },
+        {
+          "label": "play-checkpoint",
+          "code": 0
+        },
+        {
+          "label": "play-resume",
+          "code": 0
+        },
+        {
+          "label": "import-slot",
+          "code": 0
+        },
+        {
+          "label": "reject-overwrite-archive",
+          "code": 1
+        },
+        {
+          "label": "capture-project",
+          "code": 0
+        },
+        {
+          "label": "window-play",
+          "code": 0
+        },
+        {
+          "label": "export-slot",
+          "code": 0
+        },
+        {
+          "label": "export-named",
+          "code": 0
+        },
+        {
+          "label": "reject-named-player",
+          "code": 1
+        },
+        {
+          "label": "reject-truncated-archive",
+          "code": 1
+        },
+        {
+          "label": "editor-package",
+          "code": 0
+        },
+        {
+          "label": "player-package",
+          "code": 0
+        },
+        {
+          "label": "resume",
+          "code": 0
+        },
+        {
+          "label": "copied-player",
+          "code": 0
+        },
+        {
+          "label": "copied-editor",
+          "code": 0
+        },
+        {
+          "label": "named-player",
+          "code": 0
+        },
+        {
+          "label": "player-from-play",
+          "code": 0
+        },
+        {
+          "label": "package-from-player",
+          "code": 0
+        },
+        {
+          "label": "window-resume",
+          "code": 0
+        },
+        {
+          "label": "corrupt-slot",
+          "code": 1
+        },
+        {
+          "label": "corrupt-play-slot",
+          "code": 1
+        },
+        {
+          "label": "refuse-overwrite-slot",
+          "code": 1
+        },
+        {
+          "label": "corrupt-package",
+          "code": 1
+        },
+        {
+          "label": "reject-damaged-export",
+          "code": 1
+        },
+        {
+          "label": "export",
+          "code": 0
+        },
+        {
+          "label": "reject-overwrite",
+          "code": 1
+        },
+        {
+          "label": "signature",
+          "code": 0
+        },
+        {
+          "label": "portable",
+          "code": 0
+        },
+        {
+          "label": "capture-package",
+          "code": 0
+        },
+        {
+          "label": "window",
+          "code": 0
+        },
+        {
+          "label": "capture-final",
+          "code": 0
+        },
+        {
+          "label": "benchmark",
+          "code": 0
+        }
+      ],
+      "package_sha256": "a8881fcf34a65c89a461ebe6766841178bd49ac3387f00e1e29e19bb006cfafc",
+      "play_png_sha256": "c89053d7ec6bf2fa33acbd7cf7b4e9e7319c7cf3fd70f15e802dd0fa76424199",
+      "play": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu",
+        "world_samples": 4,
+        "viewport": [
+          960,
+          540
+        ],
+        "visible_states": 223,
+        "presented": 239,
+        "editor_play": true,
+        "authoring_restored": true
+      },
+      "sources": {
+        "victory.scene.json": "ae2c1076dddff6c432d31d2a5f4e91602047dd7e372ddec6706709bd4302f253",
+        "LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "project.voxy": "8c9b39ad3be90c83f7d89cf780b39fff3125ec0c69ac4fcc57456a2e1b27a749",
+        "main.scene.json": "0a10bf32eea90ef4a597c8ae7a79ceaeae69a6ebdc1c1acc8da7789bec48d0ef",
+        "README.md": "eede521da8b079886a35c3c4a9c52d8393b12f93a39b1f67a531b3c722aee064",
+        "assets.json": "5a17e662f1aac0b5e321ed3424b68bfc2028de3d25037fba3bd808f78a7c02f6",
+        "prefabs/obstacle.prefab": "861173136b01487bc03fc750d6ae46b7348e36e7a6039c2aab24237a934c7ffc",
+        "models/platform.obj": "8a91537822d8399293a50b149051dfa06ce5f1f35b5e9f51de134915a09a23a2",
+        "models/beacon.obj": "f7b2aab891ae7f7ac4aabf387b871f7f493af47421c861d9f1a3319b05a7ed12",
+        "models/runner-pad.glb": "ba0da03ce4c14c8b454b713c7b2b007d3fa2f9adf688f9e5ccface96af030421",
+        "models/hero.obj": "d9080f2918d4c1e1f1c7440fede7e08853b44c0b42fd5707a3e706858249a7c3",
+        "models/scout.glb": "0d77f57c7a776aed28dbcf923297fb755df76fa81514a51a64fa224e98e4fbbe",
+        "models/prism.glb": "f208e8ea5825004bccb18023ca8bf7d6b4b46ea0d87455a28e7109b738fdf57b",
+        "models/relay-post.glb": "ef5e99b72acff8fe8294a6cf9f749bf0c3265ad20f38cc5a74a9ff7dfa0f2a73",
+        "models/runner.glb": "cad298dbffbed40b6ef80d5556a6025e4c02cf48a4a77a3523f86df7d069fd50",
+        "models/pillar.obj": "c921bd1ff8e1d62396fcb56812d0e6bcaa73f3d704557bf3548774b7a4db392c",
+        "models/hurdle.glb": "28dc3cb68e8ee1a08bcdb4c8ed3a8392903e96e6888a25586e65e1a5dab06cda",
+        "models/skyport.glb": "c85eb6eb2239d5e9e8014b5beb5863f392290556aa288f5f16165001bb3f26cb",
+        "models/relay.glb": "ad463d82d01554abca5efa1882269e58b668793671e7617ce8436311f31278f3",
+        "models/circuit.glb": "ec5ad5031eb51c0923e2c8e54c1a7a6b540b34d1d0125fea0d97bd95864e2d28",
+        "models/shuttle.glb": "272b84d6b7cf18d555821aefc27b19df7f929a406d9d04a5fadc9365a6d4905a",
+        "models/floor.obj": "2775d889fb66fdfb1d3a78eab4cc30e72d15c85de8e3820b3c36da2f81adce1e",
+        "audio/pulse.wav": "011c8e149cf5b2d14a8b519bcab8c4a5e24b4ba7e909ac89ab9f176bc588e28f",
+        "fonts/axis.ttf": "29380ff8d55637b2234f156d4cf3e68838a85099524d7f8f36922e2e4b5df61d"
+      },
+      "editor_archive": {
+        "bytes": 46220456,
+        "slot_sha256": "5b3e803ac8f81766638338bd5c589e7d478a92d30b8ead15a760478fe66c9293"
+      },
+      "quick_save": {
+        "bytes": 88033,
+        "payload_sha256": "5b3e803ac8f81766638338bd5c589e7d478a92d30b8ead15a760478fe66c9293",
+        "resumed_sha256": "e25d9f258c2fc8b24f47217a4b0801b0eeb003f4c0ec8a47d4e411202e367846"
+      },
+      "portable_checkpoint": {
+        "sha256": "5b3e803ac8f81766638338bd5c589e7d478a92d30b8ead15a760478fe66c9293",
+        "tick": 18,
+        "resumed_samples": 15,
+        "visible_states": 205,
+        "window_png_sha256": "c89053d7ec6bf2fa33acbd7cf7b4e9e7319c7cf3fd70f15e802dd0fa76424199"
+      },
+      "relocated_game": {
+        "executable": "Contents/MacOS/voxy_player",
+        "licenses_sha256": {},
+        "player_sha256": "938c1ae5204fbd7e3e62d75d0861af18dae99b5d9f99f9d5d50a3a9d1fcbb560"
+      },
+      "slot_sha256": "e25d9f258c2fc8b24f47217a4b0801b0eeb003f4c0ec8a47d4e411202e367846",
+      "ticks": 222,
+      "observations": 17,
+      "transitions": 3,
+      "resume_step": 18,
+      "source_free": true,
+      "png_sha256": "e3028c040acf8c539d215da9d40cbfb0daf1682883773e0dc7676d856ea7105a",
+      "window_png_sha256": "c89053d7ec6bf2fa33acbd7cf7b4e9e7319c7cf3fd70f15e802dd0fa76424199",
+      "play_window_identical": true,
+      "final_png_sha256": "c89053d7ec6bf2fa33acbd7cf7b4e9e7319c7cf3fd70f15e802dd0fa76424199",
+      "submissions_per_second": 120.0034620998814,
+      "submission_budget_met": false,
+      "gpu_scene_ms": {
+        "max": 3.850375,
+        "mean": 2.4565570400000003,
+        "p50": 2.536334,
+        "p95": 3.760459,
+        "p99": 3.783125
+      },
+      "gpu_budget_met": true,
+      "display": {
+        "source": "MTLDrawable.presentedTime",
+        "budget_met": false,
+        "missing": 0,
+        "skipped": 0,
+        "anchor_visible": true,
+        "visible": 300,
+        "non_increasing": 0,
+        "interval_ms": {
+          "max": 8.33345833234489,
+          "mean": 8.33328194450587,
+          "p50": 8.333291625604033,
+          "p95": 8.333333360496908,
+          "p99": 8.333374978974462
+        },
+        "frames_per_second": 120.00074000367881
+      },
+      "display_budget_met": false,
+      "window": {
+        "adapter": "Apple M4 Max",
+        "device_type": "IntegratedGpu",
+        "backend": "Metal",
+        "world_samples": 4,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "samples": 300,
+        "present_mode": "Immediate",
+        "interval_ms": {
+          "max": 9.009459,
+          "mean": 8.33309291666668,
+          "p50": 8.329791,
+          "p95": 8.86,
+          "p99": 8.939709
+        },
+        "surface_retries": 1,
+        "measured_retries": 0,
+        "cpu_prepare_ms": {
+          "max": 3.105667,
+          "mean": 0.13414762666666682,
+          "p50": 0.10087499999999999,
+          "p95": 0.113125,
+          "p99": 0.865041
+        },
+        "cpu_update_ms": {
+          "max": 4.043208000000001,
+          "mean": 0.17344295333333332,
+          "p50": 0.143625,
+          "p95": 0.153709,
+          "p99": 0.158583
+        },
+        "cpu_submit_ms": {
+          "max": 8.774084,
+          "mean": 7.943846233333331,
+          "p50": 8.002959,
+          "p95": 8.582917,
+          "p99": 8.687999999999999
+        },
+        "surface_acquire_ms": {
+          "max": 8.462833,
+          "mean": 7.71305474,
+          "p50": 7.775958999999999,
+          "p95": 8.349917,
+          "p99": 8.445625
+        },
+        "cpu_submit_excluding_acquire_ms": {
+          "max": 0.4264170000000007,
+          "mean": 0.23079149333333343,
+          "p50": 0.2305830000000002,
+          "p95": 0.2598330000000004,
+          "p99": 0.323499
+        }
+      }
+    },
+    "river-run": {
+      "passed": true,
+      "calls": [
+        {
+          "label": "create-template",
+          "code": 0
+        },
+        {
+          "label": "refuse-overwrite",
+          "code": 1
+        },
+        {
+          "label": "validate",
+          "code": 0
+        },
+        {
+          "label": "build",
+          "code": 0
+        },
+        {
+          "label": "rebuild",
+          "code": 0
+        },
+        {
+          "label": "editor-project",
+          "code": 0
+        },
+        {
+          "label": "player-project",
+          "code": 0
+        },
+        {
+          "label": "checkpoint",
+          "code": 0
+        },
+        {
+          "label": "quick-save",
+          "code": 0
+        },
+        {
+          "label": "import-named",
+          "code": 0
+        },
+        {
+          "label": "reject-named",
+          "code": 1
+        },
+        {
+          "label": "play-checkpoint",
+          "code": 0
+        },
+        {
+          "label": "play-resume",
+          "code": 0
+        },
+        {
+          "label": "import-slot",
+          "code": 0
+        },
+        {
+          "label": "reject-overwrite-archive",
+          "code": 1
+        },
+        {
+          "label": "capture-project",
+          "code": 0
+        },
+        {
+          "label": "window-play",
+          "code": 0
+        },
+        {
+          "label": "export-slot",
+          "code": 0
+        },
+        {
+          "label": "export-named",
+          "code": 0
+        },
+        {
+          "label": "reject-named-player",
+          "code": 1
+        },
+        {
+          "label": "reject-truncated-archive",
+          "code": 1
+        },
+        {
+          "label": "editor-package",
+          "code": 0
+        },
+        {
+          "label": "player-package",
+          "code": 0
+        },
+        {
+          "label": "resume",
+          "code": 0
+        },
+        {
+          "label": "copied-player",
+          "code": 0
+        },
+        {
+          "label": "copied-editor",
+          "code": 0
+        },
+        {
+          "label": "named-player",
+          "code": 0
+        },
+        {
+          "label": "player-from-play",
+          "code": 0
+        },
+        {
+          "label": "package-from-player",
+          "code": 0
+        },
+        {
+          "label": "window-resume",
+          "code": 0
+        },
+        {
+          "label": "corrupt-slot",
+          "code": 1
+        },
+        {
+          "label": "corrupt-play-slot",
+          "code": 1
+        },
+        {
+          "label": "refuse-overwrite-slot",
+          "code": 1
+        },
+        {
+          "label": "corrupt-package",
+          "code": 1
+        },
+        {
+          "label": "reject-damaged-export",
+          "code": 1
+        },
+        {
+          "label": "export",
+          "code": 0
+        },
+        {
+          "label": "reject-overwrite",
+          "code": 1
+        },
+        {
+          "label": "signature",
+          "code": 0
+        },
+        {
+          "label": "portable",
+          "code": 0
+        },
+        {
+          "label": "capture-package",
+          "code": 0
+        },
+        {
+          "label": "window",
+          "code": 0
+        },
+        {
+          "label": "capture-final",
+          "code": 0
+        },
+        {
+          "label": "benchmark",
+          "code": 0
+        }
+      ],
+      "package_sha256": "f928a089589dde4b8570df0fb01a6b6737abaadfb075f2f1e21b426404525d34",
+      "play_png_sha256": "2aeee86c367c50d280521a2166bf879358a81847339a3d936ca3757e50ef970a",
+      "play": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu",
+        "world_samples": 4,
+        "viewport": [
+          960,
+          540
+        ],
+        "visible_states": 174,
+        "presented": 184,
+        "editor_play": true,
+        "authoring_restored": true
+      },
+      "sources": {
+        "LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "project.voxy": "39773778c51ba66fb0fb06dfb37d8f41ad85442d84b121c2591e76ca96c0ec6b",
+        "main.scene.json": "13a36e21b42e09e991c3e65e1f58a7d78bf9646d6896bb7c75567e051277446c",
+        "aftermath.scene.json": "b4d4139fa7a9605e83c653a725ee6d413f0fe29f9bbce79c7b8131db085c756c",
+        "README.md": "8a0b36bb268fbbdb13ff7e049c18a3deb47e8d28a4a30493394d6c30d9daf020",
+        "assets.json": "7acbe1765386e46b20849a721aee6ecf7bbb57c8e1a94f22a3b9bb118c8994f3",
+        "prefabs/voxel_column.prefab": "e478860b10e488ad260357dc21b398f5d7c1c033932910e8f3954d6cdb91cafb",
+        "models/finish.glb": "52aef004c444279b707ead5dd36b2d049609c5529e6a7ec171eea2b3752ef2ce",
+        "models/charge.obj": "597cce5e84cc2999a2bbc0846cd27f35c69d943213e082508dfb48c5065803d1",
+        "models/planks.glb": "ae5c3d93d5c7148ba47f2913be0a6862d8f27e5e21b689fc821f406a1927c778",
+        "models/valley.glb": "6c8ddc68ae2c89fb8fc964256923136a50508e700807dd939a7a2f7809d6d68a",
+        "models/keeper.glb": "80d67b818bbb2890382ec1ff9b477e61a9bbc6d6ae6073d539ed57384a2be5c1",
+        "models/sandstone.glb": "6816b5ce1352f53db5ae5302211f1df3d476c9d74bf55f3eb96efc3fb3343b39",
+        "models/keeper-pad.glb": "73a6e686c5238051a18ae0e96b8c651a50f3cac52324f0fb785613b68e16ff08",
+        "models/sapper.obj": "6299df5bfb7a7a897939e9d44804e74b8687e96a68de721c5f77e1c3b8c4fb65",
+        "models/slab.obj": "e2c65d552f09a3eac575fa5c4a432fc714c378cb7fee13d5e9aba63bba747625",
+        "models/voxel_block.obj": "ee850d15ca20203e67df532dbf3cb8828d3f6643b85e69132d78b0d312380f81",
+        "models/parcel.glb": "07964afc8865a721f18881eef8c87598746fed86da9a31673371a4ebcb38c55d",
+        "audio/rumble.wav": "66d27eeb9d327175489b9696c0d111e0d6c198c6a839c1ff5b9b7154b386a4f6",
+        "fonts/axis.ttf": "29380ff8d55637b2234f156d4cf3e68838a85099524d7f8f36922e2e4b5df61d"
+      },
+      "editor_archive": {
+        "bytes": 35090536,
+        "slot_sha256": "cbd8919b6d3c58adbfffce86194a5a6636250c5b7de3e746848bfac34c57639f"
+      },
+      "quick_save": {
+        "bytes": 118169,
+        "payload_sha256": "cbd8919b6d3c58adbfffce86194a5a6636250c5b7de3e746848bfac34c57639f",
+        "resumed_sha256": "462bea11526fe0268dbebd791326de1689fd86088231096da14319f21b4eb0cb"
+      },
+      "portable_checkpoint": {
+        "sha256": "cbd8919b6d3c58adbfffce86194a5a6636250c5b7de3e746848bfac34c57639f",
+        "tick": 74,
+        "resumed_samples": 12,
+        "visible_states": 100,
+        "window_png_sha256": "2aeee86c367c50d280521a2166bf879358a81847339a3d936ca3757e50ef970a"
+      },
+      "relocated_game": {
+        "executable": "Contents/MacOS/voxy_player",
+        "licenses_sha256": {},
+        "player_sha256": "d189901104951ce5b2ecbc53a785176b3503ffbb170036c4c560d6c4e73ef9f4"
+      },
+      "slot_sha256": "462bea11526fe0268dbebd791326de1689fd86088231096da14319f21b4eb0cb",
+      "ticks": 173,
+      "observations": 19,
+      "transitions": 3,
+      "resume_step": 74,
+      "source_free": true,
+      "png_sha256": "46695794c99e250e349691befb23f44191d9e852f13192f0cbad73a6166c51eb",
+      "window_png_sha256": "2aeee86c367c50d280521a2166bf879358a81847339a3d936ca3757e50ef970a",
+      "play_window_identical": true,
+      "final_png_sha256": "2aeee86c367c50d280521a2166bf879358a81847339a3d936ca3757e50ef970a",
+      "submissions_per_second": 120.00150001875035,
+      "submission_budget_met": false,
+      "gpu_scene_ms": {
+        "max": 11.134875,
+        "mean": 3.4335019333333334,
+        "p50": 4.07125,
+        "p95": 6.887458,
+        "p99": 7.754042
+      },
+      "gpu_budget_met": true,
+      "display": {
+        "source": "MTLDrawable.presentedTime",
+        "budget_met": false,
+        "missing": 0,
+        "skipped": 0,
+        "anchor_visible": true,
+        "visible": 300,
+        "non_increasing": 0,
+        "interval_ms": {
+          "max": 8.333416655659676,
+          "mean": 8.33328208323413,
+          "p50": 8.333291683811694,
+          "p95": 8.333333360496908,
+          "p99": 8.333375037182122
+        },
+        "frames_per_second": 120.00073800596728
+      },
+      "display_budget_met": false,
+      "window": {
+        "adapter": "Apple M4 Max",
+        "device_type": "IntegratedGpu",
+        "backend": "Metal",
+        "world_samples": 4,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "samples": 300,
+        "present_mode": "Immediate",
+        "interval_ms": {
+          "max": 10.937042,
+          "mean": 8.333229166666658,
+          "p50": 8.332,
+          "p95": 8.790167,
+          "p99": 8.902708
+        },
+        "surface_retries": 1,
+        "measured_retries": 0,
+        "cpu_prepare_ms": {
+          "max": 7.0251660000000005,
+          "mean": 0.2288326333333333,
+          "p50": 0.174375,
+          "p95": 0.23879199999999998,
+          "p99": 1.305458
+        },
+        "cpu_update_ms": {
+          "max": 3.48225,
+          "mean": 0.40595667999999985,
+          "p50": 0.425041,
+          "p95": 0.461625,
+          "p99": 0.617541
+        },
+        "cpu_submit_ms": {
+          "max": 8.500708,
+          "mean": 7.615054186666671,
+          "p50": 7.691333,
+          "p95": 8.133834,
+          "p99": 8.24975
+        },
+        "surface_acquire_ms": {
+          "max": 8.016041999999999,
+          "mean": 7.153713050000004,
+          "p50": 7.216374999999999,
+          "p95": 7.706417,
+          "p99": 7.913999999999999
+        },
+        "cpu_submit_excluding_acquire_ms": {
+          "max": 0.8627909999999996,
+          "mean": 0.4613411366666665,
+          "p50": 0.4632920000000009,
+          "p95": 0.5346249999999992,
+          "p99": 0.700583
+        }
+      }
+    },
+    "atelier": {
+      "passed": true,
+      "calls": [
+        {
+          "label": "create-template",
+          "code": 0
+        },
+        {
+          "label": "refuse-overwrite",
+          "code": 1
+        },
+        {
+          "label": "validate",
+          "code": 0
+        },
+        {
+          "label": "build",
+          "code": 0
+        },
+        {
+          "label": "rebuild",
+          "code": 0
+        },
+        {
+          "label": "editor-project",
+          "code": 0
+        },
+        {
+          "label": "player-project",
+          "code": 0
+        },
+        {
+          "label": "checkpoint",
+          "code": 0
+        },
+        {
+          "label": "quick-save",
+          "code": 0
+        },
+        {
+          "label": "import-named",
+          "code": 0
+        },
+        {
+          "label": "reject-named",
+          "code": 1
+        },
+        {
+          "label": "play-checkpoint",
+          "code": 0
+        },
+        {
+          "label": "play-resume",
+          "code": 0
+        },
+        {
+          "label": "import-slot",
+          "code": 0
+        },
+        {
+          "label": "reject-overwrite-archive",
+          "code": 1
+        },
+        {
+          "label": "capture-project",
+          "code": 0
+        },
+        {
+          "label": "window-play",
+          "code": 0
+        },
+        {
+          "label": "export-slot",
+          "code": 0
+        },
+        {
+          "label": "export-named",
+          "code": 0
+        },
+        {
+          "label": "reject-named-player",
+          "code": 1
+        },
+        {
+          "label": "reject-truncated-archive",
+          "code": 1
+        },
+        {
+          "label": "editor-package",
+          "code": 0
+        },
+        {
+          "label": "player-package",
+          "code": 0
+        },
+        {
+          "label": "resume",
+          "code": 0
+        },
+        {
+          "label": "copied-player",
+          "code": 0
+        },
+        {
+          "label": "copied-editor",
+          "code": 0
+        },
+        {
+          "label": "named-player",
+          "code": 0
+        },
+        {
+          "label": "player-from-play",
+          "code": 0
+        },
+        {
+          "label": "package-from-player",
+          "code": 0
+        },
+        {
+          "label": "window-resume",
+          "code": 0
+        },
+        {
+          "label": "corrupt-slot",
+          "code": 1
+        },
+        {
+          "label": "corrupt-play-slot",
+          "code": 1
+        },
+        {
+          "label": "refuse-overwrite-slot",
+          "code": 1
+        },
+        {
+          "label": "corrupt-package",
+          "code": 1
+        },
+        {
+          "label": "reject-damaged-export",
+          "code": 1
+        },
+        {
+          "label": "export",
+          "code": 0
+        },
+        {
+          "label": "reject-overwrite",
+          "code": 1
+        },
+        {
+          "label": "signature",
+          "code": 0
+        },
+        {
+          "label": "portable",
+          "code": 0
+        },
+        {
+          "label": "capture-package",
+          "code": 0
+        },
+        {
+          "label": "window",
+          "code": 0
+        },
+        {
+          "label": "capture-final",
+          "code": 0
+        },
+        {
+          "label": "benchmark",
+          "code": 0
+        }
+      ],
+      "package_sha256": "c5fc6c6c6543b44bd80f61604be9046fdac4a3494d34cf0a714f7dd0c2f506e8",
+      "play_png_sha256": "254bbad307de29057deae2d8ea48bd205d646ced10dced92643ce320bce93db2",
+      "play": {
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu",
+        "world_samples": 4,
+        "viewport": [
+          960,
+          540
+        ],
+        "visible_states": 112,
+        "presented": 128,
+        "editor_play": true,
+        "authoring_restored": true
+      },
+      "sources": {
+        "LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "project.voxy": "f4e45229eb177d17d7aaba747c21dc22f771e77c4d5ce11588c2131f604130b1",
+        "main.scene.json": "43e254c7cc15f5c2b132628e901ebf2bea9502757fff4a59df8a017dbcb7b241",
+        "README.md": "cc371c3619d3f705e39a936d894623de971a2e4917d4dbf80b95def33300efdd",
+        "closeup.scene.json": "e4cf86d855f83c07e693e43fb382cc39f370347d9d4e8e04bf8f902332c66c5e",
+        "assets.json": "c7d58ce782f2413e81e1b1b2814fbfdf314f982213210101e1c743792116bbd8",
+        "models/studio_floor.obj": "7697a491fde2030908794a58354dd1142e2e4c57b999248dd4a81e035f1ea0d2",
+        "models/pedestal.obj": "f699eb4ef6ae535d1ac35ac40f1d3f020458ac68d9b55976ca3146356bcc64e4",
+        "models/sculpture.obj.import.json": "72f65ec4a53ac5f7b3c584fdb9c78a41ea0c8ef31d1726f24d40acef6f1462ad",
+        "models/plinth.glb": "d63b0a2f3ab2eb1d6442f778e05cc17e3a4c3dc0356c74d645c474756ed56fb9",
+        "models/pendant.glb": "bccf4efccd7e1eaa0bdbfe3444017070fa57621ae0b0f731a21bb0a487c2fdbe",
+        "models/trefoil.glb": "83e84701f4cb641bb129af97095d1cd72b7ff119b6d346bcb0b927e48f8bd59d",
+        "models/lamp.obj": "9aaff6ae47d4b45a0a2174e6a41eb3c57b57c4180643dadc19d6693a9f3bf1cd",
+        "models/gallery.glb": "a818f901824c3eff7d8d2f4513367b2a61e7edd3668929742139cca950b119fa",
+        "models/sculpture.obj": "155547e3ae15256b4c0aef05df78e56e70b0920d5bad2330bb7f76250e65ddaa",
+        "audio/chime.wav": "217c6b444a439c9ed766c073e4bc1729bfa646a2b106b66e29178c9b4ae3137d",
+        "fonts/axis.ttf": "29380ff8d55637b2234f156d4cf3e68838a85099524d7f8f36922e2e4b5df61d"
+      },
+      "editor_archive": {
+        "bytes": 33885744,
+        "slot_sha256": "d73c77ec2274676076439aecf515f597db047989e328569fd60240015c36a5c4"
+      },
+      "quick_save": {
+        "bytes": 51101,
+        "payload_sha256": "d73c77ec2274676076439aecf515f597db047989e328569fd60240015c36a5c4",
+        "resumed_sha256": "660d22918abc05e311ba31307fbf00bcac77895cb97a8f360ca981974fba6b00"
+      },
+      "portable_checkpoint": {
+        "sha256": "d73c77ec2274676076439aecf515f597db047989e328569fd60240015c36a5c4",
+        "tick": 73,
+        "resumed_samples": 6,
+        "visible_states": 39,
+        "window_png_sha256": "254bbad307de29057deae2d8ea48bd205d646ced10dced92643ce320bce93db2"
+      },
+      "relocated_game": {
+        "executable": "Contents/MacOS/voxy_player",
+        "licenses_sha256": {},
+        "player_sha256": "6fcdb1b7fc457805555d3309d90a90f2b0b48a275e0f66dc2644352c05e15e5a"
+      },
+      "slot_sha256": "660d22918abc05e311ba31307fbf00bcac77895cb97a8f360ca981974fba6b00",
+      "ticks": 111,
+      "observations": 19,
+      "transitions": 4,
+      "resume_step": 73,
+      "source_free": true,
+      "png_sha256": "01058f736a6e74bc35e1fc78258a41f4cd0e2758dca793c9b8f1e21f1152c743",
+      "window_png_sha256": "254bbad307de29057deae2d8ea48bd205d646ced10dced92643ce320bce93db2",
+      "play_window_identical": true,
+      "final_png_sha256": "254bbad307de29057deae2d8ea48bd205d646ced10dced92643ce320bce93db2",
+      "submissions_per_second": 119.99656411438042,
+      "submission_budget_met": false,
+      "gpu_scene_ms": {
+        "max": 4.451084,
+        "mean": 2.037499316666666,
+        "p50": 1.523417,
+        "p95": 3.458583,
+        "p99": 3.626084
+      },
+      "gpu_budget_met": true,
+      "display": {
+        "source": "MTLDrawable.presentedTime",
+        "budget_met": false,
+        "missing": 0,
+        "skipped": 0,
+        "anchor_visible": true,
+        "visible": 300,
+        "non_increasing": 0,
+        "interval_ms": {
+          "max": 8.33345833234489,
+          "mean": 8.33328194450587,
+          "p50": 8.333291683811694,
+          "p95": 8.333333360496908,
+          "p99": 8.333416713867337
+        },
+        "frames_per_second": 120.00074000367881
+      },
+      "display_budget_met": false,
+      "window": {
+        "adapter": "Apple M4 Max",
+        "device_type": "IntegratedGpu",
+        "backend": "Metal",
+        "world_samples": 4,
+        "viewport": [
+          1920,
+          1080
+        ],
+        "samples": 300,
+        "present_mode": "Immediate",
+        "interval_ms": {
+          "max": 8.948584,
+          "mean": 8.333571943333332,
+          "p50": 8.340458,
+          "p95": 8.879125,
+          "p99": 8.921125
+        },
+        "surface_retries": 1,
+        "measured_retries": 0,
+        "cpu_prepare_ms": {
+          "max": 2.2305829999999998,
+          "mean": 0.10245655000000005,
+          "p50": 0.073792,
+          "p95": 0.08320899999999999,
+          "p99": 0.992625
+        },
+        "cpu_update_ms": {
+          "max": 3.354708,
+          "mean": 0.11503987666666667,
+          "p50": 0.084084,
+          "p95": 0.08925,
+          "p99": 0.09275
+        },
+        "cpu_submit_ms": {
+          "max": 8.700459,
+          "mean": 8.037035296666675,
+          "p50": 8.111958000000001,
+          "p95": 8.640334,
+          "p99": 8.6865
+        },
+        "surface_acquire_ms": {
+          "max": 8.4825,
+          "mean": 7.821736550000001,
+          "p50": 7.898666,
+          "p95": 8.405583,
+          "p99": 8.475167
+        },
+        "cpu_submit_excluding_acquire_ms": {
+          "max": 0.3667910000000001,
+          "mean": 0.21529874666666682,
+          "p50": 0.21258299999999863,
+          "p95": 0.24766700000000075,
+          "p99": 0.32950000000000035
+        }
+      }
+    }
+  },
+  "stable_binaries": true,
+  "submission_budget_met": false,
+  "gpu_budget_met": true,
+  "display_budget_met": false
+}

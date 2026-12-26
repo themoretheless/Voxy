@@ -7,13 +7,11 @@ use voxy_gpu_core::{GravitySolver, compare_with_oracle};
 fn bodies() -> Vec<GravityBody> {
     (0..257_u32)
         .map(|index| {
-            #[allow(clippy::cast_precision_loss)]
             let position = [
                 (index % 17) as f32 * 0.5,
                 (index / 17) as f32 * 0.5,
                 (index % 3) as f32 * 0.25,
             ];
-            #[allow(clippy::cast_precision_loss)]
             let mass = 1.0 + (index % 7) as f32 * 0.25;
             GravityBody {
                 mass,
@@ -25,6 +23,10 @@ fn bodies() -> Vec<GravityBody> {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "Linux adapter checks run via tools/test_linux_gpu.py"
+)]
 fn wgpu_gravity_matches_the_cpu_oracle_through_the_shared_contract() {
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default()))

@@ -62,6 +62,7 @@ pub struct GpuHairLinearSolver {
     resident: Option<ComputeJob>,
     pub joint_contact_qr: bool,
     pub joint_coordinate_batches: bool,
+    joint_five_fallback: bool,
     pub joint_support_compaction: bool,
     #[cfg(test)]
     pub(super) joint_full_refinement_readback: bool,
@@ -265,6 +266,11 @@ impl GpuHairLinearSolver {
     ) -> Result<Self, voxy_render::ComputeError> {
         Self::new_with_extra_division_refinement(device, queue, false).await
     }
+    #[cfg(test)]
+    pub(crate) fn set_five_fallback_for_qualification(&mut self, enabled: bool) {
+        self.joint_five_fallback = enabled;
+    }
+
     /// Coupled full-model backend. Original f64 residual admission still owns
     /// acceptance; refinement reuses the same immutable physical factors.
     pub async fn new_coupled(
@@ -284,6 +290,10 @@ impl GpuHairLinearSolver {
         // Seeds come only from admitted exact rows in the frozen physical
         // owner. They are guesses: dependent or invalid seeds retry cold.
         solver.joint_dual_hints = true;
+        #[cfg(test)]
+        if std::env::var_os("VOXY_HAIR_AUDIT_COLD_ACTIVE_SET").is_some() {
+            solver.joint_dual_hints = false;
+        }
         // A negative dual direction can update the active set before refining
         // an equality problem which will be discarded. It cannot publish a
         // physical solution; original KKT/admission still owns completion.
@@ -364,6 +374,10 @@ impl GpuHairLinearSolver {
         Self::new_with_refinements(device, queue, extra, false).await
     }
     /// Independent precision experiments preserve physical matrices and gates.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub async fn new_with_refinements(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -405,6 +419,7 @@ impl GpuHairLinearSolver {
             joint_expanded_factor_reuses: 0,
             joint_contact_qr: false,
             joint_coordinate_batches: false,
+            joint_five_fallback: std::env::var("VOXY_HAIR_FIVE_FALLBACK").as_deref() == Ok("1"),
             joint_support_compaction: true,
             #[cfg(test)]
             joint_full_refinement_readback: true,
@@ -475,6 +490,10 @@ impl GpuHairLinearSolver {
             last_error: None,
         })
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn solve_checked(
         &mut self,
         systems: &[HairLinearSystem],
@@ -613,7 +632,8 @@ impl GpuHairLinearSolver {
                 self.calls,
             ) {
                 Ok(true) => eprintln!(
-                    "HAIR STRUCTURAL SAME INPUT AUDIT captured={path:?} call={}",
+                    "HAIR STRUCTURAL SAME INPUT AUDIT captured={} call={}",
+                    std::path::Path::new(&path).display(),
                     self.calls
                 ),
                 Ok(false) => {}
@@ -622,6 +642,10 @@ impl GpuHairLinearSolver {
         }
         Ok(corrections)
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn dispatch_input(
         &mut self,
         input: &BandedSolveInput,
@@ -734,7 +758,7 @@ impl GpuHairLinearSolver {
         };
         let submission = self.queue.submit([encoder.finish()]);
         let mut read = dispatch.begin_read();
-        let mut full_read = full_snapshot.map(|snapshot| snapshot.begin_read());
+        let mut full_read = full_snapshot.map(voxy_render::ComputeDispatch::begin_read);
         self.device.poll(wgpu::PollType::Wait {
             submission_index: Some(submission),
             timeout: None,
@@ -745,42 +769,39 @@ impl GpuHairLinearSolver {
         let corrections = match input.decode_compact_checked(&bytes, 1e-8) {
             Ok(corrections) => corrections,
             Err(error) => {
-                if let Some(path) = std::env::var_os("VOXY_HAIR_BANDED_DECODE_FAILURE_EXPORT") {
-                    if let Ok(file) = std::fs::OpenOptions::new()
+                if let Some(path) = std::env::var_os("VOXY_HAIR_BANDED_DECODE_FAILURE_EXPORT")
+                    && let Ok(file) = std::fs::OpenOptions::new()
                         .write(true)
                         .create_new(true)
                         .open(path)
-                    {
-                        let words = |bytes: &[u8]| {
-                            bytes
-                                .chunks_exact(4)
-                                .map(|w| u32::from_ne_bytes(w.try_into().unwrap()))
+                {
+                    let words = |bytes: &[u8]| {
+                        bytes
+                            .chunks_exact(4)
+                            .map(|w| u32::from_ne_bytes(w.try_into().unwrap()))
+                            .collect::<Vec<_>>()
+                    };
+                    let input_words = words(input.bytes());
+                    let scales: Vec<_> = (0..input_words[0] as usize)
+                        .map(|i| {
+                            input
+                                .packed_reference(i)
+                                .unwrap()
+                                .scales
+                                .iter()
+                                .map(|x| x.to_bits())
                                 .collect::<Vec<_>>()
-                        };
-                        let input_words = words(input.bytes());
-                        let scales: Vec<_> = (0..input_words[0] as usize)
-                            .map(|i| {
-                                input
-                                    .packed_reference(i)
-                                    .unwrap()
-                                    .scales
-                                    .iter()
-                                    .map(|x| x.to_bits())
-                                    .collect::<Vec<_>>()
-                            })
-                            .collect();
-                        let report = serde_json::json!({"schema":"voxy-banded-decode-failure-v1","error":error.to_string(),
+                        })
+                        .collect();
+                    let report = serde_json::json!({"schema":"voxy-banded-decode-failure-v1","error":error.to_string(),
                             "tolerance":1e-8,"input_words":input_words,"compact_output_words":words(&bytes),"scales_bits":scales,
                             "scope":"exact rejected normalized GPU solve; not an admitted physical correction"});
-                        let mut out = std::io::BufWriter::new(file);
-                        if let Err(error) =
-                            serde_json::to_writer(&mut out, &report).and_then(|_| {
-                                use std::io::Write;
-                                out.flush().map_err(serde_json::Error::io)
-                            })
-                        {
-                            eprintln!("HAIR BANDED DECODE FAILURE EXPORT ERROR {error}");
-                        }
+                    let mut out = std::io::BufWriter::new(file);
+                    if let Err(error) = serde_json::to_writer(&mut out, &report).and_then(|()| {
+                        use std::io::Write;
+                        out.flush().map_err(serde_json::Error::io)
+                    }) {
+                        eprintln!("HAIR BANDED DECODE FAILURE EXPORT ERROR {error}");
                     }
                 }
                 return Err(error.into());
@@ -802,6 +823,10 @@ impl GpuHairLinearSolver {
         }
         Ok(corrections)
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn solve_responses_checked(
         &mut self,
         requests: &[HairResponseSystem],
@@ -839,8 +864,7 @@ impl GpuHairLinearSolver {
                                 requests[i]
                                     .loads
                                     .get(wave)
-                                    .map(Vec::as_slice)
-                                    .unwrap_or(&requests[i].system.rhs)
+                                    .map_or(requests[i].system.rhs.as_slice(), Vec::as_slice)
                             })
                             .collect()
                     })
@@ -912,8 +936,7 @@ impl GpuHairLinearSolver {
                         requests[i]
                             .loads
                             .get(wave)
-                            .map(Vec::as_slice)
-                            .unwrap_or(&requests[i].system.rhs)
+                            .map_or(requests[i].system.rhs.as_slice(), Vec::as_slice)
                     })
                     .collect();
                 let rows: Vec<_> = indices
@@ -977,50 +1000,105 @@ impl HairLinearSolver for GpuHairLinearSolver {
         self.joint_contact_qr
     }
     fn joint_contact_coordinate_batches_enabled(&self) -> bool {
-        self.joint_contact_qr && (self.joint_coordinate_batches || self.joint_contact_expanded_enabled())
+        self.joint_contact_qr
+            && (self.joint_coordinate_batches || self.joint_contact_expanded_enabled())
     }
     fn joint_contact_expanded_enabled(&self) -> bool {
-        self.joint_contact_qr && (std::env::var("VOXY_HAIR_EXPANDED_CONTACT").as_deref()==Ok("1") || std::env::var("VOXY_HAIR_FIVE_CONTACT").as_deref()==Ok("1"))
+        self.joint_contact_qr
+            && (std::env::var("VOXY_HAIR_EXPANDED_CONTACT").as_deref() == Ok("1")
+                || std::env::var("VOXY_HAIR_FIVE_CONTACT").as_deref() == Ok("1"))
     }
-    fn solve_joint_expanded_batch(&mut self, requests:&[physics::hair::HairExpandedCoordinateRequest<'_>]) -> Option<Vec<(Vec<physics::hair::HairResponseCoefficient>,Vec<f64>)>> {
-        if std::env::var("VOXY_HAIR_FIVE_CONTACT").as_deref()==Ok("1") {
-            return self.solve_joint_expanded_candidates(requests)?.into_iter().collect();
-        }
-        self.joint_coordinate_calls+=requests.len();
-        match self.solve_joint_expanded_checked(requests) {
-            Ok(result)=> {self.last_error=None;Some(result)},
-            Err(error)=> {self.last_error=Some(error.to_string());None}
-        }
+    fn joint_contact_expanded_fallback_enabled(&self) -> bool {
+        self.joint_contact_qr && self.joint_five_fallback
     }
-    fn solve_joint_expanded_candidates(&mut self, requests: &[physics::hair::HairExpandedCoordinateRequest<'_>]) -> Option<Vec<Option<(Vec<physics::hair::HairResponseCoefficient>, Vec<f64>)>>> {
+
+    fn solve_joint_expanded_batch(
+        &mut self,
+        requests: &[physics::hair::HairExpandedCoordinateRequest<'_>],
+    ) -> Option<Vec<(Vec<physics::hair::HairResponseCoefficient>, Vec<f64>)>> {
+        if std::env::var("VOXY_HAIR_FIVE_CONTACT").as_deref() == Ok("1") {
+            return self
+                .solve_joint_expanded_candidates(requests)?
+                .into_iter()
+                .collect();
+        }
         self.joint_coordinate_calls += requests.len();
-        if std::env::var("VOXY_HAIR_FIVE_CONTACT").as_deref()==Ok("1") {
+        match self.solve_joint_expanded_checked(requests) {
+            Ok(result) => {
+                self.last_error = None;
+                Some(result)
+            }
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                None
+            }
+        }
+    }
+    fn solve_joint_expanded_candidates(
+        &mut self,
+        requests: &[physics::hair::HairExpandedCoordinateRequest<'_>],
+    ) -> Option<Vec<Option<(Vec<physics::hair::HairResponseCoefficient>, Vec<f64>)>>> {
+        self.joint_coordinate_calls += requests.len();
+        if std::env::var("VOXY_HAIR_FIVE_CONTACT").as_deref() == Ok("1")
+            || self.joint_contact_expanded_fallback_enabled()
+        {
             if self.joint_five_programs.is_none() {
                 match pollster::block_on(five::FivePrograms::new(&self.device)) {
-                    Ok(programs)=>self.joint_five_programs=Some(programs),
-                    Err(error)=>{self.last_error=Some(error.to_string());return Some(requests.iter().map(|_|None).collect());}
+                    Ok(programs) => self.joint_five_programs = Some(programs),
+                    Err(error) => {
+                        self.last_error = Some(error.to_string());
+                        return Some(requests.iter().map(|_| None).collect());
+                    }
                 }
             }
-            let programs=self.joint_five_programs.as_mut().unwrap();let mut failures=Vec::new();
-            let previous=(programs.qr_submissions,programs.qr_dispatches);
-            let results=requests.iter().enumerate().map(|(i,request)|match programs.solve(&self.device,&self.queue,request){
-                Ok(value)=>Some(value),Err(error)=>{failures.push(format!("five operator {i}: {error}"));None}
-            }).collect();
-            self.joint_equality_submissions+=programs.qr_submissions-previous.0;
-            self.joint_equality_dispatches+=programs.qr_dispatches-previous.1;
-            self.last_error=if failures.is_empty(){None}else{Some(failures.join("; "))};
+            let programs = self.joint_five_programs.as_mut().unwrap();
+            let mut failures = Vec::new();
+            let previous = (programs.qr_submissions, programs.qr_dispatches);
+            let results = requests
+                .iter()
+                .enumerate()
+                .map(
+                    |(i, request)| match programs.solve(&self.device, &self.queue, request) {
+                        Ok(value) => Some(value),
+                        Err(error) => {
+                            failures.push(format!("five operator {i}: {error}"));
+                            None
+                        }
+                    },
+                )
+                .collect();
+            self.joint_equality_submissions += programs.qr_submissions - previous.0;
+            self.joint_equality_dispatches += programs.qr_dispatches - previous.1;
+            self.last_error = if failures.is_empty() {
+                None
+            } else {
+                Some(failures.join("; "))
+            };
             return Some(results);
         }
         let mut failures = Vec::new();
-        let values = joint::isolate_failed_batch(0..requests.len(), &mut |range| {
-            self.solve_joint_expanded_partial_checked(&requests[range])
-        }, &mut failures);
-        let values = values.into_iter().enumerate().map(|(i, value)| match value {
-            Some(Ok(candidate)) => Some(candidate),
-            Some(Err(error)) => { failures.push(format!("operator {i}: {error}")); None },
-            None => None,
-        }).collect();
-        self.last_error = if failures.is_empty() { None } else { Some(failures.join("; ")) };
+        let values = joint::isolate_failed_batch(
+            0..requests.len(),
+            &mut |range| self.solve_joint_expanded_partial_checked(&requests[range]),
+            &mut failures,
+        );
+        let values = values
+            .into_iter()
+            .enumerate()
+            .map(|(i, value)| match value {
+                Some(Ok(candidate)) => Some(candidate),
+                Some(Err(error)) => {
+                    failures.push(format!("operator {i}: {error}"));
+                    None
+                }
+                None => None,
+            })
+            .collect();
+        self.last_error = if failures.is_empty() {
+            None
+        } else {
+            Some(failures.join("; "))
+        };
         Some(values)
     }
 
@@ -1066,6 +1144,22 @@ impl HairLinearSolver for GpuHairLinearSolver {
                 if result.is_some() {
                     self.last_error = None;
                 }
+                result
+            }
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                None
+            }
+        }
+    }
+    fn solve_joint_coordinate_candidates(
+        &mut self,
+        requests: &[physics::hair::HairContactCoordinateRequest<'_>],
+    ) -> Option<Vec<Option<(Vec<f64>, Vec<f64>)>>> {
+        self.joint_coordinate_calls += requests.len();
+        match self.solve_joint_candidates_checked(requests, true) {
+            Ok(result) => {
+                self.last_error = None;
                 result
             }
             Err(error) => {
@@ -1505,6 +1599,10 @@ mod tests {
     }
     #[test]
     #[ignore = "requires a real GPU for ragged compliance batch qualification"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn gpu_shared_response_batches_preserve_mixed_shapes_and_load_order() {
         let instance = voxy_render::GraphicsOptions::default().create_instance();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
@@ -1768,8 +1866,7 @@ mod tests {
         let dt = 1. / 240.;
         let count = std::env::var("VOXY_HAIR_FACTOR_REUSE_SYSTEMS")
             .ok()
-            .map(|v| v.parse::<usize>().unwrap())
-            .unwrap_or(3);
+            .map_or(3, |v| v.parse::<usize>().unwrap());
         assert!((1..=1024).contains(&count));
         let mut systems: Vec<_> = (0..count)
             .map(|rod| {

@@ -38,7 +38,6 @@ impl LiquidDensityNormalInput {
         let topology = crate::LiquidPairTopology::new(particles.len(), pairs)?;
         Self::with_topology(particles, materials, &topology, h, kernel, support, None)
     }
-    #[allow(clippy::too_many_arguments)]
     pub fn new_with_pressure(
         particles: &[LiquidDensityParticle],
         materials: &[u32],
@@ -59,7 +58,6 @@ impl LiquidDensityNormalInput {
             Some(laws),
         )
     }
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn with_topology(
         particles: &[LiquidDensityParticle],
         materials: &[u32],
@@ -293,6 +291,10 @@ mod tests {
     }
     #[test]
     #[ignore = "requires actual GPU; supported density and normal chain"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn gpu_density_normal_chain_preserves_support_and_native_step() {
         use physics::liquid::{
             BoundarySample, Config, Formulation, Liquid, LiquidComputeBackend,

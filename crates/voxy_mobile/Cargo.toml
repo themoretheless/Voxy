@@ -10,10 +10,15 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 voxy_shell = { path = "../voxy_shell" }
-winit = "0.30.13"
+winit.workspace = true
+
+[features]
+game = ["dep:voxy_native_player"]
+game-qa = ["game", "voxy_native_player/mobile-qa"]
 
 [target.'cfg(target_os = "android")'.dependencies]
-winit = { version = "0.30.13", features = ["android-native-activity"] }
+voxy_native_player = { path = "../voxy_native_player", optional = true }
+winit = { workspace = true, features = ["android-native-activity"] }
 
 [lints]
 workspace = true

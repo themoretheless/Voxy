@@ -1,0 +1,109 @@
+{
+  "package": "browser-model-parts.vpak",
+  "status": "browser-model-parts.vpak",
+  "backend": "Gl",
+  "ticks": 11,
+  "cameraTarget": [
+    0,
+    0,
+    0
+  ],
+  "objectIds": [
+    "camera",
+    "container-empty",
+    "hier-left",
+    "hier-right",
+    "hierarchy",
+    "part-direct",
+    "part-raw",
+    "sun",
+    "whole-far",
+    "whole-near"
+  ],
+  "parts": [
+    {
+      "id": "container-empty",
+      "model": "mesh",
+      "node": 4294967295
+    },
+    {
+      "id": "hier-left",
+      "model": "mesh",
+      "node": 1
+    },
+    {
+      "id": "hier-right",
+      "model": "mesh",
+      "node": 2
+    },
+    {
+      "id": "hierarchy",
+      "model": "mesh",
+      "node": 4294967295
+    },
+    {
+      "id": "part-direct",
+      "model": "mesh",
+      "node": 2
+    },
+    {
+      "id": "part-raw",
+      "model": "raw",
+      "node": 1
+    }
+  ],
+  "wholeModels": [
+    {
+      "id": "whole-far",
+      "model": "mesh"
+    },
+    {
+      "id": "whole-near",
+      "model": "mesh"
+    }
+  ],
+  "lod": {
+    "instances": [
+      {
+        "asset": "mesh",
+        "desired": 1,
+        "level_errors_px": [
+          0,
+          0.4929709582964294
+        ],
+        "object": "whole-far",
+        "resident": [
+          true,
+          true
+        ],
+        "selected": 1
+      },
+      {
+        "asset": "mesh",
+        "desired": 0,
+        "level_errors_px": [
+          0,
+          3.600179742660752
+        ],
+        "object": "whole-near",
+        "resident": [
+          true,
+          true
+        ],
+        "selected": 0
+      }
+    ],
+    "policy": {
+      "hysteresis": 0.15,
+      "target_pixels": 1
+    }
+  },
+  "canvas": {
+    "backingWidth": 1272,
+    "backingHeight": 711,
+    "cssWidth": 1272,
+    "cssHeight": 711,
+    "devicePixelRatio": 1
+  },
+  "capture": "capture.png"
+}

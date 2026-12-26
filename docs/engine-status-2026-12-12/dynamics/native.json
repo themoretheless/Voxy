@@ -1,0 +1,49 @@
+{
+  "ticks": 100,
+  "split_tick": 17,
+  "checked_samples": 64,
+  "legacy_samples": 47,
+  "upgraded_slot": "2738b4346c42fe13640acfd632af04b4d5088ce6e5f411cc71520a33ea7d7db6",
+  "final_height": {
+    "box": 0.5,
+    "capsule": 0.75,
+    "sphere": 0.5,
+    "flat": 0.5
+  },
+  "interrupted_slot": "4f69f08786ea8c82dfc8a329715a614a942e7020126bd3c35e6ff87cc46fd06e",
+  "final_slot": "6255c68eeb2c8d6c89f95c6f641f1615aaf0dd43326ee4837d9154c5332ec63a",
+  "package": "cb91d996849f36f9bf86997de6a9162e4a227c719940d0cae758ae77cfac5cda",
+  "final_scene": "744a7fc6fd547739ddd97d14e2cfc6924266034273f0e94f77e9ce5977118a6a",
+  "assembly": {
+    "ticks": 100,
+    "checked_samples": 64,
+    "split_tick": 17,
+    "scaled_package": "88b252ed3c77c08fa87bc6fd1802f66ec292789a64ab7561a9d6a1f478e160a6",
+    "rail_x": -3.0000009536743164,
+    "spring_range": [
+      1.2999999523162842,
+      4.1792521476745605
+    ],
+    "previous_samples": 47,
+    "previous_final_slot": "bb38c0c112842a7bb15d1c248a3b850a3a239f21f623bfd686a2d93e692fe753",
+    "interrupted_slot": "d8b331b9ec8a196f9ea0c3e5e9619ed1a483140212d96e908ae0a9b64cccbca0",
+    "final_slot": "97444eb269e324353d78bc53e5cc877bb0ead0977c3c8cf9c64494613d73ed7b",
+    "package": "b6525a8f0a8fec9be5c86813aa52c97c09051a0b7e649f50a0166addf3eca930",
+    "final_scene": "88cba3b69358b83edb17b41ac661c52e3bffc88cf5c5d84311d28a39f613e344"
+  },
+  "switches": {
+    "package": "652c2772216ca6438c1e55ff7ffa06bbca147022221beeff7bac5d81c1a29db7",
+    "ticks": 100,
+    "samples": 64,
+    "split_tick": 17,
+    "disabled_ticks": [
+      10,
+      25
+    ],
+    "ground_removed": 81,
+    "final_slot": "fcf81653de53a478dea0025cdb4af54fa3b79d34dbcff50fdc5737625cadcd69",
+    "interrupted_slot": "bb4de9c2afa39806c026aba18c8ed619506a9758a7a26d8dade4fdcfc8c31089",
+    "final_scene": "3d5de7b38da9a5d0f3d64782d4bc1e5502115bf667eebdf051a02c90bced70b8",
+    "continued_samples": 47
+  }
+}

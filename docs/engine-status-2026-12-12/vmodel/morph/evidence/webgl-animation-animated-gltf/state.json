@@ -1,0 +1,12 @@
+{
+  "fixture": "animated-gltf.vpak",
+  "ticks": 24,
+  "delta": {
+    "width": 1280,
+    "height": 699,
+    "left": 13865,
+    "right": 0
+  },
+  "recoveredExact": false,
+  "gpuRecovery": false
+}

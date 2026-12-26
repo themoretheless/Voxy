@@ -3,677 +3,61 @@
 #[cfg(test)]
 #[path = "fiber_surface_draw_tests.rs"]
 mod fiber_surface_draw_tests;
+#[cfg(test)]
+#[path = "surface_color_transfer_tests.rs"]
+mod surface_color_transfer_tests;
+#[cfg(test)]
+#[path = "surface_light_transfer_tests.rs"]
+mod surface_light_transfer_tests;
 
 /// Default shader and the resource/vertex ABI for custom scene shaders.
 pub const DEFAULT_SCENE_SHADER: &str = include_str!("scene.wgsl");
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum TextureWrap {
-    #[default]
-    Clamp,
-    Repeat,
-    Mirror,
-}
-impl TextureWrap {
-    fn address_mode(self) -> wgpu::AddressMode {
-        match self {
-            Self::Clamp => wgpu::AddressMode::ClampToEdge,
-            Self::Repeat => wgpu::AddressMode::Repeat,
-            Self::Mirror => wgpu::AddressMode::MirrorRepeat,
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum TextureFilter {
-    #[default]
-    Nearest,
-    Linear,
-}
-impl TextureFilter {
-    fn filter_mode(self) -> wgpu::FilterMode {
-        match self {
-            Self::Nearest => wgpu::FilterMode::Nearest,
-            Self::Linear => wgpu::FilterMode::Linear,
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TextureSampling {
-    pub wrap_u: TextureWrap,
-    pub wrap_v: TextureWrap,
-    pub min_filter: TextureFilter,
-    pub mag_filter: TextureFilter,
-    /// Independent mip-level interpolation; None preserves the legacy min-filter choice.
-    pub mipmap_filter: Option<TextureFilter>,
-    /// Requested anisotropy, 1 (disabled) through 16. Values above 1 require
-    /// linear minification, magnification and mip interpolation. Downlevel backends may use 1.
-    pub anisotropy: u16,
-}
-impl Default for TextureSampling {
-    fn default() -> Self {
-        Self {
-            wrap_u: TextureWrap::default(),
-            wrap_v: TextureWrap::default(),
-            min_filter: TextureFilter::default(),
-            mag_filter: TextureFilter::default(),
-            mipmap_filter: None,
-            anisotropy: 1,
-        }
-    }
-}
-impl TextureSampling {
-    fn descriptor(self) -> wgpu::SamplerDescriptor<'static> {
-        wgpu::SamplerDescriptor {
-            anisotropy_clamp: self.anisotropy,
-            address_mode_u: self.wrap_u.address_mode(),
-            address_mode_v: self.wrap_v.address_mode(),
-            min_filter: self.min_filter.filter_mode(),
-            mag_filter: self.mag_filter.filter_mode(),
-            mipmap_filter: match self.mipmap_filter.unwrap_or(self.min_filter) {
-                TextureFilter::Nearest => wgpu::MipmapFilterMode::Nearest,
-                TextureFilter::Linear => wgpu::MipmapFilterMode::Linear,
-            },
-            ..Default::default()
-        }
-    }
-}
+/// Authored tint and double-sided directional lighting shared across hosts.
+/// The shared 272-byte transform uniform carries authored RGB `light_color`
+/// at offset 256 for this Lambert/default material. PBR/point-light
+/// (`TEXTURED_POINT_LIGHT_SHADER`) and planar reflection shaders share the
+/// transform bind group layout but derive illumination from their own
+/// point-light, IBL or reflection terms, so they ignore `light_color`.
+pub const LAMBERT_SCENE_SHADER: &str = include_str!("scene/material.wgsl");
 
-#[derive(Debug)]
-pub struct SceneShaderError(pub String);
-impl std::fmt::Display for SceneShaderError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-impl std::error::Error for SceneShaderError {}
 use glam::Mat4;
 
+mod draw_transform;
+mod encode;
 mod geometry;
+mod instancing;
+mod lambert;
+#[cfg(test)]
+mod lambert_tests;
+mod opaque_pipeline;
+mod resources;
+mod ribbon;
+pub use ribbon::{SceneRibbonSample, SceneRibbonTransfer};
+mod tubes;
+pub use tubes::SceneTubeView;
+
+pub use draw_transform::DrawTransform;
+#[cfg(test)]
+use encode::validate_view_regions;
+pub use encode::{SceneDraw, SceneView, SceneViewTargets};
 #[doc(hidden)]
 pub use geometry::{NormalCache, smooth_normals};
 pub use geometry::{SceneError, SceneMesh, SceneVertex};
+pub use instancing::{SceneInstanceBatch, SceneInstanceData, SceneInstancedDraw, SceneInstancer};
+pub(crate) use resources::next_geometry_identity;
+pub use resources::{
+    SceneDepthMode, SceneGeometry, SceneShaderError, SceneTexture, SceneTransform, TextureFilter,
+    TextureSampling, TextureWrap,
+};
+use resources::{
+    TRANSFORM_UNIFORM_BYTES, UploadedGeometryBatch, geometry_sizes, managed_scene_indices,
+    scene_memory_error,
+};
 
-fn scene_memory_error(error: crate::ComputeError) -> SceneError {
-    match error {
-        crate::ComputeError::MemoryBudget => SceneError::MemoryBudget,
-        _ => SceneError::InvalidGeometry,
-    }
-}
-fn managed_scene_indices(
-    device: &wgpu::Device,
-    indices: &[u32],
-) -> Result<std::sync::Arc<crate::ComputeStorage>, SceneError> {
-    let [buffer] = crate::ComputeMemoryBudget::for_device(device)
-        .allocate_buffers([voxy_gpu_core::ManagedBufferDescriptor {
-            label: "scene LOD indices",
-            size: indices.len() as u64 * 4,
-            contents: Some(bytemuck::cast_slice(indices)),
-            usage: wgpu::BufferUsages::INDEX,
-        }])
-        .map_err(scene_memory_error)?;
-    Ok(std::sync::Arc::new(buffer))
-}
-/// Depth policy for ordinary geometry, ghost shells and revealed internal layers.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SceneDepthMode {
-    #[default]
-    Opaque,
-    /// Tests world depth without writing it. Supply triangles back to front.
-    Transparent,
-    /// Reveals selected geometry through occluders without modifying world depth.
-    Xray,
-}
-
-#[derive(Debug)]
-pub struct SceneGeometry {
-    device: wgpu::Device,
-    #[doc(hidden)]
-    pub vertices: std::sync::Arc<crate::ComputeStorage>,
-    #[doc(hidden)]
-    pub normals: std::sync::Arc<crate::ComputeStorage>,
-    normal_cache: NormalCache,
-    tangents: Option<std::sync::Arc<crate::ComputeStorage>>,
-    pub material_coordinates: std::sync::Arc<crate::ComputeStorage>,
-    coordinate_cache: Vec<[f32; 3]>,
-    #[doc(hidden)]
-    pub material_parameters: std::sync::Arc<crate::ComputeStorage>,
-    #[doc(hidden)]
-    pub indices: std::sync::Arc<crate::ComputeStorage>,
-    index_count: u32,
-    vertex_capacity: usize,
-    index_capacity: usize,
-    depth_mode: SceneDepthMode,
-    opaque_shader: Option<(
-        u64,
-        wgpu::BindGroupLayout,
-        wgpu::RenderPipeline,
-        wgpu::RenderPipeline,
-    )>,
-    partitioned_indices: bool,
-    partition_cache: Vec<u32>,
-    /// Process-unique identity so shadow consumers can recognise the same allocation.
-    identity: u64,
-    /// Bumped on every GPU write of vertices or indices; part of the shadow key.
-    revision: u64,
-}
-
-static NEXT_GEOMETRY_IDENTITY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-pub(crate) fn next_geometry_identity() -> u64 {
-    NEXT_GEOMETRY_IDENTITY.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-}
-
-/// Additional resource owners publish with their geometry after one admission.
-struct UploadedGeometryBatch {
-    geometries: Vec<SceneGeometry>,
-    additional_buffers: Vec<std::sync::Arc<crate::ComputeStorage>>,
-}
-
-impl SceneGeometry {
-    pub(crate) fn deformation_vertex_capacity(&self) -> usize {
-        self.vertex_capacity
-    }
-    pub(crate) fn deformation_normals(&self) -> &wgpu::Buffer {
-        &self.normals
-    }
-    pub(crate) fn deformation_tangents(&self) -> Option<&wgpu::Buffer> {
-        self.tangents.as_deref().map(|b| &**b)
-    }
-    pub(crate) fn deformation_vertices(&self) -> &wgpu::Buffer {
-        &self.vertices
-    }
-    pub(crate) fn belongs_to(&self, device: &wgpu::Device) -> bool {
-        &self.device == device
-    }
-    pub(crate) fn encode_shadow_geometry(&self, pass: &mut wgpu::RenderPass<'_>) {
-        pass.set_vertex_buffer(0, self.vertices.slice(..));
-        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-        pass.draw_indexed(0..self.index_count, 0, 0..1);
-    }
-
-    /// Identity and revision of the geometry's current GPU contents. Two equal keys
-    /// mean the same allocation with no vertex/index writes in between.
-    #[must_use]
-    pub(crate) fn shadow_key(&self) -> (u64, u64) {
-        (self.identity, self.revision)
-    }
-
-    /// Records a GPU write of vertex or index data.
-    pub(crate) fn mark_shadow_dirty(&mut self) {
-        self.revision = self.revision.wrapping_add(1);
-    }
-
-    pub fn set_depth_mode(&mut self, mode: SceneDepthMode) {
-        self.depth_mode = mode;
-    }
-    #[must_use]
-    pub fn depth_mode(&self) -> SceneDepthMode {
-        self.depth_mode
-    }
-
-    /// Updates an existing allocation. Draws encoded afterward use the new index count.
-    /// Submit already encoded draws before updating their geometry.
-    /// # Errors
-    /// Rejects invalid meshes and capacity overflow before writing either buffer.
-    pub fn update(&mut self, queue: &wgpu::Queue, mesh: &SceneMesh) -> Result<(), SceneError> {
-        self.update_mesh(queue, mesh, false, 0)
-    }
-
-    /// Updates shared vertex streams without restoring the full index stream when
-    /// the mesh topology is unchanged. A topology change restores the full mesh;
-    /// callers must then install their new material partitions before drawing.
-    /// Submit prior draws before updating the shared allocation.
-    pub fn update_shared_vertex_streams(
-        &mut self,
-        queue: &wgpu::Queue,
-        mesh: &SceneMesh,
-    ) -> Result<(), SceneError> {
-        self.update_mesh(queue, mesh, true, 0)
-    }
-
-    /// Update CPU-owned appended details while a compute owner replaces the base
-    /// vertex/normal prefix. Requires explicit normals and compute-writable streams.
-    pub fn update_after_deforming_prefix(
-        &mut self,
-        queue: &wgpu::Queue,
-        mesh: &SceneMesh,
-        prefix: usize,
-    ) -> Result<(), SceneError> {
-        self.update_mesh(queue, mesh, false, prefix)
-    }
-
-    fn update_mesh(
-        &mut self,
-        queue: &wgpu::Queue,
-        mesh: &SceneMesh,
-        preserve_partition: bool,
-        prefix: usize,
-    ) -> Result<(), SceneError> {
-        mesh.validate_for_upload()?;
-        if mesh.vertices.len() > self.vertex_capacity || mesh.indices.len() > self.index_capacity {
-            return Err(SceneError::GeometryCapacityExceeded);
-        }
-        if prefix > mesh.vertices.len()
-            || (prefix > 0
-                && (mesh.authored_normals().is_none()
-                    || !self.vertices.usage().contains(wgpu::BufferUsages::STORAGE)
-                    || !self.normals.usage().contains(wgpu::BufferUsages::STORAGE)))
-        {
-            return Err(SceneError::InvalidGeometry);
-        }
-        // OPTIMIZATION #41: Mark shadows dirty on geometry update
-        self.mark_shadow_dirty();
-
-        // One index comparison serves partition retention, the index upload
-        // decision and the normal cache refresh below.
-        let indices_equal = self.normal_cache.indices == mesh.indices;
-        let retain_partition = preserve_partition
-            && self.partitioned_indices
-            && indices_equal
-            && self.normal_cache.positions.len() == mesh.vertices.len();
-        let indices_changed = !retain_partition && (self.partitioned_indices || !indices_equal);
-        let coordinates = mesh.material_coordinates();
-        if coordinates.as_ref() != self.coordinate_cache.as_slice() {
-            queue.write_buffer(
-                &self.material_coordinates,
-                0,
-                bytemuck::cast_slice(coordinates.as_ref()),
-            );
-            self.coordinate_cache = coordinates.into_owned();
-        }
-        let count = u32::try_from(mesh.indices.len()).map_err(|_| SceneError::InvalidGeometry)?;
-        if prefix < mesh.vertices.len() {
-            queue.write_buffer(
-                &self.vertices,
-                (prefix * 36) as u64,
-                bytemuck::cast_slice(&mesh.vertices[prefix..]),
-            );
-        }
-        let normals_changed = self.normal_cache.refresh_with(mesh, indices_equal);
-        if (normals_changed || self.normal_cache.gpu_prefix_dirty) && prefix < mesh.vertices.len() {
-            queue.write_buffer(
-                &self.normals,
-                (prefix * 12) as u64,
-                bytemuck::cast_slice(&self.normal_cache.normals[prefix..]),
-            );
-        }
-        self.normal_cache.gpu_prefix_dirty = prefix > 0;
-        if indices_changed {
-            queue.write_buffer(&self.indices, 0, bytemuck::cast_slice(&mesh.indices));
-        }
-        queue.write_buffer(
-            &self.material_parameters,
-            0,
-            bytemuck::cast_slice(&mesh.material_parameters),
-        );
-        if !retain_partition {
-            self.index_count = count;
-            self.partitioned_indices = false;
-            self.partition_cache.clear();
-        }
-        Ok(())
-    }
-
-    #[must_use]
-    pub fn update_index_partition(
-        &mut self,
-        queue: &wgpu::Queue,
-        indices: &[u32],
-    ) -> Result<(), SceneError> {
-        self.update_index_partition_if_changed(queue, indices)
-            .map(|_| ())
-    }
-
-    /// Returns whether the index allocation changed. Exact validated cache hits
-    /// retain the existing GPU stream; full-mesh updates invalidate this cache.
-    pub fn update_index_partition_if_changed(
-        &mut self,
-        queue: &wgpu::Queue,
-        indices: &[u32],
-    ) -> Result<bool, SceneError> {
-        if self.partitioned_indices && self.partition_cache == indices {
-            return Ok(false);
-        }
-        if indices.len() > self.index_capacity
-            || !indices.len().is_multiple_of(3)
-            || indices.iter().any(|i| *i as usize >= self.vertex_capacity)
-        {
-            return Err(SceneError::InvalidGeometry);
-        }
-        let count = u32::try_from(indices.len()).map_err(|_| SceneError::InvalidGeometry)?;
-        if !indices.is_empty() {
-            queue.write_buffer(&self.indices, 0, bytemuck::cast_slice(indices));
-        }
-        self.mark_shadow_dirty();
-        self.partition_cache.clear();
-        self.partition_cache.extend_from_slice(indices);
-        self.index_count = count;
-        self.partitioned_indices = true;
-        Ok(true)
-    }
-    #[must_use]
-    pub fn index_count(&self) -> u32 {
-        self.index_count
-    }
-
-    /// Logical bytes in this geometry's five GPU buffers, including aligned
-    /// allocations and retained capacity. Excludes driver and CPU cache storage.
-    #[must_use]
-    pub fn allocation_bytes(&self) -> u64 {
-        self.vertices.size()
-            + self.tangents.as_ref().map_or(0, |b| b.size())
-            + self.indices.size()
-            + self.normals.size()
-            + self.material_coordinates.size()
-            + self.material_parameters.size()
-    }
-
-    /// Stops drawing while retaining the allocation for later updates.
-    pub fn clear(&mut self) {
-        self.index_count = 0;
-    }
-
-    #[must_use]
-    pub fn capacity(&self) -> (usize, usize) {
-        (self.vertex_capacity, self.index_capacity)
-    }
-}
-
-fn geometry_sizes(
-    device: &wgpu::Device,
-    vertices: usize,
-    indices: usize,
-) -> Result<(u64, u64), SceneError> {
-    let vertex_bytes = u64::try_from(vertices)
-        .ok()
-        .and_then(|n| n.checked_mul(std::mem::size_of::<SceneVertex>() as u64));
-    let index_bytes = u64::try_from(indices).ok().and_then(|n| n.checked_mul(4));
-    let limit = device.limits().max_buffer_size;
-    match (vertex_bytes, index_bytes) {
-        (Some(v), Some(i))
-            if v > 0
-                && i > 0
-                && v <= limit
-                && i <= limit
-                && u32::try_from(vertices).is_ok()
-                && u32::try_from(indices).is_ok() =>
-        {
-            Ok((v, i))
-        }
-        _ => Err(SceneError::GeometryCapacityExceeded),
-    }
-}
-
-#[derive(Debug)]
-pub struct SceneTexture {
-    device: wgpu::Device,
-    bind_group: wgpu::BindGroup,
-    texture: std::sync::Arc<voxy_gpu_core::ManagedTexture>,
-    sampler: wgpu::Sampler,
-}
-impl SceneTexture {
-    pub(crate) fn belongs_to(&self, device: &wgpu::Device) -> bool {
-        &self.device == device
-    }
-    /// Reuse the uploaded sRGB image and mip levels in other passes on this device.
-    #[must_use]
-    pub fn texture(&self) -> &wgpu::Texture {
-        &self.texture
-    }
-    /// Logical payload across all allocated mip levels, shared by material views.
-    #[must_use]
-    pub fn allocation_bytes(&self) -> u64 {
-        self.texture.allocation_bytes()
-    }
-    /// Reuse the material's wrapping/filtering/anisotropy configuration.
-    #[must_use]
-    pub fn sampler(&self) -> &wgpu::Sampler {
-        &self.sampler
-    }
-}
-
-/// A draw owns its uniform so updating one object cannot overwrite another draw.
-#[derive(Debug)]
-pub struct SceneTransform {
-    buffer: crate::ComputeStorage,
-    bind_group: wgpu::BindGroup,
-}
-impl SceneTransform {
-    /// Logical bytes retained by this transform in the shared device ledger.
-    #[must_use]
-    pub fn allocation_bytes(&self) -> u64 {
-        self.buffer.size()
-    }
-    /// Set the positive world half-space for `planar_reflection_pbr_clip_shader`.
-    /// Preserves world/tint/light/view/PBR. Reapply after MVP or motion updates,
-    /// which overwrite this plane in the previous-MVP slot.
-    /// # Errors
-    /// Rejects nonfinite planes and zero normals before writing GPU memory.
-    pub fn update_pbr_capture_plane(
-        &self,
-        queue: &wgpu::Queue,
-        point: glam::Vec3,
-        normal: glam::Vec3,
-    ) -> Result<(), SceneError> {
-        let normal = normal.try_normalize().ok_or(SceneError::InvalidTransform)?;
-        let offset = -normal.dot(point);
-        if !point.is_finite() || !offset.is_finite() {
-            return Err(SceneError::InvalidTransform);
-        }
-        queue.write_buffer(
-            &self.buffer,
-            64,
-            bytemuck::cast_slice(&[normal.x, normal.y, normal.z, offset]),
-        );
-        Ok(())
-    }
-    /// Set world transform, tint and clipping plane for `PLANAR_REFLECTION_CLIP_SHADER`.
-    /// Keep the positive half-space, including the plane. Uses the point-light slot;
-    /// this is a dedicated unlit capture material, not a point-light shader setting.
-    /// # Errors
-    /// Rejects invalid transforms/tint, nonfinite planes or zero normals before writing.
-    pub fn update_planar_clip(
-        &self,
-        queue: &wgpu::Queue,
-        world: Mat4,
-        tint: [f32; 4],
-        plane_point: glam::Vec3,
-        plane_normal: glam::Vec3,
-    ) -> Result<(), SceneError> {
-        let normal = plane_normal
-            .try_normalize()
-            .ok_or(SceneError::InvalidTransform)?;
-        let offset = -normal.dot(plane_point);
-        if !world.is_finite()
-            || !tint.into_iter().all(f32::is_finite)
-            || !plane_point.is_finite()
-            || !offset.is_finite()
-        {
-            return Err(SceneError::InvalidTransform);
-        }
-        let mut values = [0.; 24];
-        values[..16].copy_from_slice(&world.to_cols_array());
-        values[16..20].copy_from_slice(&tint);
-        values[20..24].copy_from_slice(&[normal.x, normal.y, normal.z, offset]);
-        queue.write_buffer(&self.buffer, 144, bytemuck::cast_slice(&values));
-        Ok(())
-    }
-    /// Set display MVP and reflected-camera MVP for `PLANAR_REFLECTION_SURFACE_SHADER`.
-    /// Both matrices include this mesh's world transform. The second matrix replaces
-    /// motion history; use a separate transform for a motion-vector pass.
-    /// # Errors
-    /// Rejects nonfinite matrices before any GPU write.
-    pub fn update_planar_projection(
-        &self,
-        queue: &wgpu::Queue,
-        display_mvp: Mat4,
-        capture_mvp: Mat4,
-    ) -> Result<(), SceneError> {
-        self.update_motion(
-            queue,
-            crate::MotionMatrices {
-                current: display_mvp,
-                previous: capture_mvp,
-                history_valid: true,
-            },
-        )
-    }
-    /// # Errors
-    /// Rejects non-finite matrices before writing GPU memory.
-    pub fn update(&self, queue: &wgpu::Queue, mvp: Mat4) -> Result<(), SceneError> {
-        self.update_motion(
-            queue,
-            crate::MotionMatrices {
-                current: mvp,
-                previous: mvp,
-                history_valid: false,
-            },
-        )
-    }
-
-    /// Updates optional editor material data after the existing camera ABI prefix.
-    /// Legacy shaders keep the first 144 bytes and ignore these fields.
-    /// Existing PBR parameters remain unchanged when world/tint/light are updated.
-    /// # Errors
-    /// Rejects non-finite transforms/colors and invalid light intensity.
-    pub fn update_scene_material(
-        &self,
-        queue: &wgpu::Queue,
-        world: Mat4,
-        tint: [f32; 4],
-        light: [f32; 4],
-    ) -> Result<(), SceneError> {
-        if !world.is_finite()
-            || !tint.into_iter().all(f32::is_finite)
-            || !light.into_iter().all(f32::is_finite)
-            || light[3] < 0.0
-        {
-            return Err(SceneError::InvalidTransform);
-        }
-        let mut values = [0.; 25];
-        values[..16].copy_from_slice(&world.to_cols_array());
-        values[16..20].copy_from_slice(&tint);
-        values[20..24].copy_from_slice(&light);
-        values[24] = 1.; // authored opaque material; overlays keep the default zero
-        queue.write_buffer(&self.buffer, 144, bytemuck::cast_slice(&values));
-        Ok(())
-    }
-
-    /// Sets GGX roughness and metallic weight for this draw.
-    /// World/tint/light updates preserve these settings.
-    /// # Errors
-    /// Rejects non-finite values and values outside [0, 1] before writing GPU memory.
-    pub fn update_pbr_material(
-        &self,
-        queue: &wgpu::Queue,
-        roughness: f32,
-        metallic: f32,
-    ) -> Result<(), SceneError> {
-        if !roughness.is_finite()
-            || !metallic.is_finite()
-            || !(0.0..=1.0).contains(&roughness)
-            || !(0.0..=1.0).contains(&metallic)
-        {
-            return Err(SceneError::InvalidTransform);
-        }
-        // authored.yzw: roughness, metallic, explicit PBR marker.
-        queue.write_buffer(
-            &self.buffer,
-            244,
-            bytemuck::cast_slice(&[roughness, metallic, 1.0]),
-        );
-        Ok(())
-    }
-
-    /// Sets the camera position in the mesh's coordinate system for material shaders.
-    /// Matrix updates preserve this field; older shaders may use the 128-byte prefix.
-    /// # Errors
-    /// Rejects non-finite positions before writing GPU memory.
-    pub fn update_view_position(
-        &self,
-        queue: &wgpu::Queue,
-        position: glam::Vec3,
-    ) -> Result<(), SceneError> {
-        if !position.is_finite() {
-            return Err(SceneError::InvalidTransform);
-        }
-        queue.write_buffer(
-            &self.buffer,
-            128,
-            bytemuck::cast_slice(&[position.x, position.y, position.z, 1.]),
-        );
-        Ok(())
-    }
-    /// Uploads current/previous MVPs for temporal shaders. Invalid history uses zero motion.
-    /// # Errors
-    /// Rejects non-finite matrices before any GPU write.
-    pub fn update_motion(
-        &self,
-        queue: &wgpu::Queue,
-        motion: crate::MotionMatrices,
-    ) -> Result<(), SceneError> {
-        if !motion.current.is_finite() || !motion.previous.is_finite() {
-            return Err(SceneError::InvalidTransform);
-        }
-        let previous = if motion.history_valid {
-            motion.previous
-        } else {
-            motion.current
-        };
-        queue.write_buffer(
-            &self.buffer,
-            0,
-            bytemuck::cast_slice(&[motion.current, previous]),
-        );
-        Ok(())
-    }
-}
-
-#[derive(Debug)]
-pub struct SceneDraw<'a> {
-    pub geometry: &'a SceneGeometry,
-    pub texture: &'a SceneTexture,
-    pub transform: &'a SceneTransform,
-    /// Draw after world geometry in painter order; ignores and does not write depth.
-    pub overlay: bool,
-}
-
-/// A disjoint physical-pixel viewport in a shared render target. Draw transforms
-/// contain this view's projection; model geometry and textures may be shared.
-#[derive(Debug)]
-pub struct SceneView<'a> {
-    /// [left, top, width, height], matching the view's LOD selection dimensions.
-    pub viewport: [u32; 4],
-    pub draws: &'a [SceneDraw<'a>],
-}
-
-/// Borrowed attachments for one composed view frame. Four-sample color/depth
-/// require a single-sample resolve output and overlay depth. X-ray depth, when
-/// supplied, must be distinct from world depth and match its sample count/size.
-#[derive(Debug)]
-pub struct SceneViewTargets<'a> {
-    pub color: &'a wgpu::TextureView,
-    pub depth: &'a wgpu::TextureView,
-    pub xray_depth: Option<&'a wgpu::TextureView>,
-    pub resolve: Option<&'a wgpu::TextureView>,
-    pub overlay_depth: &'a wgpu::TextureView,
-}
-
-struct ViewPass<'a> {
-    resolve: Option<&'a wgpu::TextureView>,
-    color_load: wgpu::LoadOp<wgpu::Color>,
-    depth_load: wgpu::LoadOp<f32>,
-    pipelines: (
-        &'a wgpu::RenderPipeline,
-        &'a wgpu::RenderPipeline,
-        &'a wgpu::RenderPipeline,
-    ),
-    stages: std::ops::Range<u8>,
-    isolated_xray: bool,
-}
-
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct PreparedScenePipelines {
+    solid_opaque: wgpu::RenderPipeline,
     world: wgpu::RenderPipeline,
     overlay: wgpu::RenderPipeline,
     transparent: wgpu::RenderPipeline,
@@ -681,8 +65,10 @@ struct PreparedScenePipelines {
         wgpu::RenderPipeline,
         wgpu::RenderPipeline,
         wgpu::RenderPipeline,
+        wgpu::RenderPipeline,
     )>,
 }
+
 /// Prepared bindings and validated pipelines; creation never mutates a scene.
 /// Commit rejects another scene, a changed lighting/shader state, or changed MSAA.
 #[derive(Debug)]
@@ -697,12 +83,70 @@ pub struct PreparedSceneEnvironment {
     source: String,
     dfg: wgpu::Texture,
 }
+
+/// Bounded cache of converted UI label atlases. The conversion from a
+/// single-channel mask to RGBA is the expensive part of a label upload and
+/// the same entries repeat whenever only the label layout changes.
+#[derive(Debug, Default)]
+struct UiLabelRgbaCache {
+    entries: std::collections::HashMap<u64, std::sync::Arc<[u8]>>,
+    order: std::collections::VecDeque<u64>,
+}
+
+const UI_LABEL_RGBA_CACHE_LIMIT: usize = 32;
+
+/// Bounded cache of complete UI label draws (atlas texture and glyph mesh).
+/// Repeated labels with identical content reuse both GPU resources instead of
+/// allocating and uploading them again; the content key covers the mask,
+/// glyph placement and the label transform.
+#[derive(Debug, Default)]
+struct UiLabelDrawCache {
+    entries: std::collections::HashMap<u64, crate::UiTextDraw>,
+    order: std::collections::VecDeque<u64>,
+}
+
+const UI_LABEL_DRAW_CACHE_LIMIT: usize = 32;
+
+impl UiLabelDrawCache {
+    fn get(&self, key: u64) -> Option<crate::UiTextDraw> {
+        self.entries.get(&key).cloned()
+    }
+
+    fn insert(&mut self, key: u64, draw: crate::UiTextDraw) {
+        if self.entries.len() >= UI_LABEL_DRAW_CACHE_LIMIT
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.entries.remove(&oldest);
+        }
+        self.entries.insert(key, draw);
+        self.order.push_back(key);
+    }
+}
+
+impl UiLabelRgbaCache {
+    fn get(&self, key: u64) -> Option<std::sync::Arc<[u8]>> {
+        self.entries.get(&key).cloned()
+    }
+
+    fn insert(&mut self, key: u64, bytes: std::sync::Arc<[u8]>) {
+        if self.entries.len() >= UI_LABEL_RGBA_CACHE_LIMIT
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.entries.remove(&oldest);
+        }
+        self.entries.insert(key, bytes);
+        self.order.push_back(key);
+    }
+}
+
 #[derive(Debug)]
 pub struct SceneRenderer {
     identity: std::sync::Arc<()>,
     lighting_revision: u64,
     device: wgpu::Device,
     compute_memory_budget: crate::ComputeMemoryBudget,
+    reverse_z: bool,
+    solid_opaque_pipeline: wgpu::RenderPipeline,
     world_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
     transparent_pipeline: wgpu::RenderPipeline,
@@ -710,6 +154,7 @@ pub struct SceneRenderer {
     texture_layout: wgpu::BindGroupLayout,
     color_format: wgpu::TextureFormat,
     shader_source: String,
+    lambert_geometry: bool,
     shader_revision: u64,
     shadow: Option<crate::shadow_visibility::ShadowBindings>,
     environment: Option<crate::environment_lighting::EnvironmentBindings>,
@@ -717,24 +162,117 @@ pub struct SceneRenderer {
         wgpu::RenderPipeline,
         wgpu::RenderPipeline,
         wgpu::RenderPipeline,
+        wgpu::RenderPipeline,
     )>,
+    /// The Lambert variant not in use: direct while shadowed, or the reverse.
+    lambert_spare: Option<(String, PreparedScenePipelines)>,
+    /// One layout object for every directional shadow attached to this renderer,
+    /// so a pipeline compiled ahead of its shadow map stays compatible.
+    lambert_shadow_layout: Option<wgpu::BindGroupLayout>,
+    ui_label_rgba: std::sync::Mutex<UiLabelRgbaCache>,
+    ui_label_draws: std::sync::Mutex<UiLabelDrawCache>,
 }
 
 impl SceneRenderer {
+    /// Attachment format used by the native scene pipelines.
+    #[must_use]
+    pub const fn color_format(&self) -> wgpu::TextureFormat {
+        self.color_format
+    }
+
+    /// Whether this renderer has four-sample pipelines for the current shader.
+    #[must_use]
+    pub const fn supports_msaa4(&self) -> bool {
+        self.msaa_pipelines.is_some()
+    }
+
+    /// Whether depth comparisons use reversed-Z (`GreaterEqual`, clear `0.0`).
+    #[must_use]
+    pub const fn is_reverse_z(&self) -> bool {
+        self.reverse_z
+    }
+
+    #[inline]
+    pub(super) const fn depth_clear_value(&self) -> f32 {
+        if self.reverse_z { 0.0 } else { 1.0 }
+    }
+
     /// Shared device owner retained even when no scene resource is resident.
     #[must_use]
     pub fn compute_memory_budget(&self) -> &crate::ComputeMemoryBudget {
         &self.compute_memory_budget
     }
+
+    /// The device every resource of this renderer belongs to.
+    #[must_use]
+    pub const fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    /// A handle for uploading meshes and textures from another thread. Its
+    /// resources are interchangeable with this renderer's own. It draws with
+    /// the pipelines of this moment and without shadows, environment or MSAA.
+    #[must_use]
+    pub fn upload_handle(&self) -> Self {
+        Self {
+            identity: self.identity.clone(),
+            lighting_revision: self.lighting_revision,
+            device: self.device.clone(),
+            compute_memory_budget: self.compute_memory_budget.clone(),
+            reverse_z: self.reverse_z,
+            solid_opaque_pipeline: self.solid_opaque_pipeline.clone(),
+            world_pipeline: self.world_pipeline.clone(),
+            overlay_pipeline: self.overlay_pipeline.clone(),
+            transparent_pipeline: self.transparent_pipeline.clone(),
+            transform_layout: self.transform_layout.clone(),
+            texture_layout: self.texture_layout.clone(),
+            color_format: self.color_format,
+            shader_source: String::new(),
+            lambert_geometry: self.lambert_geometry,
+            shader_revision: self.shader_revision,
+            shadow: None,
+            environment: None,
+            msaa_pipelines: None,
+            lambert_spare: None,
+            lambert_shadow_layout: None,
+            ui_label_rgba: Default::default(),
+            ui_label_draws: Default::default(),
+        }
+    }
+
     fn resource_device(&self, supplied: &wgpu::Device) -> Result<&wgpu::Device, SceneError> {
         if supplied != &self.device {
             return Err(SceneError::DeviceMismatch);
         }
         Ok(&self.device)
     }
+
     #[must_use]
-    #[allow(clippy::too_many_lines)]
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        Self::new_builtin(device, format, false, DEFAULT_SCENE_SHADER, None)
+    }
+
+    /// Creates a scene renderer matching reversed-Z depth targets (`GreaterEqual`, clear `0.0`).
+    #[must_use]
+    pub fn new_reverse_z(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        Self::new_builtin(device, format, true, DEFAULT_SCENE_SHADER, None)
+    }
+
+    /// Create a renderer with the same opaque material used by desktop Play.
+    /// The built-in pipeline can be created synchronously inside a browser
+    /// error scope, without first compiling and replacing the default shader.
+    #[must_use]
+    pub fn new_lambert(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        Self::new_builtin(device, format, false, LAMBERT_SCENE_SHADER, None)
+    }
+
+    fn new_builtin(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        reverse_z: bool,
+        source: &str,
+        shadow: Option<crate::shadow_visibility::ShadowBindings>,
+    ) -> Self {
         let transform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("scene transform"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -743,7 +281,7 @@ impl SceneRenderer {
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(256),
+                    min_binding_size: wgpu::BufferSize::new(TRANSFORM_UNIFORM_BYTES),
                 },
                 count: None,
             }],
@@ -771,13 +309,45 @@ impl SceneRenderer {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene shader"),
-            source: wgpu::ShaderSource::Wgsl(DEFAULT_SCENE_SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         });
-        // Build initial pipelines before constructing the owner.
-        let mut renderer =
-            Self::from_layouts(device, format, transform_layout, texture_layout, &shader);
-        DEFAULT_SCENE_SHADER.clone_into(&mut renderer.shader_source);
-        renderer
+        let (solid_opaque_pipeline, world_pipeline, overlay_pipeline, transparent_pipeline) =
+            Self::create_shader_pipelines(
+                device,
+                format,
+                &transform_layout,
+                &texture_layout,
+                &shader,
+                1,
+                shadow.as_ref().map(|s| &s.layout),
+                None,
+                reverse_z,
+                source == DEFAULT_SCENE_SHADER,
+            );
+        Self {
+            identity: std::sync::Arc::new(()),
+            lighting_revision: 0,
+            device: device.clone(),
+            compute_memory_budget: crate::ComputeMemoryBudget::for_device(device),
+            reverse_z,
+            solid_opaque_pipeline,
+            world_pipeline,
+            overlay_pipeline,
+            transparent_pipeline,
+            transform_layout,
+            texture_layout,
+            color_format: format,
+            shader_source: source.to_owned(),
+            lambert_geometry: shadow.is_some() || source == LAMBERT_SCENE_SHADER,
+            shader_revision: 0,
+            shadow,
+            environment: None,
+            msaa_pipelines: None,
+            lambert_spare: None,
+            lambert_shadow_layout: None,
+            ui_label_rgba: std::sync::Mutex::new(UiLabelRgbaCache::default()),
+            ui_label_draws: std::sync::Mutex::new(UiLabelDrawCache::default()),
+        }
     }
 
     /// Creates both single-sample and four-sample presentation pipelines.
@@ -798,6 +368,8 @@ impl SceneRenderer {
             4,
             None,
             None,
+            renderer.reverse_z,
+            true,
         ));
         renderer
     }
@@ -835,49 +407,14 @@ impl SceneRenderer {
             self.environment
                 .as_ref()
                 .map(|environment| &environment.layout),
+            self.reverse_z,
+            self.shader_source == DEFAULT_SCENE_SHADER,
         );
         if let Some(error) = scope.pop().await {
             return Err(SceneShaderError(error.to_string()));
         }
         self.msaa_pipelines = Some(pipelines);
         Ok(true)
-    }
-
-    fn from_layouts(
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
-        transform_layout: wgpu::BindGroupLayout,
-        texture_layout: wgpu::BindGroupLayout,
-        shader: &wgpu::ShaderModule,
-    ) -> Self {
-        let (world_pipeline, overlay_pipeline, transparent_pipeline) =
-            Self::create_shader_pipelines(
-                device,
-                format,
-                &transform_layout,
-                &texture_layout,
-                shader,
-                1,
-                None,
-                None,
-            );
-        Self {
-            identity: std::sync::Arc::new(()),
-            lighting_revision: 0,
-            device: device.clone(),
-            compute_memory_budget: crate::ComputeMemoryBudget::for_device(device),
-            world_pipeline,
-            overlay_pipeline,
-            transparent_pipeline,
-            transform_layout,
-            texture_layout,
-            color_format: format,
-            shader_source: String::new(),
-            shader_revision: 0,
-            shadow: None,
-            environment: None,
-            msaa_pipelines: None,
-        }
     }
 
     /// Attach an opaque shadow map and atomically install textured GGX visibility shading.
@@ -916,6 +453,7 @@ impl SceneRenderer {
         self.lighting_revision += 1;
         Ok(())
     }
+
     /// Attach initialized GGX environment and DFG resources for single-scattering specular IBL.
     /// Production must precede scene rendering. Diffuse IBL and multiscattering are separate.
     /// # Errors
@@ -930,6 +468,7 @@ impl SceneRenderer {
         self.enable_environment_source(device, environment, dfg, None, &source)
             .await
     }
+
     /// Attach specular and normalized diffuse environment cubes with DFG integration.
     /// # Errors
     /// Rejects foreign resources and invalid shaders, preserving the previous configuration.
@@ -944,6 +483,7 @@ impl SceneRenderer {
         self.enable_environment_source(device, environment, dfg, Some(diffuse), &source)
             .await
     }
+
     pub(crate) async fn enable_environment_source(
         &mut self,
         device: &wgpu::Device,
@@ -957,6 +497,7 @@ impl SceneRenderer {
             .await?;
         self.commit_prepared_environment(prepared)
     }
+
     /// Prepare off to the side. Existing lighting, pipelines and intensity remain live.
     pub async fn prepare_environment_lighting(
         &self,
@@ -973,6 +514,7 @@ impl SceneRenderer {
         self.prepare_environment_source(device, environment, dfg, diffuse, &source)
             .await
     }
+
     pub(crate) async fn prepare_environment_source(
         &self,
         device: &wgpu::Device,
@@ -1017,6 +559,7 @@ impl SceneRenderer {
             dfg: dfg.output().clone(),
         })
     }
+
     fn validate_environment_candidate(
         &self,
         prepared: &PreparedSceneEnvironment,
@@ -1038,6 +581,7 @@ impl SceneRenderer {
         }
         Ok(())
     }
+
     fn install_environment_candidate(&mut self, mut prepared: PreparedSceneEnvironment) {
         if let Some(current) = &self.environment {
             prepared.environment.intensity = current.intensity;
@@ -1046,6 +590,7 @@ impl SceneRenderer {
         self.environment = Some(prepared.environment);
         self.lighting_revision += 1;
     }
+
     /// Validate completely before changing any scene state. No await occurs in commit.
     pub fn commit_prepared_environment(
         &mut self,
@@ -1055,6 +600,7 @@ impl SceneRenderer {
         self.install_environment_candidate(prepared);
         Ok(())
     }
+
     /// Commit one upload-complete atlas and every supplied scene together. All
     /// scene revisions, exact DFG handles and the requested generation are checked
     /// before replacing either the owner or any binding/pipeline set.
@@ -1082,6 +628,7 @@ impl SceneRenderer {
         }
         Ok(previous)
     }
+
     #[must_use]
     pub fn lighting_revision(&self) -> u64 {
         self.lighting_revision
@@ -1155,6 +702,7 @@ impl SceneRenderer {
         };
         Ok(self.install_scene_pipelines(source.to_owned(), Some(pipelines)))
     }
+
     async fn prepare_scene_pipelines(
         &self,
         source: &str,
@@ -1174,7 +722,8 @@ impl SceneRenderer {
             return Err(SceneShaderError(error.to_string()));
         }
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let (world, overlay, transparent) = Self::create_shader_pipelines(
+        let is_default = source == DEFAULT_SCENE_SHADER;
+        let (solid_opaque, world, overlay, transparent) = Self::create_shader_pipelines(
             device,
             self.color_format,
             &self.transform_layout,
@@ -1183,6 +732,8 @@ impl SceneRenderer {
             1,
             shadow_layout,
             environment_layout,
+            self.reverse_z,
+            is_default,
         );
         let msaa = self.msaa_pipelines.as_ref().map(|_| {
             Self::create_shader_pipelines(
@@ -1194,18 +745,22 @@ impl SceneRenderer {
                 4,
                 shadow_layout,
                 environment_layout,
+                self.reverse_z,
+                is_default,
             )
         });
         if let Some(error) = scope.pop().await {
             return Err(SceneShaderError(error.to_string()));
         }
         Ok(Some(PreparedScenePipelines {
+            solid_opaque,
             world,
             overlay,
             transparent,
             msaa,
         }))
     }
+
     fn install_scene_pipelines(
         &mut self,
         source: String,
@@ -1214,13 +769,22 @@ impl SceneRenderer {
         let Some(p) = pipelines else {
             return false;
         };
+        self.solid_opaque_pipeline = p.solid_opaque;
         self.world_pipeline = p.world;
         self.overlay_pipeline = p.overlay;
         self.transparent_pipeline = p.transparent;
         self.msaa_pipelines = p.msaa;
+        self.lambert_geometry = source == LAMBERT_SCENE_SHADER;
         self.shader_source = source;
         self.shader_revision = self.shader_revision.saturating_add(1);
         true
+    }
+
+    /// Only the built-in Lambert variants guarantee the position and alpha
+    /// semantics assumed by the model visibility pass.
+    #[must_use]
+    pub const fn uses_lambert_geometry(&self) -> bool {
+        self.lambert_geometry
     }
 
     #[must_use]
@@ -1228,7 +792,7 @@ impl SceneRenderer {
         self.shader_revision
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_arguments)]
     fn create_shader_pipelines(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
@@ -1238,11 +802,15 @@ impl SceneRenderer {
         sample_count: u32,
         shadow_layout: Option<&wgpu::BindGroupLayout>,
         environment_layout: Option<&wgpu::BindGroupLayout>,
+        reverse_z: bool,
+        has_solid_entry: bool,
     ) -> (
         wgpu::RenderPipeline,
         wgpu::RenderPipeline,
         wgpu::RenderPipeline,
+        wgpu::RenderPipeline,
     ) {
+        crate::pipeline_count::note();
         Self::create_shader_pipelines_with_tangents(
             device,
             format,
@@ -1253,10 +821,16 @@ impl SceneRenderer {
             shadow_layout,
             environment_layout,
             false,
+            reverse_z,
+            has_solid_entry,
         )
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn create_shader_pipelines_with_tangents(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
@@ -1267,7 +841,10 @@ impl SceneRenderer {
         shadow_layout: Option<&wgpu::BindGroupLayout>,
         environment_layout: Option<&wgpu::BindGroupLayout>,
         has_tangents: bool,
+        reverse_z: bool,
+        has_solid_entry: bool,
     ) -> (
+        wgpu::RenderPipeline,
         wgpu::RenderPipeline,
         wgpu::RenderPipeline,
         wgpu::RenderPipeline,
@@ -1318,7 +895,12 @@ impl SceneRenderer {
                 attributes: &tangent_attributes,
             }));
         }
-        let pipeline = |overlay: bool, depth_write: bool| {
+        let world_compare = if reverse_z {
+            wgpu::CompareFunction::GreaterEqual
+        } else {
+            wgpu::CompareFunction::LessEqual
+        };
+        let pipeline = |overlay: bool, depth_write: bool, solid: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("scene pipeline"),
                 layout: Some(&layout),
@@ -1328,14 +910,17 @@ impl SceneRenderer {
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     buffers: &vertex_buffers,
                 },
-                primitive: wgpu::PrimitiveState::default(),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: if solid { Some(wgpu::Face::Back) } else { None },
+                    ..Default::default()
+                },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
                     depth_write_enabled: Some(depth_write),
                     depth_compare: Some(if overlay {
                         wgpu::CompareFunction::Always
                     } else {
-                        wgpu::CompareFunction::LessEqual
+                        world_compare
                     }),
                     stencil: wgpu::StencilState::default(),
                     bias: wgpu::DepthBiasState::default(),
@@ -1346,11 +931,19 @@ impl SceneRenderer {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: shader,
-                    entry_point: Some("fs_main"),
+                    entry_point: Some(if solid && has_solid_entry {
+                        "fs_solid_opaque"
+                    } else {
+                        "fs_main"
+                    }),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        blend: if solid {
+                            None
+                        } else {
+                            Some(wgpu::BlendState::ALPHA_BLENDING)
+                        },
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -1359,9 +952,10 @@ impl SceneRenderer {
             })
         };
         (
-            pipeline(false, true),
-            pipeline(true, false),
-            pipeline(false, false),
+            pipeline(false, true, true),
+            pipeline(false, true, false),
+            pipeline(true, false, false),
+            pipeline(false, false, false),
         )
     }
 
@@ -1388,6 +982,7 @@ impl SceneRenderer {
             wgpu::BufferUsages::empty(),
         )
     }
+
     /// Shared draw streams that may be updated by admitted compute transfers.
     pub fn upload_compute_shared_mesh_partitions(
         &self,
@@ -1401,6 +996,7 @@ impl SceneRenderer {
             wgpu::BufferUsages::STORAGE,
         )
     }
+
     pub async fn set_geometry_opaque_shader(
         &self,
         device: &wgpu::Device,
@@ -1415,7 +1011,7 @@ impl SceneRenderer {
             label: Some("geometry opaque shader"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
-        let one = Self::create_shader_pipelines_with_tangents(
+        let one = Self::create_single_opaque_pipeline(
             device,
             self.color_format,
             &self.transform_layout,
@@ -1425,8 +1021,9 @@ impl SceneRenderer {
             self.shadow.as_ref().map(|s| &s.layout),
             self.environment.as_ref().map(|e| &e.layout),
             geometry.tangents.is_some(),
+            self.reverse_z,
         );
-        let four = Self::create_shader_pipelines_with_tangents(
+        let four = Self::create_single_opaque_pipeline(
             device,
             self.color_format,
             &self.transform_layout,
@@ -1436,6 +1033,7 @@ impl SceneRenderer {
             self.shadow.as_ref().map(|s| &s.layout),
             self.environment.as_ref().map(|e| &e.layout),
             geometry.tangents.is_some(),
+            self.reverse_z,
         );
         if let Some(error) = scope.pop().await {
             return Err(SceneShaderError(error.to_string()));
@@ -1443,17 +1041,35 @@ impl SceneRenderer {
         geometry.opaque_shader = Some((
             self.shader_revision,
             self.transform_layout.clone(),
-            one.0,
-            four.0,
+            one,
+            four,
         ));
         Ok(())
     }
+
     pub fn upload_mesh(
         &self,
         device: &wgpu::Device,
         mesh: &SceneMesh,
     ) -> Result<SceneGeometry, SceneError> {
         self.upload_mesh_with_usage(device, mesh, wgpu::BufferUsages::empty())
+    }
+
+    /// Immutable model drawing. Large meshes retain a compact hierarchy
+    /// over consecutive index ranges for the built-in Lambert camera pass.
+    /// Compute deformation, overlays and shadow draws keep separate paths.
+    /// # Errors
+    /// Propagates mesh validation and device allocation failures.
+    pub fn upload_static_model(
+        &self,
+        device: &wgpu::Device,
+        mesh: &SceneMesh,
+    ) -> Result<SceneGeometry, SceneError> {
+        let mut geometry = self.upload_mesh(device, mesh)?;
+        if crate::VisibilityMode::configured() != crate::VisibilityMode::Off {
+            geometry.clusters = clusters::Clusters::build(mesh);
+        }
+        Ok(geometry)
     }
 
     /// Fixed topology with vertex and normal storage writable by admitted compute work.
@@ -1479,6 +1095,7 @@ impl SceneRenderer {
     ) -> Result<SceneGeometry, SceneError> {
         self.upload_tangent_mesh_with_usage(device, mesh, tangents, wgpu::BufferUsages::empty())
     }
+
     /// Tangent/position/normal streams writable by ordered compute work.
     pub fn upload_compute_tangent_mesh(
         &self,
@@ -1488,6 +1105,7 @@ impl SceneRenderer {
     ) -> Result<SceneGeometry, SceneError> {
         self.upload_tangent_mesh_with_usage(device, mesh, tangents, wgpu::BufferUsages::STORAGE)
     }
+
     fn upload_tangent_mesh_with_usage(
         &self,
         device: &wgpu::Device,
@@ -1505,7 +1123,25 @@ impl SceneRenderer {
         {
             return Err(SceneError::InvalidGeometry);
         }
-        let mut geometry = self.upload_mesh_with_usage(device, mesh, usage)?;
+        // The optional fibre selector rewrites only this tangent mesh's
+        // index stream. Do not request writable indices for ordinary assets.
+        let index_usage = if std::mem::size_of_val(mesh.indices()) as u64
+            <= device.limits().max_storage_buffer_binding_size
+        {
+            usage
+        } else {
+            wgpu::BufferUsages::empty()
+        };
+        let mut geometry = self
+            .upload_mesh_buffer_batch(
+                device,
+                mesh,
+                &[mesh.indices()],
+                [usage, wgpu::BufferUsages::empty(), index_usage],
+                &[],
+            )?
+            .geometries
+            .remove(0);
         let bytes = bytemuck::cast_slice(tangents);
         let mut buffers = crate::ComputeMemoryBudget::for_device(device)
             .allocate_buffer_batch(&[ManagedBufferDescriptor {
@@ -1569,6 +1205,7 @@ impl SceneRenderer {
             return Err(SceneError::InvalidGeometry);
         }
         let view = SceneGeometry {
+            clusters: None,
             identity: next_geometry_identity(),
             revision: 0,
             device: target.device.clone(),
@@ -1614,7 +1251,17 @@ impl SceneRenderer {
         additional_vertex_usage: wgpu::BufferUsages,
     ) -> Result<Vec<SceneGeometry>, SceneError> {
         Ok(self
-            .upload_mesh_buffer_batch(device, mesh, variants, additional_vertex_usage, &[])?
+            .upload_mesh_buffer_batch(
+                device,
+                mesh,
+                variants,
+                [
+                    additional_vertex_usage,
+                    wgpu::BufferUsages::empty(),
+                    wgpu::BufferUsages::empty(),
+                ],
+                &[],
+            )?
             .geometries)
     }
 
@@ -1623,7 +1270,7 @@ impl SceneRenderer {
         device: &wgpu::Device,
         mesh: &SceneMesh,
         variants: &[&[u32]],
-        additional_vertex_usage: wgpu::BufferUsages,
+        [additional_vertex_usage, coordinate_usage, index_usage]: [wgpu::BufferUsages; 3],
         additional_buffers: &[voxy_gpu_core::ManagedBufferDescriptor<'_>],
     ) -> Result<UploadedGeometryBatch, SceneError> {
         use voxy_gpu_core::ManagedBufferDescriptor;
@@ -1656,7 +1303,7 @@ impl SceneRenderer {
         let usages = [
             vertex_usage | additional_vertex_usage,
             vertex_usage | additional_vertex_usage,
-            vertex_usage,
+            vertex_usage | coordinate_usage,
             vertex_usage,
         ];
         let mut descriptors: Vec<_> = (0..4)
@@ -1671,7 +1318,7 @@ impl SceneRenderer {
             label: "scene indices",
             size: indices.len() as u64 * 4,
             contents: Some(bytemuck::cast_slice(indices)),
-            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST | index_usage,
         }));
         descriptors.extend_from_slice(additional_buffers);
         let mut buffers = crate::ComputeMemoryBudget::for_device(device)
@@ -1691,6 +1338,7 @@ impl SceneRenderer {
             .map(|(indices, source)| {
                 let (normal_cache, coordinate_cache) = cache.take().unwrap_or_default();
                 SceneGeometry {
+                    clusters: None,
                     device: device.clone(),
                     vertices: vertices.clone(),
                     normals: normals.clone(),
@@ -1785,6 +1433,7 @@ impl SceneRenderer {
             .map_err(scene_memory_error)?
             .map(std::sync::Arc::new);
         Ok(SceneGeometry {
+            clusters: None,
             device: device.clone(),
             vertices,
             normals,
@@ -1805,1227 +1454,18 @@ impl SceneRenderer {
             revision: 0,
         })
     }
-
-    /// Upload a decoded PNG/JPEG asset with explicit material sampling.
-    /// The queue must belong to this renderer's device.
-    /// # Errors
-    /// Rejects a foreign device or dimensions exceeding GPU limits.
-    pub fn upload_image(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        image: &crate::ImageAsset,
-        sampling: TextureSampling,
-    ) -> Result<SceneTexture, SceneError> {
-        self.upload_texture_with_sampling(
-            device,
-            queue,
-            image.width(),
-            image.height(),
-            image.rgba(),
-            sampling,
-        )
-    }
-
-    /// Uploads RGBA8 sRGB texels. A 1x1 white texture gives vertex-color materials.
-    /// # Errors
-    /// Rejects zero size, unsupported dimensions and wrong byte counts.
-    pub fn upload_texture(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        width: u32,
-        height: u32,
-        rgba: &[u8],
-    ) -> Result<SceneTexture, SceneError> {
-        self.upload_texture_with_sampling(
-            device,
-            queue,
-            width,
-            height,
-            rgba,
-            TextureSampling::default(),
-        )
-    }
-
-    /// Uploads a single-level sRGB texture with explicit addressing/filtering.
-    /// The queue must belong to the renderer's device.
-    /// # Errors
-    /// Rejects a foreign device, dimensions or byte counts before allocation/writes.
-    #[allow(clippy::too_many_arguments)]
-    pub fn upload_texture_with_sampling(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        width: u32,
-        height: u32,
-        rgba: &[u8],
-        sampling: TextureSampling,
-    ) -> Result<SceneTexture, SceneError> {
-        self.upload_texture_levels(device, queue, &[(width, height, rgba)], sampling)
-    }
-
-    /// Upload a complete authored mip chain, ordered from base image to 1x1.
-    /// RGB is interpreted as sRGB and alpha remains linear. The supplied queue
-    /// must belong to this renderer's device.
-    /// # Errors
-    /// Rejects empty/incomplete chains, wrong level dimensions or foreign devices
-    /// before allocating or writing GPU resources.
-    pub fn upload_image_mips(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        images: &[crate::ImageAsset],
-        sampling: TextureSampling,
-    ) -> Result<SceneTexture, SceneError> {
-        let levels: Vec<_> = images
-            .iter()
-            .map(|image| (image.width(), image.height(), image.rgba()))
-            .collect();
-        let Some(&(width, height, _)) = levels.first() else {
-            return Err(SceneError::InvalidTexture);
-        };
-        if levels.len()
-            != usize::try_from(width.max(height).ilog2() + 1)
-                .map_err(|_| SceneError::InvalidTexture)?
-        {
-            return Err(SceneError::InvalidTexture);
-        }
-        self.upload_texture_levels(device, queue, &levels, sampling)
-    }
-
-    fn upload_texture_levels(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        levels: &[(u32, u32, &[u8])],
-        sampling: TextureSampling,
-    ) -> Result<SceneTexture, SceneError> {
-        if !(1..=16).contains(&sampling.anisotropy)
-            || (sampling.anisotropy > 1
-                && (sampling.min_filter != TextureFilter::Linear
-                    || sampling.mag_filter != TextureFilter::Linear
-                    || sampling.mipmap_filter.unwrap_or(sampling.min_filter)
-                        != TextureFilter::Linear))
-        {
-            return Err(SceneError::InvalidTexture);
-        }
-        let &(width, height, _) = levels.first().ok_or(SceneError::InvalidTexture)?;
-        let device = self.resource_device(device)?;
-        for (level, &(w, h, rgba)) in levels.iter().enumerate() {
-            let shift = u32::try_from(level).map_err(|_| SceneError::InvalidTexture)?;
-            let expected = u64::from(w)
-                .checked_mul(u64::from(h))
-                .and_then(|n| n.checked_mul(4));
-            if w == 0
-                || h == 0
-                || w != (width >> shift).max(1)
-                || h != (height >> shift).max(1)
-                || w > device.limits().max_texture_dimension_2d
-                || h > device.limits().max_texture_dimension_2d
-                || expected.and_then(|n| usize::try_from(n).ok()) != Some(rgba.len())
-            {
-                return Err(SceneError::InvalidTexture);
-            }
-        }
-        let texture = crate::ComputeMemoryBudget::for_device(device)
-            .allocate_texture(&wgpu::TextureDescriptor {
-                label: Some("scene image"),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: u32::try_from(levels.len())
-                    .map_err(|_| SceneError::InvalidTexture)?,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            })
-            .map_err(|error| match error {
-                crate::ComputeError::MemoryBudget => SceneError::MemoryBudget,
-                _ => SceneError::InvalidTexture,
-            })?;
-        for (level, &(w, h, rgba)) in levels.iter().enumerate() {
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: u32::try_from(level).map_err(|_| SceneError::InvalidTexture)?,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                rgba,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(w * 4),
-                    rows_per_image: Some(h),
-                },
-                wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
-        self.bind_image(
-            device,
-            texture,
-            sampling,
-            u32::try_from(levels.len()).map_err(|_| SceneError::InvalidTexture)?,
-        )
-    }
-
-    /// Create another material binding without uploading or copying image pixels.
-    /// `mip_levels` restricts the view, allowing base-only and mip-filtered materials
-    /// to share the same allocation.
-    ///
-    /// # Errors
-    /// Rejects foreign devices, invalid sampling or an unavailable mip range.
-    /// Create a filterable colour attachment that can be sampled in a later pass.
-    /// # Errors
-    /// Rejects foreign devices, unsupported formats and invalid dimensions.
-    pub fn create_sampled_color(
-        &self,
-        device: &wgpu::Device,
-        width: u32,
-        height: u32,
-    ) -> Result<SceneTexture, SceneError> {
-        let device = self.resource_device(device)?;
-        if width == 0
-            || height == 0
-            || width > device.limits().max_texture_dimension_2d
-            || height > device.limits().max_texture_dimension_2d
-            || !matches!(
-                self.color_format,
-                wgpu::TextureFormat::Rgba8Unorm
-                    | wgpu::TextureFormat::Rgba8UnormSrgb
-                    | wgpu::TextureFormat::Bgra8Unorm
-                    | wgpu::TextureFormat::Bgra8UnormSrgb
-                    | wgpu::TextureFormat::Rgba16Float
-            )
-        {
-            return Err(SceneError::InvalidTexture);
-        }
-        let texture = crate::ComputeMemoryBudget::for_device(device)
-            .allocate_texture(&wgpu::TextureDescriptor {
-                label: Some("sampled opaque scene colour"),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: self.color_format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC
-                    | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            })
-            .map_err(|error| match error {
-                crate::ComputeError::MemoryBudget => SceneError::MemoryBudget,
-                _ => SceneError::InvalidTexture,
-            })?;
-        self.bind_image(
-            device,
-            texture,
-            TextureSampling {
-                min_filter: TextureFilter::Linear,
-                mag_filter: TextureFilter::Linear,
-                ..TextureSampling::default()
-            },
-            1,
-        )
-    }
-
-    /// Create sampler bindings sharing an existing uploaded image.
-    /// # Errors
-    /// Rejects foreign devices/images, invalid mip counts and unsupported sampling.
-    pub fn texture_binding(
-        &self,
-        device: &wgpu::Device,
-        image: &SceneTexture,
-        sampling: TextureSampling,
-        mip_levels: u32,
-    ) -> Result<SceneTexture, SceneError> {
-        let device = self.resource_device(device)?;
-        if !image.belongs_to(device) {
-            return Err(SceneError::DeviceMismatch);
-        }
-        self.bind_image(device, image.texture.clone(), sampling, mip_levels)
-    }
-
-    pub(crate) fn bind_image(
-        &self,
-        device: &wgpu::Device,
-        texture: std::sync::Arc<voxy_gpu_core::ManagedTexture>,
-        sampling: TextureSampling,
-        mip_levels: u32,
-    ) -> Result<SceneTexture, SceneError> {
-        let device = self.resource_device(device)?;
-        if mip_levels == 0
-            || mip_levels > texture.mip_level_count()
-            || !(1..=16).contains(&sampling.anisotropy)
-            || (sampling.anisotropy > 1
-                && (sampling.min_filter != TextureFilter::Linear
-                    || sampling.mag_filter != TextureFilter::Linear
-                    || sampling.mipmap_filter.unwrap_or(sampling.min_filter)
-                        != TextureFilter::Linear))
-        {
-            return Err(SceneError::InvalidTexture);
-        }
-        let view = texture.create_view(&wgpu::TextureViewDescriptor {
-            mip_level_count: Some(mip_levels),
-            ..wgpu::TextureViewDescriptor::default()
-        });
-        let sampler = device.create_sampler(&sampling.descriptor());
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("scene material"),
-            layout: &self.texture_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
-        Ok(SceneTexture {
-            device: device.clone(),
-            bind_group,
-            texture,
-            sampler,
-        })
-    }
-
-    /// # Errors
-    /// Rejects a foreign device, non-finite matrices or shared memory exhaustion.
-    pub fn create_transform(
-        &self,
-        device: &wgpu::Device,
-        mvp: Mat4,
-    ) -> Result<SceneTransform, SceneError> {
-        let device = self.resource_device(device)?;
-        if !mvp.is_finite() {
-            return Err(SceneError::InvalidTransform);
-        }
-        let mut uniform = Vec::with_capacity(64);
-        uniform.extend(mvp.to_cols_array());
-        uniform.extend(mvp.to_cols_array());
-        uniform.extend([0., 0., 2., 1.]);
-        uniform.extend(Mat4::IDENTITY.to_cols_array());
-        uniform.extend([1.; 4]);
-        uniform.extend([0., 0., 1., 0.]);
-        uniform.extend([0.; 4]);
-        let contents = bytemuck::cast_slice(&uniform);
-        let [buffer] = crate::ComputeMemoryBudget::for_device(device)
-            .allocate_buffers([voxy_gpu_core::ManagedBufferDescriptor {
-                label: "scene MVP and material view",
-                size: contents.len() as u64,
-                contents: Some(contents),
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            }])
-            .map_err(scene_memory_error)?;
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("scene transform"),
-            layout: &self.transform_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: buffer.as_entire_binding(),
-            }],
-        });
-        Ok(SceneTransform { buffer, bind_group })
-    }
-
-    /// Reveals internals with their own depth buffer, preserving self-occlusion.
-    /// `xray_depth` must be a distinct `Depth32Float` target matching the color size.
-    /// Opaque X-ray surfaces are order independent. Transparent internals still
-    /// require sorting; UI is composed last. World depth remains untouched.
-    #[allow(clippy::too_many_arguments)]
-    pub fn encode_with_xray_depth(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        color: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        xray_depth: &wgpu::TextureView,
-        clear: wgpu::Color,
-        draws: &[SceneDraw<'_>],
-    ) {
-        let world: Vec<_> = draws
-            .iter()
-            .filter(|d| !d.overlay && d.geometry.depth_mode != SceneDepthMode::Xray)
-            .map(|d| SceneDraw {
-                geometry: d.geometry,
-                texture: d.texture,
-                transform: d.transform,
-                overlay: false,
-            })
-            .collect();
-        self.encode(encoder, color, depth, clear, &world);
-        for overlay in [false, true] {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(if overlay {
-                    "X-ray UI"
-                } else {
-                    "isolated X-ray internals"
-                }),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: color,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: if overlay { depth } else { xray_depth },
-                    depth_ops: Some(wgpu::Operations {
-                        load: if overlay {
-                            wgpu::LoadOp::Load
-                        } else {
-                            wgpu::LoadOp::Clear(1.0)
-                        },
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            self.encode_draw_stages(
-                &mut pass,
-                draws,
-                (
-                    &self.world_pipeline,
-                    &self.overlay_pipeline,
-                    &self.transparent_pipeline,
-                ),
-                if overlay { 3..4 } else { 2..3 },
-                !overlay,
-            );
-        }
-    }
-
-    /// Draw UI/overlay layers over existing composed color without clearing it.
-    /// Depth is retained; overlay pipeline ignores depth and does not write it.
-    pub fn encode_overlays(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        draws: &[SceneDraw<'_>],
-    ) {
-        self.encode_overlays_region(encoder, target, depth, draws, None);
-    }
-
-    /// Draw per-view overlays after composition into a full-sized depth/color target.
-    pub fn encode_overlays_viewport(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        draws: &[SceneDraw<'_>],
-        viewport: [u32; 4],
-    ) {
-        self.encode_overlays_region(encoder, target, depth, draws, Some(viewport));
-    }
-
-    fn encode_overlays_region(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        draws: &[SceneDraw<'_>],
-        viewport: Option<[u32; 4]>,
-    ) {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("scene overlays after composition"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                resolve_target: None,
-                depth_slice: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        });
-        if let Some([x, y, w, h]) = viewport {
-            pass.set_viewport(x as f32, y as f32, w as f32, h as f32, 0., 1.);
-            pass.set_scissor_rect(x, y, w, h);
-        }
-        pass.set_pipeline(&self.overlay_pipeline);
-        for draw in draws.iter().filter(|draw| draw.overlay) {
-            if let Some(shadow) = &self.shadow {
-                pass.set_bind_group(2, &shadow.group, &[]);
-            }
-            if let Some(environment) = &self.environment {
-                pass.set_bind_group(3, &environment.group, &[]);
-            }
-            pass.set_bind_group(0, &draw.transform.bind_group, &[]);
-            pass.set_bind_group(1, &draw.texture.bind_group, &[]);
-            pass.set_vertex_buffer(0, draw.geometry.vertices.slice(..));
-            pass.set_vertex_buffer(1, draw.geometry.normals.slice(..));
-            pass.set_vertex_buffer(2, draw.geometry.material_parameters.slice(..));
-            pass.set_vertex_buffer(3, draw.geometry.material_coordinates.slice(..));
-            if let Some(tangents) = &draw.geometry.tangents {
-                pass.set_vertex_buffer(4, tangents.slice(..));
-            }
-            pass.set_index_buffer(draw.geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..draw.geometry.index_count, 0, 0..1);
-        }
-    }
-
-    /// Draw depth-tested layers over existing colour/depth without clearing or depth writes.
-    pub fn encode_transparent_over(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        draws: &[SceneDraw<'_>],
-    ) {
-        self.encode_transparent_pass(
-            encoder,
-            target,
-            depth,
-            None,
-            draws,
-            &self.transparent_pipeline,
-        );
-    }
-    /// Composite depth-tested four-sample layers and resolve to a single-sample target.
-    /// # Errors
-    /// Rejects renderers without four-sample pipelines before recording commands.
-    pub fn encode_transparent_over_msaa4(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        resolve: &wgpu::TextureView,
-        draws: &[SceneDraw<'_>],
-    ) -> Result<(), SceneError> {
-        let pipelines = self
-            .msaa_pipelines
-            .as_ref()
-            .ok_or(SceneError::MultisamplingNotEnabled)?;
-        self.encode_transparent_pass(encoder, target, depth, Some(resolve), draws, &pipelines.2);
-        Ok(())
-    }
-    fn encode_transparent_pass(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        resolve: Option<&wgpu::TextureView>,
-        draws: &[SceneDraw<'_>],
-        pipeline: &wgpu::RenderPipeline,
-    ) {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("transparent scene colour composition"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                resolve_target: resolve,
-                depth_slice: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        });
-        pass.set_pipeline(pipeline);
-        for draw in draws.iter().filter(|draw| !draw.overlay) {
-            if let Some(shadow) = &self.shadow {
-                pass.set_bind_group(2, &shadow.group, &[]);
-            }
-            if let Some(environment) = &self.environment {
-                pass.set_bind_group(3, &environment.group, &[]);
-            }
-            pass.set_bind_group(0, &draw.transform.bind_group, &[]);
-            pass.set_bind_group(1, &draw.texture.bind_group, &[]);
-            pass.set_vertex_buffer(0, draw.geometry.vertices.slice(..));
-            pass.set_vertex_buffer(1, draw.geometry.normals.slice(..));
-            pass.set_vertex_buffer(2, draw.geometry.material_parameters.slice(..));
-            pass.set_vertex_buffer(3, draw.geometry.material_coordinates.slice(..));
-            if let Some(tangents) = &draw.geometry.tangents {
-                pass.set_vertex_buffer(4, tangents.slice(..));
-            }
-            pass.set_index_buffer(draw.geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..draw.geometry.index_count, 0, 0..1);
-        }
-    }
-
-    /// Records opaque, transparent, X-ray and overlay layers in that order.
-    /// Preserves caller order within each layer; alpha geometry needs back-to-front sorting.
-    pub fn encode(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        color: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        clear: wgpu::Color,
-        draws: &[SceneDraw<'_>],
-    ) {
-        self.encode_pass(
-            encoder,
-            color,
-            depth,
-            None,
-            clear,
-            draws,
-            (
-                &self.world_pipeline,
-                &self.overlay_pipeline,
-                &self.transparent_pipeline,
-            ),
-            None,
-        );
-    }
-
-    /// Records opaque, transparent, X-ray and overlay layers over an existing color attachment
-    /// (such as a pre-rendered HDR voxel pass) without clearing `color`, while clearing `depth`
-    /// to `1.0` so the scene draws have full self-occlusion.
-    pub fn encode_over(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        color: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        draws: &[SceneDraw<'_>],
-    ) {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("scene over existing HDR color"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: color,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: None,
-            ..Default::default()
-        });
-        self.encode_draws(
-            &mut pass,
-            draws,
-            (
-                &self.world_pipeline,
-                &self.overlay_pipeline,
-                &self.transparent_pipeline,
-            ),
-        );
-    }
-
-    /// Timestamp the ordinary single-sample scene pass. Query indices/type and
-    /// device must satisfy wgpu validation. Does not measure presentation or
-    /// other shadow/composition passes. Rejects unavailable timing before encoding.
-    #[allow(clippy::too_many_arguments)]
-    pub fn encode_profiled(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        color: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        clear: wgpu::Color,
-        draws: &[SceneDraw<'_>],
-        timestamps: wgpu::RenderPassTimestampWrites<'_>,
-    ) -> Result<(), SceneError> {
-        if !self
-            .device
-            .features()
-            .contains(wgpu::Features::TIMESTAMP_QUERY)
-        {
-            return Err(SceneError::TimestampQueriesNotEnabled);
-        }
-        self.encode_pass(
-            encoder,
-            color,
-            depth,
-            None,
-            clear,
-            draws,
-            (
-                &self.world_pipeline,
-                &self.overlay_pipeline,
-                &self.transparent_pipeline,
-            ),
-            Some(timestamps),
-        );
-        Ok(())
-    }
-
-    /// Records disjoint views in one pass, clearing color/depth once. Each view
-    /// has its own viewport and scissor; its overlays cannot escape that region.
-    /// Views must reference base-mip, single-sample color/depth targets of equal
-    /// dimensions. Separate transforms are required when cameras differ.
-    /// # Errors
-    /// Rejects empty, overflowing, out-of-target or overlapping regions before
-    /// recording commands. Overlap requires separate depth targets/composition.
-    pub fn encode_views(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        color: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        clear: wgpu::Color,
-        views: &[SceneView<'_>],
-    ) -> Result<(), SceneError> {
-        self.encode_view_pass(
-            encoder,
-            color,
-            depth,
-            views,
-            ViewPass {
-                resolve: None,
-                color_load: wgpu::LoadOp::Clear(clear),
-                depth_load: wgpu::LoadOp::Clear(1.),
-                pipelines: (
-                    &self.world_pipeline,
-                    &self.overlay_pipeline,
-                    &self.transparent_pipeline,
-                ),
-                stages: 0..4,
-                isolated_xray: false,
-            },
-        )
-    }
-
-    /// Resolves all disjoint views together after one four-sample pass.
-    /// # Errors
-    /// Rejects missing MSAA pipelines, inconsistent sample counts/target sizes,
-    /// or invalid view regions before recording commands.
-    #[allow(clippy::too_many_arguments)]
-    pub fn encode_views_msaa4(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        color: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        resolve: &wgpu::TextureView,
-        clear: wgpu::Color,
-        views: &[SceneView<'_>],
-    ) -> Result<(), SceneError> {
-        let (world, overlay, transparent) = self
-            .msaa_pipelines
-            .as_ref()
-            .ok_or(SceneError::MultisamplingNotEnabled)?;
-        self.encode_view_pass(
-            encoder,
-            color,
-            depth,
-            views,
-            ViewPass {
-                resolve: Some(resolve),
-                color_load: wgpu::LoadOp::Clear(clear),
-                depth_load: wgpu::LoadOp::Clear(1.),
-                pipelines: (world, overlay, transparent),
-                stages: 0..4,
-                isolated_xray: false,
-            },
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn encode_view_pass(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        color: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        views: &[SceneView<'_>],
-        setup: ViewPass<'_>,
-    ) -> Result<(), SceneError> {
-        let size = color.texture().size();
-        if size != depth.texture().size()
-            || color.texture().sample_count() != if setup.resolve.is_some() { 4 } else { 1 }
-            || depth.texture().sample_count() != color.texture().sample_count()
-        {
-            return Err(SceneError::InvalidGeometry);
-        }
-        if setup.resolve.is_some_and(|target| {
-            target.texture().size() != size || target.texture().sample_count() != 1
-        }) {
-            return Err(SceneError::InvalidGeometry);
-        }
-        validate_view_regions([size.width, size.height], views)?;
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("disjoint scene views"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: color,
-                depth_slice: None,
-                resolve_target: setup.resolve,
-                ops: wgpu::Operations {
-                    load: setup.color_load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth,
-                depth_ops: Some(wgpu::Operations {
-                    load: setup.depth_load,
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        });
-        for view in views {
-            let [x, y, width, height] = view.viewport;
-            pass.set_viewport(x as f32, y as f32, width as f32, height as f32, 0., 1.);
-            pass.set_scissor_rect(x, y, width, height);
-            self.encode_draw_stages(
-                &mut pass,
-                view.draws,
-                setup.pipelines,
-                setup.stages.clone(),
-                setup.isolated_xray,
-            );
-        }
-        Ok(())
-    }
-
-    /// Composes viewport-local content followed by whole-target editor/game UI.
-    /// The final overlay pass starts with the target's full viewport, so it does
-    /// not inherit the last scene view's scissor or viewport.
-    /// # Errors
-    /// Rejects non-overlay global draws and invalid view regions before encoding.
-    #[allow(clippy::too_many_arguments)]
-    pub fn encode_view_frame(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        color: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        clear: wgpu::Color,
-        views: &[SceneView<'_>],
-        overlays: &[SceneDraw<'_>],
-    ) -> Result<(), SceneError> {
-        self.encode_view_frame_targets(
-            encoder,
-            SceneViewTargets {
-                color,
-                depth,
-                xray_depth: None,
-                resolve: None,
-                overlay_depth: depth,
-            },
-            clear,
-            views,
-            overlays,
-        )
-    }
-
-    /// Four-sample scene views followed by single-sample full-window UI. UI uses
-    /// its own depth attachment and does not read or overwrite world depth.
-    /// # Errors
-    /// Rejects non-overlay global draws, invalid targets/regions and missing MSAA.
-    #[allow(clippy::too_many_arguments)]
-    pub fn encode_view_frame_msaa4(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        msaa: (&wgpu::TextureView, &wgpu::TextureView),
-        output: &wgpu::TextureView,
-        overlay_depth: &wgpu::TextureView,
-        clear: wgpu::Color,
-        views: &[SceneView<'_>],
-        overlays: &[SceneDraw<'_>],
-    ) -> Result<(), SceneError> {
-        self.encode_view_frame_targets(
-            encoder,
-            SceneViewTargets {
-                color: msaa.0,
-                depth: msaa.1,
-                xray_depth: None,
-                resolve: Some(output),
-                overlay_depth,
-            },
-            clear,
-            views,
-            overlays,
-        )
-    }
-
-    /// Composes disjoint worlds, self-occluding X-ray internals, view-local UI,
-    /// then global UI. World depth is never cleared by the X-ray/UI passes.
-    /// # Errors
-    /// Validates regions, sizes, sample counts and mandatory nonaliased X-ray
-    /// depth before encoding. Views use matching base-mip attachment formats.
-    pub fn encode_view_frame_targets(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        targets: SceneViewTargets<'_>,
-        clear: wgpu::Color,
-        views: &[SceneView<'_>],
-        overlays: &[SceneDraw<'_>],
-    ) -> Result<(), SceneError> {
-        let size = targets.color.texture().size();
-        let samples = if targets.resolve.is_some() { 4 } else { 1 };
-        let output = targets.resolve.unwrap_or(targets.color);
-        let has_xray = views
-            .iter()
-            .flat_map(|view| view.draws)
-            .any(|draw| !draw.overlay && draw.geometry.depth_mode == SceneDepthMode::Xray);
-        if overlays.iter().any(|draw| !draw.overlay)
-            || targets.color.texture().sample_count() != samples
-            || targets.depth.texture().size() != size
-            || targets.depth.texture().sample_count() != samples
-            || targets.depth.texture().format() != wgpu::TextureFormat::Depth32Float
-            || output.texture().size() != size
-            || output.texture().sample_count() != 1
-            || targets.overlay_depth.texture().size() != size
-            || targets.overlay_depth.texture().sample_count() != 1
-            || targets.overlay_depth.texture().format() != wgpu::TextureFormat::Depth32Float
-            || (has_xray && targets.xray_depth.is_none())
-            || targets.xray_depth.is_some_and(|depth| {
-                depth.texture() == targets.depth.texture()
-                    || depth.texture().size() != size
-                    || depth.texture().sample_count() != samples
-                    || depth.texture().format() != wgpu::TextureFormat::Depth32Float
-            })
-        {
-            return Err(SceneError::InvalidGeometry);
-        }
-        validate_view_regions([size.width, size.height], views)?;
-        let pipelines = if samples == 4 {
-            let (world, overlay, transparent) = self
-                .msaa_pipelines
-                .as_ref()
-                .ok_or(SceneError::MultisamplingNotEnabled)?;
-            (world, overlay, transparent)
-        } else {
-            (
-                &self.world_pipeline,
-                &self.overlay_pipeline,
-                &self.transparent_pipeline,
-            )
-        };
-        self.encode_view_pass(
-            encoder,
-            targets.color,
-            targets.depth,
-            views,
-            ViewPass {
-                resolve: targets.resolve,
-                color_load: wgpu::LoadOp::Clear(clear),
-                depth_load: wgpu::LoadOp::Clear(1.),
-                pipelines,
-                stages: if has_xray { 0..2 } else { 0..4 },
-                isolated_xray: false,
-            },
-        )?;
-        if has_xray {
-            self.encode_view_pass(
-                encoder,
-                targets.color,
-                targets.xray_depth.unwrap(),
-                views,
-                ViewPass {
-                    resolve: targets.resolve,
-                    color_load: wgpu::LoadOp::Load,
-                    depth_load: wgpu::LoadOp::Clear(1.),
-                    pipelines,
-                    stages: 2..3,
-                    isolated_xray: true,
-                },
-            )?;
-            if views
-                .iter()
-                .flat_map(|view| view.draws)
-                .any(|draw| draw.overlay)
-            {
-                self.encode_view_pass(
-                    encoder,
-                    targets.color,
-                    targets.depth,
-                    views,
-                    ViewPass {
-                        resolve: targets.resolve,
-                        color_load: wgpu::LoadOp::Load,
-                        depth_load: wgpu::LoadOp::Load,
-                        pipelines,
-                        stages: 3..4,
-                        isolated_xray: false,
-                    },
-                )?;
-            }
-        }
-        if !overlays.is_empty() {
-            self.encode_overlays(encoder, output, targets.overlay_depth, overlays);
-        }
-        Ok(())
-    }
-
-    /// Compose refractive layers against this frame's shaded world, then draw UI.
-    /// The sampled background must be distinct from the output. Layer shaders
-    /// receive it as their texture. Re-rendering the world into the output avoids
-    /// requiring `COPY_DST` usage on acquired surface textures.
-    /// # Errors
-    /// Rejects a foreign background, unsupported MSAA, X-ray world geometry,
-    /// or overlay layers before recording commands.
-    #[allow(clippy::too_many_arguments)]
-    pub fn encode_refractive_layers(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        output: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        msaa: Option<(&wgpu::TextureView, &wgpu::TextureView)>,
-        background: &SceneTexture,
-        clear: wgpu::Color,
-        draws: &[SceneDraw<'_>],
-        layers: &[SceneDraw<'_>],
-    ) -> Result<(), SceneError> {
-        if !background.belongs_to(&self.device) {
-            return Err(SceneError::DeviceMismatch);
-        }
-        if msaa.is_some() && self.msaa_pipelines.is_none() {
-            return Err(SceneError::MultisamplingNotEnabled);
-        }
-        if draws
-            .iter()
-            .any(|d| !d.overlay && d.geometry.depth_mode() == SceneDepthMode::Xray)
-            || layers.iter().any(|d| d.overlay)
-        {
-            return Err(SceneError::InvalidGeometry);
-        }
-        let world: Vec<_> = draws
-            .iter()
-            .filter(|d| !d.overlay)
-            .map(|d| SceneDraw {
-                geometry: d.geometry,
-                texture: d.texture,
-                transform: d.transform,
-                overlay: false,
-            })
-            .collect();
-        let wet: Vec<_> = layers
-            .iter()
-            .map(|d| SceneDraw {
-                geometry: d.geometry,
-                texture: background,
-                transform: d.transform,
-                overlay: false,
-            })
-            .collect();
-        let sampled = background
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        if let Some((color, multisampled_depth)) = msaa {
-            self.encode_msaa4(encoder, color, multisampled_depth, &sampled, clear, &world)?;
-            self.encode_msaa4(encoder, color, multisampled_depth, output, clear, &world)?;
-            self.encode_transparent_over_msaa4(encoder, color, multisampled_depth, output, &wet)?;
-        } else {
-            self.encode(encoder, &sampled, depth, clear, &world);
-            self.encode(encoder, output, depth, clear, &world);
-            self.encode_transparent_over(encoder, output, depth, &wet);
-        }
-        self.encode_overlays(encoder, output, depth, draws);
-        Ok(())
-    }
-
-    /// Resolves four-sample geometry coverage into a single-sample color target.
-    /// # Errors
-    /// Rejects renderers created without four-sample pipelines.
-    #[allow(clippy::too_many_arguments)]
-    pub fn encode_msaa4(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        color: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        resolve: &wgpu::TextureView,
-        clear: wgpu::Color,
-        draws: &[SceneDraw<'_>],
-    ) -> Result<(), SceneError> {
-        let (world, overlay, transparent) = self
-            .msaa_pipelines
-            .as_ref()
-            .ok_or(SceneError::MultisamplingNotEnabled)?;
-        self.encode_pass(
-            encoder,
-            color,
-            depth,
-            Some(resolve),
-            clear,
-            draws,
-            (world, overlay, transparent),
-            None,
-        );
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn encode_pass(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        color: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
-        resolve: Option<&wgpu::TextureView>,
-        clear: wgpu::Color,
-        draws: &[SceneDraw<'_>],
-        pipelines: (
-            &wgpu::RenderPipeline,
-            &wgpu::RenderPipeline,
-            &wgpu::RenderPipeline,
-        ),
-        timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
-    ) {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("general 2D/3D scene"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: color,
-                depth_slice: None,
-                resolve_target: resolve,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(clear),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            timestamp_writes,
-            ..Default::default()
-        });
-        self.encode_draws(&mut pass, draws, pipelines);
-    }
-
-    fn encode_draws(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        draws: &[SceneDraw<'_>],
-        pipelines: (
-            &wgpu::RenderPipeline,
-            &wgpu::RenderPipeline,
-            &wgpu::RenderPipeline,
-        ),
-    ) {
-        self.encode_draw_stages(pass, draws, pipelines, 0..4, false);
-    }
-
-    fn encode_draw_stages(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        draws: &[SceneDraw<'_>],
-        pipelines: (
-            &wgpu::RenderPipeline,
-            &wgpu::RenderPipeline,
-            &wgpu::RenderPipeline,
-        ),
-        stages: std::ops::Range<u8>,
-        isolated_xray: bool,
-    ) {
-        // Opaque depth first, then ghost shells, revealed internals, finally UI.
-        for stage in stages {
-            pass.set_pipeline(match stage {
-                0 => pipelines.0,
-                1 => pipelines.2,
-                2 if isolated_xray => pipelines.0,
-                _ => pipelines.1,
-            });
-            for draw in draws.iter().filter(|draw| {
-                let draw_stage = if draw.overlay {
-                    3
-                } else {
-                    match draw.geometry.depth_mode {
-                        SceneDepthMode::Opaque => 0,
-                        SceneDepthMode::Transparent => 1,
-                        SceneDepthMode::Xray => 2,
-                    }
-                };
-                draw_stage == stage
-            }) {
-                if stage == 0 {
-                    let msaa = self
-                        .msaa_pipelines
-                        .as_ref()
-                        .is_some_and(|p| std::ptr::eq(pipelines.0, &raw const p.0));
-                    pass.set_pipeline(
-                        draw.geometry
-                            .opaque_shader
-                            .as_ref()
-                            .filter(|p| p.0 == self.shader_revision && p.1 == self.transform_layout)
-                            .map_or(pipelines.0, |p| if msaa { &p.3 } else { &p.2 }),
-                    );
-                }
-                if let Some(shadow) = &self.shadow {
-                    pass.set_bind_group(2, &shadow.group, &[]);
-                }
-                if let Some(environment) = &self.environment {
-                    pass.set_bind_group(3, &environment.group, &[]);
-                }
-                pass.set_bind_group(0, &draw.transform.bind_group, &[]);
-                pass.set_bind_group(1, &draw.texture.bind_group, &[]);
-                pass.set_vertex_buffer(0, draw.geometry.vertices.slice(..));
-                pass.set_vertex_buffer(1, draw.geometry.normals.slice(..));
-                pass.set_vertex_buffer(2, draw.geometry.material_parameters.slice(..));
-                pass.set_vertex_buffer(3, draw.geometry.material_coordinates.slice(..));
-                if let Some(tangents) = &draw.geometry.tangents {
-                    pass.set_vertex_buffer(4, tangents.slice(..));
-                }
-                pass.set_index_buffer(draw.geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..draw.geometry.index_count, 0, 0..1);
-            }
-        }
-    }
-}
-
-fn validate_view_regions(size: [u32; 2], views: &[SceneView<'_>]) -> Result<(), SceneError> {
-    for (index, view) in views.iter().enumerate() {
-        let [x, y, w, h] = view.viewport;
-        let right = x.checked_add(w).ok_or(SceneError::InvalidGeometry)?;
-        let bottom = y.checked_add(h).ok_or(SceneError::InvalidGeometry)?;
-        if w == 0 || h == 0 || right > size[0] || bottom > size[1] {
-            return Err(SceneError::InvalidGeometry);
-        }
-        for prior in &views[..index] {
-            let [px, py, pw, ph] = prior.viewport;
-            if x < px + pw && px < right && y < py + ph && py < bottom {
-                return Err(SceneError::InvalidGeometry);
-            }
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
 #[path = "scene/multi_view_tests.rs"]
 mod multi_view_tests;
 
+mod auto_lod;
+mod clusters;
 mod lod_geometry;
 #[cfg(test)]
 mod tests;
-pub use lod_geometry::{SceneLodGeometry, SceneLodHistory};
+pub use lod_geometry::{SceneLodGeometry, SceneLodHistory, SceneLodRequest};
 mod skinning;
 pub use skinning::{
     SceneSkinError, SceneSkinInstance, SceneSkinLodLevel, SceneSkinPose, SceneSkinSource,

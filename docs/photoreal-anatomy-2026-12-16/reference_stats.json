@@ -1,0 +1,2899 @@
+{
+  "schema": "voxy.reference_folder_stats.v1",
+  "folder": "/Users/themoretheless/pCloud Drive/nyash",
+  "analyzed": "2026-12-16",
+  "privacy": "aggregate statistics only; no reference images copied, embedded or committed",
+  "inventory": {
+    "total_files_media": 7226,
+    "images": 7225,
+    "video_mp4": 1,
+    "images_payload_gb": 1.91,
+    "video_payload_gb": 1.04,
+    "total_payload_gb": 2.95,
+    "formats": {
+      "jpg": 6841,
+      "png": 358,
+      "jpeg": 19,
+      "gif": 5,
+      "webp": 2,
+      "mp4": 1
+    },
+    "directories": {
+      "root": 6802,
+      "sorted": 419,
+      "New folder (7)": 5
+    },
+    "naming_groups": {
+      "NYASH_ prefix": 4959,
+      "screenshot/PNG/IMG_": 1287,
+      "sorted": 419,
+      "VK-style ID": 303,
+      "other": 232,
+      "UUID": 11,
+      "image-N": 10,
+      "New folder (7)": 5
+    },
+    "dimensions": {
+      "width_median": 640,
+      "width_min": 180,
+      "width_max": 4080,
+      "height_median": 777,
+      "height_min": 140,
+      "height_max": 5616,
+      "megapixels_median": 0.52,
+      "megapixels_max": 21.03,
+      "portrait": 4617,
+      "landscape": 2478,
+      "square": 130
+    },
+    "quality": {
+      "short_side_le_480": 1940,
+      "short_side_le_720": 5110,
+      "short_side_ge_900": 882,
+      "short_side_ge_1080": 518,
+      "sorted_short_side_median": 853,
+      "root_short_side_median": 594
+    },
+    "duplicates": {
+      "unique_md5": 7212,
+      "duplicate_groups": 13,
+      "extra_copies": 13,
+      "sorted_names_also_in_root": 10
+    },
+    "corrupt": {
+      "unreadable_or_truncated": 1,
+      "example": "New folder (7)/12.jpg"
+    },
+    "exif_first_800": {
+      "with_exif": 787,
+      "with_date": 419,
+      "with_camera_model": 0
+    }
+  },
+  "content": {
+    "classification": "mixed explicit adult internet material: modern amateur/studio photos, vintage/retro scans, screenshots/memes, a few close-ups; not a controlled anatomical reference set",
+    "curated_subset": "sorted/ (419) appears to be a manually curated selection; root is a raw dump; New folder (7) holds 5 vintage photos",
+    "watermarks_or_brands": "visible on many images (e.g. PornHub, BANG, trahbabah, NYASH-style marks)",
+    "typical_lighting": "amateur flash, phone HDR, window/ambient, mixed white balance; occasional studio; few controlled macro setups",
+    "coverage": "mostly full-body/selfie/sex-act views; vulva/areola macro coverage is a minority; high-skin-fraction (close-up) images are common but not clinical or consistently lit",
+    "provenance": "scraped third-party content; consent, age and licensing cannot be verified from files; not usable as texture/model assets or for redistribution"
+  },
+  "reference_color_statistics": {
+    "method": "skin mask in YCbCr + saturation/gating over 419 sorted images and 300 random root images (thumbnails <=512 px); medians/percentiles over skin pixels, aggregate only",
+    "sorted_419": {
+      "skin_median_rgb_srgb": [
+        0.7216,
+        0.549,
+        0.4471
+      ],
+      "skin_p10_rgb_srgb": [
+        0.4039,
+        0.2667,
+        0.1922
+      ],
+      "skin_p90_rgb_srgb": [
+        0.9137,
+        0.7686,
+        0.6941
+      ],
+      "median_saturation": 0.3625,
+      "median_luma": 0.5896,
+      "luma_p10": 0.3031,
+      "luma_p90": 0.7969,
+      "per_image_median_skin_fraction": 0.5739,
+      "closeups_skin_gt_0.55": 221
+    },
+    "root_sample_300": {
+      "skin_median_rgb_srgb": [
+        0.7294,
+        0.5412,
+        0.4275
+      ],
+      "median_saturation": 0.3846,
+      "median_luma": 0.5868,
+      "luma_p10": 0.2981,
+      "luma_p90": 0.8063,
+      "per_image_median_skin_fraction": 0.5594,
+      "closeups_skin_gt_0.55": 152
+    },
+    "redder_mucosa_like_pixels_sorted": {
+      "median_rgb_srgb": [
+        0.6549,
+        0.4353,
+        0.3294
+      ],
+      "median_saturation": 0.4725,
+      "median_luma": 0.4897
+    }
+  },
+  "render_comparison": {
+    "target_interpretation": "skin median ~ (0.73, 0.55, 0.44) sRGB, saturation ~0.36, luma ~0.59, luma p10..p90 ~0.30..0.80",
+    "first_pass_final": {
+      "labia_cycles_lookdev.png": {
+        "median_rgb_srgb": [
+          0.678,
+          0.526,
+          0.478
+        ],
+        "median_saturation": 0.281,
+        "median_luma": 0.562,
+        "luma_p10": 0.36,
+        "luma_p90": 0.664
+      },
+      "breasts_cycles_cold.png": {
+        "median_rgb_srgb": [
+          0.757,
+          0.58,
+          0.502
+        ],
+        "median_saturation": 0.34,
+        "median_luma": 0.625,
+        "luma_p10": 0.5,
+        "luma_p90": 0.703
+      }
+    },
+    "reference_informed_lighting_test": {
+      "note": "warmer/directional key, reduced cool fill and HDRI; raw renders measured",
+      "labia_v2_raw": {
+        "median_rgb_srgb": [
+          0.749,
+          0.584,
+          0.522
+        ],
+        "median_saturation": 0.286,
+        "median_luma": 0.624,
+        "luma_p10": 0.369,
+        "luma_p90": 0.759
+      },
+      "breasts_v2_raw": {
+        "median_rgb_srgb": [
+          0.741,
+          0.576,
+          0.502
+        ],
+        "median_saturation": 0.321,
+        "median_luma": 0.617,
+        "luma_p10": 0.425,
+        "luma_p90": 0.697
+      },
+      "after_grade_test": {
+        "labia_v2_graded": {
+          "median_rgb_srgb": [
+            0.69,
+            0.502,
+            0.431
+          ],
+          "median_saturation": 0.354,
+          "median_luma": 0.549,
+          "luma_p10": 0.352,
+          "luma_p90": 0.669
+        },
+        "breasts_v2_graded": {
+          "median_rgb_srgb": [
+            0.725,
+            0.549,
+            0.463
+          ],
+          "median_saturation": 0.375,
+          "median_luma": 0.592,
+          "luma_p10": 0.38,
+          "luma_p90": 0.68
+        }
+      }
+    }
+  },
+  "conclusions": [
+    "reference photos confirm the earlier critique: the first-pass renders were too cool/blue, slightly too flat and waxy; skin target is warmer with a wider tonal range",
+    "reference photos cannot supply the missing 3D geometry, calibrated SSS or clean PBR/SSS maps: mostly low/medium resolution, mixed lighting, watermarks, varied subjects and explicit non-clinical framing",
+    "use them only as private visual reference for palette/lighting/anatomy variability after selecting rights-cleared, consent/age-verified non-identifying close-ups; do not ingest, copy or redistribute them as assets",
+    "matching aggregate palette/contrast improves the look-dev but does not make the image photographic; the dominant remaining gap is still scan/sculpt geometry and photo-grade texture sets"
+  ],
+  "selected_references": {
+    "date": "2026-12-16",
+    "criteria": "adult, no ambiguous-age subjects; visible vulva/labia or breast/areola; high enough resolution; non-identifying crops; useful for procedural generation traits; no photo pixels copied to repository",
+    "count": 6,
+    "ids": [
+      "V1",
+      "V2",
+      "V3",
+      "V4",
+      "B1",
+      "B2"
+    ],
+    "local_manifest": "/private/tmp/voxy-photoreal/reference/selection.json (local only; source filenames and crops are not committed)",
+    "crop_stats": {
+      "V1": {
+        "category": "vulva",
+        "source": "61781605_009_68c7.jpg",
+        "crop": [
+          0,
+          40,
+          1200,
+          780
+        ],
+        "size": [
+          900,
+          555
+        ],
+        "skin": {
+          "n": 334772,
+          "median_rgb": [
+            0.7839999794960022,
+            0.6079999804496765,
+            0.49399998784065247
+          ],
+          "p10_rgb": [
+            0.4819999933242798,
+            0.3330000042915344,
+            0.23499999940395355
+          ],
+          "p90_rgb": [
+            0.9139999747276306,
+            0.7490000128746033,
+            0.6349999904632568
+          ],
+          "median_sat": 0.362,
+          "median_luma": 0.646,
+          "luma_p10": 0.368,
+          "luma_p90": 0.784
+        },
+        "red_tissue": {
+          "n": 296999,
+          "median_rgb": [
+            0.7609999775886536,
+            0.5759999752044678,
+            0.46700000762939453
+          ],
+          "p10_rgb": [
+            0.4309999942779541,
+            0.2669999897480011,
+            0.18400000035762787
+          ],
+          "p90_rgb": [
+            0.9020000100135803,
+            0.7250000238418579,
+            0.6119999885559082
+          ],
+          "median_sat": 0.386,
+          "median_luma": 0.62,
+          "luma_p10": 0.31,
+          "luma_p90": 0.765
+        },
+        "dark_fraction": 0.207,
+        "skin_fraction": 0.67,
+        "red_fraction": 0.595
+      },
+      "V2": {
+        "category": "vulva",
+        "source": "61781605_014_7877.jpg",
+        "crop": [
+          250,
+          100,
+          1150,
+          780
+        ],
+        "size": [
+          900,
+          680
+        ],
+        "skin": {
+          "n": 580441,
+          "median_rgb": [
+            0.7919999957084656,
+            0.5920000076293945,
+            0.5019999742507935
+          ],
+          "p10_rgb": [
+            0.4390000104904175,
+            0.24300000071525574,
+            0.18799999356269836
+          ],
+          "p90_rgb": [
+            0.9179999828338623,
+            0.753000020980835,
+            0.6669999957084656
+          ],
+          "median_sat": 0.356,
+          "median_luma": 0.641,
+          "luma_p10": 0.298,
+          "luma_p90": 0.79
+        },
+        "red_tissue": {
+          "n": 482210,
+          "median_rgb": [
+            0.722000002861023,
+            0.5139999985694885,
+            0.4390000104904175
+          ],
+          "p10_rgb": [
+            0.40400001406669617,
+            0.20800000429153442,
+            0.14900000393390656
+          ],
+          "p90_rgb": [
+            0.8980000019073486,
+            0.7139999866485596,
+            0.6269999742507935
+          ],
+          "median_sat": 0.394,
+          "median_luma": 0.568,
+          "luma_p10": 0.262,
+          "luma_p90": 0.757
+        },
+        "dark_fraction": 0.058,
+        "skin_fraction": 0.948,
+        "red_fraction": 0.788
+      },
+      "V3": {
+        "category": "vulva",
+        "source": "257104.jpg",
+        "crop": [
+          450,
+          1250,
+          1200,
+          2050
+        ],
+        "size": [
+          750,
+          800
+        ],
+        "skin": {
+          "n": 410625,
+          "median_rgb": [
+            0.6819999814033508,
+            0.5799999833106995,
+            0.5370000004768372
+          ],
+          "p10_rgb": [
+            0.5960000157356262,
+            0.46299999952316284,
+            0.4269999861717224
+          ],
+          "p90_rgb": [
+            0.8119999766349792,
+            0.7179999947547913,
+            0.6629999876022339
+          ],
+          "median_sat": 0.218,
+          "median_luma": 0.608,
+          "luma_p10": 0.501,
+          "luma_p90": 0.741
+        },
+        "red_tissue": {
+          "n": 145709,
+          "median_rgb": [
+            0.5920000076293945,
+            0.44699999690055847,
+            0.4309999942779541
+          ],
+          "p10_rgb": [
+            0.4819999933242798,
+            0.32199999690055847,
+            0.3409999907016754
+          ],
+          "p90_rgb": [
+            0.7179999947547913,
+            0.5609999895095825,
+            0.5019999742507935
+          ],
+          "median_sat": 0.3,
+          "median_luma": 0.489,
+          "luma_p10": 0.373,
+          "luma_p90": 0.6
+        },
+        "dark_fraction": 0.002,
+        "skin_fraction": 0.684,
+        "red_fraction": 0.243
+      },
+      "V4": {
+        "category": "vulva",
+        "source": "61781605_012_c1be.jpg",
+        "crop": [
+          250,
+          100,
+          1150,
+          780
+        ],
+        "size": [
+          900,
+          680
+        ],
+        "skin": {
+          "n": 495497,
+          "median_rgb": [
+            0.7919999957084656,
+            0.6039999723434448,
+            0.5370000004768372
+          ],
+          "p10_rgb": [
+            0.5690000057220459,
+            0.3490000069141388,
+            0.3100000023841858
+          ],
+          "p90_rgb": [
+            0.925000011920929,
+            0.7760000228881836,
+            0.6940000057220459
+          ],
+          "median_sat": 0.317,
+          "median_luma": 0.651,
+          "luma_p10": 0.413,
+          "luma_p90": 0.811
+        },
+        "red_tissue": {
+          "n": 355341,
+          "median_rgb": [
+            0.7450000047683716,
+            0.5410000085830688,
+            0.4749999940395355
+          ],
+          "p10_rgb": [
+            0.5329999923706055,
+            0.32199999690055847,
+            0.27799999713897705
+          ],
+          "p90_rgb": [
+            0.8899999856948853,
+            0.7099999785423279,
+            0.6349999904632568
+          ],
+          "median_sat": 0.363,
+          "median_luma": 0.595,
+          "luma_p10": 0.383,
+          "luma_p90": 0.753
+        },
+        "dark_fraction": 0.018,
+        "skin_fraction": 0.81,
+        "red_fraction": 0.581
+      },
+      "B1": {
+        "category": "breast",
+        "source": "2025-12-01 11-51-09.png",
+        "crop": [
+          400,
+          650,
+          1650,
+          1450
+        ],
+        "size": [
+          900,
+          576
+        ],
+        "skin": {
+          "n": 315563,
+          "median_rgb": [
+            0.8709999918937683,
+            0.7099999785423279,
+            0.6200000047683716
+          ],
+          "p10_rgb": [
+            0.5370000004768372,
+            0.3880000114440918,
+            0.3449999988079071
+          ],
+          "p90_rgb": [
+            0.9649999737739563,
+            0.8349999785423279,
+            0.7450000047683716
+          ],
+          "median_sat": 0.281,
+          "median_luma": 0.749,
+          "luma_p10": 0.428,
+          "luma_p90": 0.863
+        },
+        "red_tissue": {
+          "n": 159100,
+          "median_rgb": [
+            0.7570000290870667,
+            0.5759999752044678,
+            0.5019999742507935
+          ],
+          "p10_rgb": [
+            0.4390000104904175,
+            0.2549999952316284,
+            0.23899999260902405
+          ],
+          "p90_rgb": [
+            0.921999990940094,
+            0.7329999804496765,
+            0.6430000066757202
+          ],
+          "median_sat": 0.331,
+          "median_luma": 0.62,
+          "luma_p10": 0.307,
+          "luma_p90": 0.78
+        },
+        "dark_fraction": 0.111,
+        "skin_fraction": 0.609,
+        "red_fraction": 0.307
+      },
+      "B2": {
+        "category": "breast",
+        "source": "257104.jpg",
+        "crop": [
+          250,
+          1050,
+          1250,
+          1500
+        ],
+        "size": [
+          900,
+          405
+        ],
+        "skin": {
+          "n": 245195,
+          "median_rgb": [
+            0.7059999704360962,
+            0.6119999885559082,
+            0.5649999976158142
+          ],
+          "p10_rgb": [
+            0.5609999895095825,
+            0.44699999690055847,
+            0.41200000047683716
+          ],
+          "p90_rgb": [
+            0.8199999928474426,
+            0.7409999966621399,
+            0.6779999732971191
+          ],
+          "median_sat": 0.192,
+          "median_luma": 0.632,
+          "luma_p10": 0.479,
+          "luma_p90": 0.756
+        },
+        "red_tissue": {
+          "n": 45466,
+          "median_rgb": [
+            0.5329999923706055,
+            0.40799999237060547,
+            0.36500000953674316
+          ],
+          "p10_rgb": [
+            0.27799999713897705,
+            0.18000000715255737,
+            0.14499999582767487
+          ],
+          "p90_rgb": [
+            0.7139999866485596,
+            0.5690000057220459,
+            0.49799999594688416
+          ],
+          "median_sat": 0.333,
+          "median_luma": 0.443,
+          "luma_p10": 0.207,
+          "luma_p90": 0.604
+        },
+        "dark_fraction": 0.042,
+        "skin_fraction": 0.673,
+        "red_fraction": 0.125
+      }
+    },
+    "extracted_traits": [
+      "pubic hair: short dark trimmed hair concentrated on labia majora/perineum with visible follicles; some subjects shaved with stubble",
+      "perineal/perianal warm brown hyperpigmentation; labia minora edges darker rose/pink; wet mucosa pink-red with sharp specular highlights",
+      "natural asymmetry: left/right labia minora and areola/nipple sizes differ slightly; sparse moles/freckles on outer skin",
+      "areola/nipple palette: pale pink (B1) to muted rose-brown (B2), much lighter/less saturated than previous orange-red render; Montgomery bumps subtle",
+      "lighting: soft diffuse indoor/window and warm room light; soft shadows, moderate contrast; skin not uniformly matte nor uniformly glossy"
+    ]
+  },
+  "photoreal_pass_2": {
+    "date": "2026-12-16",
+    "description": "second procedural look-dev pass: folded minora/hood, irregular introitus, 3-layer procedural hair + vellus, moisture droplets, microrelief/sheen, areola mound + freckles, hotel-room HDRI, optical post (CA/distortion/halation/clarity)",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "breasts": "1600x1200, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass.png": {
+        "median_rgb_srgb": [
+          0.769,
+          0.557,
+          0.475
+        ],
+        "median_saturation": 0.36,
+        "median_luma": 0.607,
+        "luma_p10": 0.378,
+        "luma_p90": 0.787
+      },
+      "breasts_photoreal_cold.png": {
+        "median_rgb_srgb": [
+          0.8,
+          0.624,
+          0.541
+        ],
+        "median_saturation": 0.325,
+        "median_luma": 0.668,
+        "luma_p10": 0.33,
+        "luma_p90": 0.791
+      },
+      "breasts_photoreal_neutral.png": {
+        "median_rgb_srgb": [
+          0.8,
+          0.624,
+          0.541
+        ],
+        "median_saturation": 0.325,
+        "median_luma": 0.668,
+        "luma_p10": 0.331,
+        "luma_p90": 0.791
+      }
+    },
+    "targets_selected_refs": {
+      "vulva_skin_median_rgb": [
+        0.78,
+        0.6,
+        0.51
+      ],
+      "vulva_sat": 0.34,
+      "vulva_luma": 0.64,
+      "breast_skin_median_rgb": [
+        0.79,
+        0.66,
+        0.59
+      ],
+      "breast_sat": 0.24,
+      "breast_luma": 0.69
+    },
+    "known_artifacts": [
+      "thin crease line at the medial edge of both areolae persists (source-mesh/normal artifact; visible at high resolution)",
+      "procedural pubic hair still sparse/wire-like in places; chest vellus reads as uniform fuzz",
+      "vulva geometry remains a stylized procedural sculpt (large smooth minora, simplified hood)",
+      "droplets read as small beads",
+      "no real macro DOF/focus stacking; lens effects are post-only"
+    ]
+  },
+  "photoreal_pass_3": {
+    "date": "2026-12-16",
+    "description": "pass 3: resting/closed vulva (minora adducted 42%, relief flattened 45%, narrower prepuce, softer/paler mucosa, reduced hair), shifted framing; chest medial areola crease fixed by fading radial streak bump at areola edge; no photo pixels",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "breasts": "1600x1200, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass3.png": {
+        "median_rgb_srgb": [
+          0.773,
+          0.592,
+          0.51
+        ],
+        "median_saturation": 0.33,
+        "median_luma": 0.636,
+        "luma_p10": 0.438,
+        "luma_p90": 0.773
+      },
+      "breasts_photoreal_pass3_cold.png": {
+        "median_rgb_srgb": [
+          0.8,
+          0.624,
+          0.541
+        ],
+        "median_saturation": 0.325,
+        "median_luma": 0.668,
+        "luma_p10": 0.33,
+        "luma_p90": 0.791
+      },
+      "breasts_photoreal_pass3_neutral.png": {
+        "median_rgb_srgb": [
+          0.8,
+          0.624,
+          0.541
+        ],
+        "median_saturation": 0.325,
+        "median_luma": 0.668,
+        "luma_p10": 0.331,
+        "luma_p90": 0.791
+      }
+    },
+    "fixes": [
+      "medial areola crease removed (root cause: streak bump step at areola mask edge; fixed with edge_fade ramp)"
+    ],
+    "known_artifacts": [
+      "vulva geometry remains stylized (simplified hood, smooth minora, flat outer-skin board)",
+      "procedural pubic hair still sparse/wire-like in places; chest vellus reads as uniform fuzz",
+      "small dark point at medial areola edge",
+      "droplets read as small beads",
+      "no real macro DOF/focus stacking; lens effects are post-only"
+    ]
+  },
+  "photoreal_pass_4": {
+    "date": "2026-12-16",
+    "description": "pass 4: labia minora petal rims + midline cleft, prepuce shortened 22%, lighter perineal pigment, subtle macro edge blur; chest vellus reduced to 3300 (+200 areola, 90 terminal), shorter; no photo pixels",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "breasts": "1600x1200, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass4.png": {
+        "median_rgb_srgb": [
+          0.773,
+          0.592,
+          0.514
+        ],
+        "median_saturation": 0.327,
+        "median_luma": 0.638,
+        "luma_p10": 0.443,
+        "luma_p90": 0.772
+      },
+      "breasts_photoreal_pass4_cold.png": {
+        "median_rgb_srgb": [
+          0.8,
+          0.624,
+          0.541
+        ],
+        "median_saturation": 0.325,
+        "median_luma": 0.668,
+        "luma_p10": 0.33,
+        "luma_p90": 0.791
+      },
+      "breasts_photoreal_pass4_neutral.png": {
+        "median_rgb_srgb": [
+          0.8,
+          0.624,
+          0.541
+        ],
+        "median_saturation": 0.325,
+        "median_luma": 0.668,
+        "luma_p10": 0.331,
+        "luma_p90": 0.791
+      }
+    },
+    "known_artifacts": [
+      "vulva geometry remains stylized (simplified hood/folds, flat outer-skin board)",
+      "procedural pubic hair still sparse/wire-like in places; chest vellus still fairly uniform",
+      "small dark point at medial areola edge",
+      "droplets read as small beads",
+      "lens effects and edge blur are post-only, not real optics"
+    ]
+  },
+  "photoreal_pass_5": {
+    "date": "2026-12-16",
+    "description": "pass 5: clumped/curled procedural pubic hair + scattered singles (2400), 900 stubble, 850 vellus, 190 baked follicle dots, soft outer-skin creases; vulva shape/palette from pass 4",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass5.png": {
+        "median_rgb_srgb": [
+          0.773,
+          0.584,
+          0.506
+        ],
+        "median_saturation": 0.338,
+        "median_luma": 0.632,
+        "luma_p10": 0.418,
+        "luma_p90": 0.768
+      }
+    },
+    "wip": "full-body context mesh/scene prepared (prepare_body_context.py, female_body_vulva_scene.py); patch perimeter/anal artifacts; not in final renders"
+  },
+  "photoreal_pass_6": {
+    "date": "2026-12-16",
+    "description": "pass 6: portrait 4:5 chest framing (1400x1750, eye 0.050/0.355/0.450, target 0/0.350/0.140, lens 37.5, f/3.4), stronger/softer areola border irregularity, vein factor 0.29; labia unchanged in frame (anal region muted/flattened for future body context); full-body context WIP",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass6_portrait.png": {
+        "median_rgb_srgb": [
+          0.776,
+          0.592,
+          0.514
+        ],
+        "median_saturation": 0.338,
+        "median_luma": 0.639,
+        "luma_p10": 0.38,
+        "luma_p90": 0.78
+      }
+    },
+    "wip": [
+      "full-body body+patch context with two-pass composite; patch-boundary pad remains; not in final images",
+      "anal region muted/flattened outside close-up frame"
+    ]
+  },
+  "photoreal_pass_7": {
+    "date": "2026-12-16",
+    "description": "pass 7: more even pubic hair distribution (24 dark + 12 mid clumps, more scattered singles, 6% long flyaways, total 2400), 22 larger droplets; body-context collar WIP (make_vulva_collar.py, female_body_context_scene.py)",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass7.png": {
+        "median_rgb_srgb": [
+          0.773,
+          0.588,
+          0.51
+        ],
+        "median_saturation": 0.335,
+        "median_luma": 0.636,
+        "luma_p10": 0.425,
+        "luma_p90": 0.767
+      }
+    },
+    "wip": "body-conforming collar over body: patch normals were inward (+Y) and inverted for combined mesh; body sampling from 357 verts too sparse; strip/gaps remain; not in final images"
+  },
+  "photoreal_pass_8": {
+    "date": "2026-12-16",
+    "description": "pass 8: Random Walk Skin SSS for vulva and chest; vulva dry SSS weight 0.075, radius (2.9,0.9,0.5) mm; chest SSS weight 0.13; body-context collar experiment concluded (needs relief transfer/stitching)",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass8.png": {
+        "median_rgb_srgb": [
+          0.773,
+          0.588,
+          0.506
+        ],
+        "median_saturation": 0.336,
+        "median_luma": 0.633,
+        "luma_p10": 0.414,
+        "luma_p90": 0.767
+      },
+      "breasts_photoreal_pass8_portrait.png": {
+        "median_rgb_srgb": [
+          0.776,
+          0.596,
+          0.514
+        ],
+        "median_saturation": 0.337,
+        "median_luma": 0.64,
+        "luma_p10": 0.38,
+        "luma_p90": 0.781
+      }
+    },
+    "wip": "body-context collar: rasterized 0.6mm heightfield; collar conforms but steep thigh geometry creates wings/flaps; not in final images"
+  },
+  "photoreal_pass_9": {
+    "date": "2026-12-16",
+    "description": "pass 9: soft striae on lower/outer breasts via vertex-color attribute + 2 extra moles (7 total); relief transfer onto locally refined body attempted (WIP, torn geometry due to thigh protrusion vs flat vulva patch)",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass9_portrait.png": {
+        "median_rgb_srgb": [
+          0.78,
+          0.604,
+          0.525
+        ],
+        "median_saturation": 0.327,
+        "median_luma": 0.649,
+        "luma_p10": 0.397,
+        "luma_p90": 0.781
+      }
+    },
+    "wip": "relief transfer onto body: bmesh local refinement 3x (29,387 verts/58,241 tris) + heightfield displacement (11,917 moved verts, 22mm transition); base body pelvis/thighs protrude 40-90mm beyond flat patch, ring tears into cliffs/gaps; not in final images"
+  },
+  "photoreal_pass_10": {
+    "date": "2026-12-16",
+    "description": "pass 10: chest vellus grooming (3300->2400, finer/shorter, breast-concentrated; areola 180, terminal 65); 3D-distance relief transfer WIP (58k-vert refined body, RING 28/50mm; still deep black creases due to base groin anatomy)",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass10_portrait.png": {
+        "median_rgb_srgb": [
+          0.78,
+          0.604,
+          0.525
+        ],
+        "median_saturation": 0.327,
+        "median_luma": 0.649,
+        "luma_p10": 0.398,
+        "luma_p90": 0.781
+      }
+    },
+    "wip": "relief transfer: 4x bmesh local refinement (58,003 verts/115,473 tris) + 3D-distance weighting (RING 28/50mm); black jagged groin creases remain because base body is a deep cleft (thigh columns span 6-8cm in y at same x,z); not in final images"
+  },
+  "photoreal_pass_11": {
+    "date": "2026-12-16",
+    "description": "pass 11: softer outer-skin microrelief stack on vulva (pore/cell/grain bump strengths reduced 25-42%); mucosa, hair, tone, framing unchanged from pass 8",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass11.png": {
+        "median_rgb_srgb": [
+          0.776,
+          0.592,
+          0.51
+        ],
+        "median_saturation": 0.333,
+        "median_luma": 0.637,
+        "luma_p10": 0.419,
+        "luma_p90": 0.77
+      }
+    }
+  },
+  "photoreal_pass_12": {
+    "date": "2026-12-16",
+    "description": "pass 12: lighter rose areola (0.455,0.205,0.160 linear), lighter nipple (0.400,0.170,0.135), 1.5mm procedural nipple mound, atan2 branch-cut streak seam fixed via precomputed areola_streak attribute",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass12_portrait.png": {
+        "median_rgb_srgb": [
+          0.78,
+          0.608,
+          0.525
+        ],
+        "median_saturation": 0.327,
+        "median_luma": 0.65,
+        "luma_p10": 0.4,
+        "luma_p90": 0.782
+      }
+    }
+  },
+  "photoreal_pass_13": {
+    "date": "2026-12-16",
+    "description": "pass 13: sparse mons pubis pubic hair restored (mons weight 0.16->0.62, total 2400 unchanged) over pass 11 soft microrelief; shadow-ring body-context composite tested and rejected (pale oval/seam remains)",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass13.png": {
+        "median_rgb_srgb": [
+          0.776,
+          0.592,
+          0.51
+        ],
+        "median_saturation": 0.333,
+        "median_luma": 0.637,
+        "luma_p10": 0.419,
+        "luma_p90": 0.77
+      }
+    },
+    "wip": "shadow-ring composite (body-only pass + transparent patch overlay + feathered mask + dark ring/edge darkening): hides seam partially but leaves a pale oval because the patch is lit differently/flat; rejected for final"
+  },
+  "photoreal_pass_14": {
+    "date": "2026-12-16",
+    "description": "pass 14: smaller/narrower prepuce (x -20%, z -36%, inward 1.45mm, softer folds) and more exposed clitoral glans (+0.92mm) over pass 13 mons hair and pass 11 soft microrelief",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass14.png": {
+        "median_rgb_srgb": [
+          0.776,
+          0.592,
+          0.51
+        ],
+        "median_saturation": 0.333,
+        "median_luma": 0.638,
+        "luma_p10": 0.419,
+        "luma_p90": 0.771
+      }
+    }
+  },
+  "photoreal_pass_15": {
+    "date": "2026-12-16",
+    "description": "pass 15: soft outer-labia fullness (+1.10mm), mons pubis convexity (+1.35mm), sulcus/outer-crease tone shading 10%/9%; over pass 14 hood/glans + pass 13 mons hair + pass 11 soft microrelief",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass15.png": {
+        "median_rgb_srgb": [
+          0.765,
+          0.58,
+          0.498
+        ],
+        "median_saturation": 0.339,
+        "median_luma": 0.626,
+        "luma_p10": 0.411,
+        "luma_p90": 0.762
+      }
+    }
+  },
+  "photoreal_pass_16": {
+    "date": "2026-12-16",
+    "description": "pass 16: frilled labia minora free edges (lobes 0.32mm + longitudinal folds 0.34mm + slow wave 0.18mm) and rose edge tint 16%; rests on pass 15 outer volume/crease shading",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass16.png": {
+        "median_rgb_srgb": [
+          0.765,
+          0.58,
+          0.498
+        ],
+        "median_saturation": 0.339,
+        "median_luma": 0.626,
+        "luma_p10": 0.411,
+        "luma_p90": 0.762
+      }
+    }
+  },
+  "photoreal_pass_17": {
+    "date": "2026-12-16",
+    "description": "pass 17: window/side-key lighting for chest portrait (key left-back 13W, fill 0.58W, env 0.060, exposure 0.17; grade exp 1.02/contrast 1.10/pivot .54/sat .92/vignette .23); geometry/pass 12 unchanged",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass17_window.png": {
+        "median_rgb_srgb": [
+          0.729,
+          0.573,
+          0.502
+        ],
+        "median_saturation": 0.318,
+        "median_luma": 0.613,
+        "luma_p10": 0.372,
+        "luma_p90": 0.685
+      }
+    }
+  },
+  "photoreal_pass_18": {
+    "date": "2026-12-16",
+    "description": "pass 18: areola/nipple macro study (85mm close view, 1400x1400, f/3.4) with pass 17 window lighting and pass 12 areola/nipple geometry+material; no new geometry",
+    "render": {
+      "breasts_macro": "1400x1400, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass18_areola_macro.png": {
+        "median_rgb_srgb": [
+          0.694,
+          0.529,
+          0.459
+        ],
+        "median_saturation": 0.329,
+        "median_luma": 0.569,
+        "luma_p10": 0.265,
+        "luma_p90": 0.691
+      }
+    }
+  },
+  "photoreal_pass_19": {
+    "date": "2026-12-16",
+    "description": "pass 19: side/window key lighting for vulva close-up (key -0.160,-0.125,0.115 0.62*1.02W; fill 0.085W; env 0.095; exposure 0.43; grade exp 1.09/contrast 1.11/vignette 0.25); geometry/pass 16 unchanged",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass19_side_window.png": {
+        "median_rgb_srgb": [
+          0.729,
+          0.533,
+          0.443
+        ],
+        "median_saturation": 0.379,
+        "median_luma": 0.578,
+        "luma_p10": 0.357,
+        "luma_p90": 0.77
+      }
+    }
+  },
+  "photoreal_pass_20": {
+    "date": "2026-12-16",
+    "description": "pass 20: stronger wet coat on mucosa (coat weight 0.66->0.82, coat roughness 0.39-0.27wet -> 0.36-0.28wet); current-best set contact sheet assembled; geometry/lights from pass 16",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass20.png": {
+        "median_rgb_srgb": [
+          0.765,
+          0.58,
+          0.498
+        ],
+        "median_saturation": 0.339,
+        "median_luma": 0.626,
+        "luma_p10": 0.411,
+        "luma_p90": 0.762
+      }
+    }
+  },
+  "photoreal_pass_21": {
+    "date": "2026-12-16",
+    "description": "pass 21: areola Montgomery glands stronger (gland_fac 0.58->0.74, Voronoi 420->380, bump 0.86->1.02, brighter gland color) + radial nipple creases (streak_n*a_nipple*0.65); macro close view, window light pass 17",
+    "render": {
+      "breasts_macro": "1400x1400, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass21_areola_macro.png": {
+        "median_rgb_srgb": [
+          0.694,
+          0.529,
+          0.459
+        ],
+        "median_saturation": 0.329,
+        "median_luma": 0.569,
+        "luma_p10": 0.265,
+        "luma_p90": 0.691
+      }
+    }
+  },
+  "photoreal_pass_22": {
+    "date": "2026-12-16",
+    "description": "pass 22: window chest portrait re-rendered with pass 21 areola/nipple material (glands 0.74, Voronoi 380, bump 1.02, radial nipple creases); updated current-best-set contact sheet",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass22_window.png": {
+        "median_rgb_srgb": [
+          0.729,
+          0.573,
+          0.502
+        ],
+        "median_saturation": 0.318,
+        "median_luma": 0.613,
+        "luma_p10": 0.372,
+        "luma_p90": 0.685
+      }
+    }
+  },
+  "photoreal_pass_23": {
+    "date": "2026-12-16",
+    "description": "pass 23: 6 small moles/freckles on outer vulva skin (baked tone) + droplets 22->24, radius 0.30-1.32mm; rest pass 20 wet gloss and pass 16 soft light",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass23.png": {
+        "median_rgb_srgb": [
+          0.765,
+          0.58,
+          0.498
+        ],
+        "median_saturation": 0.34,
+        "median_luma": 0.625,
+        "luma_p10": 0.41,
+        "luma_p90": 0.762
+      }
+    }
+  },
+  "photoreal_pass_24": {
+    "date": "2026-12-16",
+    "description": "pass 24 (correction): restored procedural droplets in vulva scene (18 beads, r 0.22-1.00mm, transmission) and actually applied mons pubis hair weight 0.62; pass 5-23 renders had no droplets; pass 13-23 mons weight was 0.16",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass24.png": {
+        "median_rgb_srgb": [
+          0.769,
+          0.584,
+          0.502
+        ],
+        "median_saturation": 0.337,
+        "median_luma": 0.628,
+        "luma_p10": 0.41,
+        "luma_p90": 0.761
+      }
+    },
+    "corrections": [
+      "droplets absent in passes 5-23 renders",
+      "mons weight change of pass 13 not applied until pass 24"
+    ]
+  },
+  "photoreal_pass_25": {
+    "date": "2026-12-16",
+    "description": "pass 25: side/window vulva close-up refreshed with pass 24 actual droplets (18) and mons hair (0.62); procedural surround experiment (229k verts) rejected as soft blob sheet",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass25_side_window.png": {
+        "median_rgb_srgb": [
+          0.729,
+          0.533,
+          0.447
+        ],
+        "median_saturation": 0.378,
+        "median_luma": 0.581,
+        "luma_p10": 0.361,
+        "luma_p90": 0.77
+      }
+    }
+  },
+  "photoreal_pass_26": {
+    "date": "2026-12-16",
+    "description": "pass 26: soft frontal chest portrait re-rendered with pass 21 areola/nipple material (glands 0.74, Voronoi 380, bump 1.02, radial nipple creases); soft lights/grade from pass 12",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass26_soft.png": {
+        "median_rgb_srgb": [
+          0.78,
+          0.604,
+          0.525
+        ],
+        "median_saturation": 0.327,
+        "median_luma": 0.65,
+        "luma_p10": 0.4,
+        "luma_p90": 0.782
+      }
+    }
+  },
+  "photoreal_pass_27": {
+    "date": "2026-12-16",
+    "description": "pass 27: macro depth of field (f/8, focus at vulva) on both soft and side/window vulva close-ups; outer skin/hair softly blurred; geometry/droplets/mons from pass 24",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass27_soft_dof.png": {
+        "median_rgb_srgb": [
+          0.769,
+          0.584,
+          0.502
+        ],
+        "median_saturation": 0.337,
+        "median_luma": 0.63,
+        "luma_p10": 0.418,
+        "luma_p90": 0.759
+      },
+      "labia_photoreal_pass27_side_dof.png": {
+        "median_rgb_srgb": [
+          0.729,
+          0.537,
+          0.447
+        ],
+        "median_saturation": 0.377,
+        "median_luma": 0.582,
+        "luma_p10": 0.365,
+        "luma_p90": 0.771
+      }
+    }
+  },
+  "photoreal_pass_28": {
+    "date": "2026-12-16",
+    "description": "pass 28: tighter window chest portrait (eye 0.040/0.350/0.440, target 0/0.350/0.140, lens 40, f/3.4, 1400x1750) with pass 21 material; asset-path search found no suitable CC0 anatomical scan (MakeHuman simplified genitals, Meshy stylized body, medical CC BY-SA)",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass28_tight.png": {
+        "median_rgb_srgb": [
+          0.725,
+          0.573,
+          0.502
+        ],
+        "median_saturation": 0.316,
+        "median_luma": 0.612,
+        "luma_p10": 0.396,
+        "luma_p90": 0.677
+      }
+    },
+    "asset_search": [
+      "MakeHuman CC0 simplified genitals: low-detail topology (13,914 faces), not better",
+      "Meshy CC0 Female Anatomy Body: stylized AI body, not a scan",
+      "AnatomyTool/Open3DAnatomy: CC BY-SA medical schematics, not photoreal base"
+    ]
+  },
+  "photoreal_pass_29": {
+    "date": "2026-12-16",
+    "description": "pass 29: mild 3/4 oblique macro vulva view (eye 0.050/-0.152/0.050, target 0/-0.060/0.032, lens 62, f/8 DOF, 1200x1800) staying inside patch so board edges are not visible; soft light/grade pass 24; geometry/droplets/mons pass 24",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass29_oblique.png": {
+        "median_rgb_srgb": [
+          0.761,
+          0.576,
+          0.498
+        ],
+        "median_saturation": 0.341,
+        "median_luma": 0.621,
+        "luma_p10": 0.446,
+        "luma_p90": 0.752
+      }
+    }
+  },
+  "photoreal_pass_30": {
+    "date": "2026-12-16",
+    "description": "pass 30: stronger subcutaneous veins on tight window chest portrait (vein_fac 0.29->0.42); camera/light/grade from pass 28, material from pass 21",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass30_veins.png": {
+        "median_rgb_srgb": [
+          0.725,
+          0.573,
+          0.502
+        ],
+        "median_saturation": 0.316,
+        "median_luma": 0.61,
+        "luma_p10": 0.394,
+        "luma_p90": 0.675
+      }
+    }
+  },
+  "photoreal_pass_31": {
+    "date": "2026-12-16",
+    "description": "pass 31: mild natural breast asymmetry in prepare_female.make_chest (left fuller/lower: x -1.6mm, y -2.6mm, normal +1.8mm; right smaller/higher: x +0.8mm, y +1.2mm, normal -0.8mm); rest pass 30/28/21",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass31_asym.png": {
+        "median_rgb_srgb": [
+          0.725,
+          0.569,
+          0.502
+        ],
+        "median_saturation": 0.317,
+        "median_luma": 0.609,
+        "luma_p10": 0.397,
+        "luma_p90": 0.674
+      }
+    }
+  },
+  "photoreal_pass_32": {
+    "date": "2026-12-16",
+    "description": "pass 32: finer/smoother pubic hair (12 segments vs 8, root 0.047mm vs 0.052, taper 0.86 vs 0.80; stubble 4 segments vs 3) on soft DOF vulva close-up; rest pass 27/24",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass32_hair.png": {
+        "median_rgb_srgb": [
+          0.773,
+          0.588,
+          0.506
+        ],
+        "median_saturation": 0.335,
+        "median_luma": 0.632,
+        "luma_p10": 0.424,
+        "luma_p90": 0.76
+      }
+    }
+  },
+  "photoreal_pass_33": {
+    "date": "2026-12-16",
+    "description": "pass 33: soft chest portrait refreshed with current geometry (pass 31 asymmetry), veins 0.42 (pass 30), tight lens 40 camera (pass 28), pass 21 material; soft pass 12 light/grade",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass33_soft.png": {
+        "median_rgb_srgb": [
+          0.784,
+          0.612,
+          0.533
+        ],
+        "median_saturation": 0.322,
+        "median_luma": 0.653,
+        "luma_p10": 0.441,
+        "luma_p90": 0.772
+      }
+    }
+  },
+  "photoreal_pass_34": {
+    "date": "2026-12-16",
+    "description": "pass 34: refresh remaining variants on current state — side/window vulva with pass 32 finer hair + DOF f/8 + pass 24 droplets/mons; areola macro with pass 31 asymmetry + pass 30 veins 0.42 + pass 21 material; current-best set pass 34",
+    "render": {
+      "labia_side": "1200x1800, 192 spp",
+      "breasts_macro": "1400x1400, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass34_side.png": {
+        "median_rgb_srgb": [
+          0.733,
+          0.537,
+          0.451
+        ],
+        "median_saturation": 0.376,
+        "median_luma": 0.583,
+        "luma_p10": 0.369,
+        "luma_p90": 0.773
+      },
+      "breasts_photoreal_pass34_areola_macro.png": {
+        "median_rgb_srgb": [
+          0.69,
+          0.529,
+          0.459
+        ],
+        "median_saturation": 0.33,
+        "median_luma": 0.567,
+        "luma_p10": 0.262,
+        "luma_p90": 0.689
+      }
+    }
+  },
+  "photoreal_pass_35": {
+    "date": "2026-12-16",
+    "description": "pass 35: body-context integration — exact patch-boundary-to-body-surface distance median 0.2mm/p90 0.6mm/max 1.7mm; outer 10mm patch band fitted to nearest body surface and tucked 0.8mm under skin; tone matched; combined body+patch mesh 38,127 verts/75,079 tris; body-context WIP render",
+    "render": {
+      "body_context": "1600x1200, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "body_context_pass35_fit.png": {
+        "median_rgb_srgb": [
+          0.663,
+          0.498,
+          0.412
+        ],
+        "median_saturation": 0.373,
+        "median_luma": 0.537,
+        "luma_p10": 0.358,
+        "luma_p90": 0.652
+      }
+    },
+    "wip": "residual thin seam right/left, patch area slightly rosier/lighter than body, small vulva, smooth CC0 body; not in current best set"
+  },
+  "photoreal_pass_36": {
+    "date": "2026-12-16",
+    "description": "pass 36: body-context fit v2 — outer patch normals blended to body normal field (k=6, sigma 6mm; 22837 verts), band 12mm, tuck 1.5mm, body-tone match, boundary vellus (3200 total), groin-crease tone shadow 13%/+0.06 rough; residual right seam; WIP",
+    "render": {
+      "body_context": "1600x1200, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "body_context_pass36_fit_v2.png": {
+        "median_rgb_srgb": [
+          0.663,
+          0.502,
+          0.416
+        ],
+        "median_saturation": 0.37,
+        "median_luma": 0.541,
+        "luma_p10": 0.351,
+        "luma_p90": 0.655
+      }
+    },
+    "wip": "residual thin right-side seam, patch still slightly distinct; not in current best set"
+  },
+  "photoreal_pass_37": {
+    "date": "2026-12-16",
+    "description": "pass 37: local seam retouch on integrated body-context WIP (horizontal interpolation across seam x~977, rows 320-899, feathered mask; geometry/hair untouched outside band); rest pass 36",
+    "render": {
+      "body_context": "1600x1200, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "body_context_pass37_retouched.png": {
+        "median_rgb_srgb": [
+          0.663,
+          0.502,
+          0.416
+        ],
+        "median_saturation": 0.37,
+        "median_luma": 0.541,
+        "luma_p10": 0.351,
+        "luma_p90": 0.655
+      }
+    },
+    "wip": "retouch is post-only; pale right zone/slight tonal boundary remain; smooth CC0 body; small vulva; not in current best set"
+  },
+  "photoreal_pass_38": {
+    "date": "2026-12-16",
+    "description": "pass 38: body-context v3 — local body tone matching near vulva (rosy +0.012/-0.006/-0.012, mottle ±2%, right band darkened/warmed -0.024/-0.022/-0.024), lens 68 eye (0.016,-0.282,0.058) target (0,-0.055,0.032), vellus 3600 incl. right band 0.70*exp(-((|x|-24mm)/7.5mm)^2), seam retouched at x≈1002; rest pass 36/37",
+    "render": {
+      "body_context": "1600x1200, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "body_context_pass38_fit_v3.png": {
+        "median_rgb_srgb": [
+          0.655,
+          0.494,
+          0.404
+        ],
+        "median_saturation": 0.395,
+        "median_luma": 0.534,
+        "luma_p10": 0.317,
+        "luma_p90": 0.635
+      }
+    },
+    "wip": "right pale/smooth zone still noticeable; smooth CC0 body; small vulva; post retouch; not in current best set"
+  },
+  "photoreal_pass_39": {
+    "date": "2026-12-16",
+    "description": "pass 39: balanced-light body-context — key (-0.18,-0.18,0.32) 1.6x0.62W, fill 0.11W, new front fill (0.00,-0.27,0.08) 0.17W 0.25m, rim 0.40W, env 0.08, exposure 0.46; seam retouched x≈995; rest pass 38",
+    "render": {
+      "body_context": "1600x1200, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "body_context_pass39_balanced.png": {
+        "median_rgb_srgb": [
+          0.675,
+          0.502,
+          0.42
+        ],
+        "median_saturation": 0.389,
+        "median_luma": 0.542,
+        "luma_p10": 0.391,
+        "luma_p90": 0.668
+      }
+    },
+    "wip": "pale/smooth right zone still noticeable; smooth CC0 body; post retouch; not in current best set"
+  },
+  "photoreal_pass_40": {
+    "date": "2026-12-16",
+    "description": "pass 40: tighter body-context frame — lens 80, eye (0.012,-0.276,0.054), target (0,-0.055,0.032); pass 39 light; pass 38 geometry/tone/vellus; seam retouched x≈1050 (v3); 1600x1200 192 spp",
+    "render": {
+      "body_context": "1600x1200, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "body_context_pass40_tight.png": {
+        "median_rgb_srgb": [
+          0.671,
+          0.486,
+          0.404
+        ],
+        "median_saturation": 0.41,
+        "median_luma": 0.529,
+        "luma_p10": 0.385,
+        "luma_p90": 0.658
+      }
+    },
+    "wip": "pale/smooth right zone still noticeable; smooth CC0 body; post retouch; not in current best set"
+  },
+  "photoreal_pass_41": {
+    "date": "2026-12-16",
+    "description": "pass 41: body-context — stray terminal/stubble hairs on body around patch (w_body_stray: 0.12 into pubic, 0.65 into stubble), right band darker/mottled (-0.036/-0.032/-0.034 + bmottle ±2.6%), seam retouched x≈1052; lens 80 eye (0.012,-0.276,0.054) target (0,-0.055,0.032); rest pass 40/39",
+    "render": {
+      "body_context": "1600x1200, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "body_context_pass41_bodyhair.png": {
+        "median_rgb_srgb": [
+          0.667,
+          0.482,
+          0.396
+        ],
+        "median_saturation": 0.418,
+        "median_luma": 0.526,
+        "luma_p10": 0.381,
+        "luma_p90": 0.648
+      }
+    },
+    "wip": "pale/smooth right zone reduced but still present; smooth CC0 body; post retouch; not in current best set"
+  },
+  "photoreal_pass_42": {
+    "date": "2026-12-16",
+    "description": "pass 42: 3/4 oblique body-context — eye (0.045,-0.272,0.062), target (0,-0.055,0.030), lens 80, f/8; pass 41 tone/hair/geometry; seam retouched x≈1045; 1600x1200 192 spp",
+    "render": {
+      "body_context": "1600x1200, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "body_context_pass42_oblique.png": {
+        "median_rgb_srgb": [
+          0.667,
+          0.494,
+          0.396
+        ],
+        "median_saturation": 0.424,
+        "median_luma": 0.539,
+        "luma_p10": 0.365,
+        "luma_p90": 0.664
+      }
+    },
+    "wip": "right edge still smoother/lighter; smooth CC0 body; post retouch; not in current best set"
+  },
+  "photoreal_pass_43": {
+    "date": "2026-12-16",
+    "description": "pass 43: 3/4 body-context with lateral window light — key (-0.30,-0.13,0.19) 1.75x0.62W/0.14m, fill 0.10W, front 0.22W, rim 0.50W, env 0.065, exposure 0.48; seam retouched x≈1042; camera pass 42",
+    "render": {
+      "body_context": "1600x1200, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "body_context_pass43_side_lit.png": {
+        "median_rgb_srgb": [
+          0.686,
+          0.51,
+          0.42
+        ],
+        "median_saturation": 0.406,
+        "median_luma": 0.553,
+        "luma_p10": 0.386,
+        "luma_p90": 0.676
+      }
+    },
+    "wip": "upper-right zone still lighter/smoother; smooth CC0 body; post retouch; not in current best set"
+  },
+  "photoreal_pass_44": {
+    "date": "2026-12-16",
+    "description": "pass 44: 3/4 chest studies — portrait eye (0.175,0.342,0.405) target (0.025,0.345,0.140) lens 55 f/3.4; areola focus eye (0.175,0.350,0.400) target (0.075,0.355,0.152) lens 62 f/3.4; 1400x1750 192 spp; window light/grade pass 17; material/mesh pass 31/21",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass44_threequarter.png": {
+        "median_rgb_srgb": [
+          0.686,
+          0.541,
+          0.475
+        ],
+        "median_saturation": 0.321,
+        "median_luma": 0.577,
+        "luma_p10": 0.352,
+        "luma_p90": 0.661
+      },
+      "breasts_photoreal_pass44_areola.png": {
+        "median_rgb_srgb": [
+          0.675,
+          0.522,
+          0.451
+        ],
+        "median_saturation": 0.32,
+        "median_luma": 0.558,
+        "luma_p10": 0.322,
+        "luma_p90": 0.677
+      }
+    }
+  },
+  "photoreal_pass_45": {
+    "date": "2026-12-16",
+    "description": "pass 45: warped irregular areola radial folds — ang_w = ang + 0.46sin(4ang+2.2r)+0.28sin(7ang-3.1r+0.7)+0.17sin(11ang+5r+1.9); second family +0.8sin(3ang); radial envelope 0.50+0.50tanh((r-0.32)/0.34); chest mesh rebuilt; 3/4 areola camera pass 44; window light/grade pass 17; material pass 21",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass45_areola_folds.png": {
+        "median_rgb_srgb": [
+          0.675,
+          0.522,
+          0.451
+        ],
+        "median_saturation": 0.32,
+        "median_luma": 0.558,
+        "luma_p10": 0.323,
+        "luma_p90": 0.677
+      }
+    }
+  },
+  "photoreal_pass_46": {
+    "date": "2026-12-16",
+    "description": "pass 46: clitoral hood/glans macro — eye (0.008,-0.150,0.054), target (0,-0.060,0.044), lens 70, f/13 DOF, 1200x1800, 192 spp; soft light pass 27; grade exp 0.98 contrast 1.13 sat 1.04 vignette 0.28",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass46_hood_macro.png": {
+        "median_rgb_srgb": [
+          0.749,
+          0.596,
+          0.529
+        ],
+        "median_saturation": 0.288,
+        "median_luma": 0.632,
+        "luma_p10": 0.434,
+        "luma_p90": 0.747
+      }
+    },
+    "note": "hood edge reads as a regular ruffled skirt; mons top heavily blurred; skin very light; not in current best set"
+  },
+  "photoreal_pass_47": {
+    "date": "2026-12-16",
+    "description": "pass 47: hood rim softened (62% blend toward gauss_blur sigma 2.6 at z≈48mm, |x|<3-5.8mm) + irregular warped folds; vulva natural/full rebuilt; hood macro camera/grade pass 46",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass47_hood_soft.png": {
+        "median_rgb_srgb": [
+          0.753,
+          0.6,
+          0.533
+        ],
+        "median_saturation": 0.287,
+        "median_luma": 0.636,
+        "luma_p10": 0.436,
+        "luma_p90": 0.748
+      }
+    },
+    "note": "hood edge no longer a regular fan; mons top still heavily blurred; not in current best set"
+  },
+  "photoreal_pass_48": {
+    "date": "2026-12-16",
+    "description": "pass 48: reframed hood + upper minora macro — eye (0.008,-0.152,0.046), target (0,-0.060,0.038), lens 74, f/13 DOF; 1200x1800 192 spp; pass 47 sculpt; soft light pass 27; grade pass 46/47",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass48_upper_macro.png": {
+        "median_rgb_srgb": [
+          0.706,
+          0.533,
+          0.463
+        ],
+        "median_saturation": 0.346,
+        "median_luma": 0.578,
+        "luma_p10": 0.395,
+        "luma_p90": 0.695
+      }
+    },
+    "note": "balanced macro (hood+minora, less mons); minora pale ruffle edges still procedural; not in current best set"
+  },
+  "photoreal_pass_49": {
+    "date": "2026-12-16",
+    "description": "pass 49: softer/irregular minora free-edge frills — warped phases ph1/ph2/ph3 with X+Z warps; amplitudes 0.34->0.27, 0.32->0.27, 0.18->0.14 mm; vulva natural/full rebuilt; upper macro camera/grade pass 48",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass49_soft_edges.png": {
+        "median_rgb_srgb": [
+          0.706,
+          0.533,
+          0.459
+        ],
+        "median_saturation": 0.346,
+        "median_luma": 0.577,
+        "luma_p10": 0.393,
+        "luma_p90": 0.695
+      }
+    },
+    "note": "minora ruffle edges softened/irregular; mucosa still smooth; not in current best set"
+  },
+  "photoreal_pass_50": {
+    "date": "2026-12-16",
+    "description": "pass 50: body-context 3/4 rebuilt on pass 49 sculpt (soft hood rim, irregular minora edges); make_vulva_bridge.py rebuilt (38127 verts/75079 tris); pass 43 camera/lateral light; seam retouched x≈1044.5; 1600x1200 192 spp",
+    "render": {
+      "body_context": "1600x1200, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "body_context_pass50_current.png": {
+        "median_rgb_srgb": [
+          0.686,
+          0.51,
+          0.42
+        ],
+        "median_saturation": 0.406,
+        "median_luma": 0.553,
+        "luma_p10": 0.386,
+        "luma_p90": 0.676
+      }
+    },
+    "wip": "upper-right zone lighter/smoother; smooth CC0 body; post retouch; not in current best set"
+  },
+  "photoreal_pass_51": {
+    "date": "2026-12-16",
+    "description": "pass 51: left breast 3/4 areola/nipple — eye (-0.175,0.350,0.400), target (-0.075,0.355,0.152), lens 62, f/3.4; 1400x1750 192 spp; mesh/material pass 31/45/21; window light/grade pass 17",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass51_left_areola.png": {
+        "median_rgb_srgb": [
+          0.737,
+          0.592,
+          0.525
+        ],
+        "median_saturation": 0.277,
+        "median_luma": 0.626,
+        "luma_p10": 0.512,
+        "luma_p90": 0.737
+      }
+    }
+  },
+  "photoreal_pass_52": {
+    "date": "2026-12-16",
+    "description": "pass 52: nipple Voronoi DISTANCE_TO_EDGE crack network (scale 1550, ramp 0-0.045, ×a_nipple ×0.90 into nip_bump); bump strength 0.82->0.96, distance 0.0006->0.00065; left 3/4 areola/nipple camera pass 51; 1400x1750 192 spp",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass52_nipple_cracks.png": {
+        "median_rgb_srgb": [
+          0.737,
+          0.588,
+          0.525
+        ],
+        "median_saturation": 0.277,
+        "median_luma": 0.625,
+        "luma_p10": 0.512,
+        "luma_p90": 0.737
+      }
+    }
+  },
+  "photoreal_pass_53": {
+    "date": "2026-12-16",
+    "description": "pass 53: closer left areola/nipple 3/4 macro — eye (-0.150,0.350,0.390), target (-0.078,0.358,0.155), lens 75, f/4.0; 1400x1750 192 spp; mesh/material pass 31/45/21/52; window light/grade pass 17",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass53_areola_macro.png": {
+        "median_rgb_srgb": [
+          0.729,
+          0.584,
+          0.522
+        ],
+        "median_saturation": 0.279,
+        "median_luma": 0.621,
+        "luma_p10": 0.482,
+        "luma_p90": 0.717
+      }
+    },
+    "note": "closer areola/nipple macro; more detail than pass 52 but less breast context; not in current best set"
+  },
+  "photoreal_pass_55": {
+    "date": "2026-12-16",
+    "description": "pass 55: nipple tips — 3-lobe lobulation ±0.17mm + central dimple -0.30mm in prepare_female geometry; chest mesh rebuilt; left 3/4 camera/window light/grade pass 52/17; 1400x1750 192 spp",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass55_nipple_shape.png": {
+        "median_rgb_srgb": [
+          0.737,
+          0.588,
+          0.525
+        ],
+        "median_saturation": 0.277,
+        "median_luma": 0.625,
+        "luma_p10": 0.512,
+        "luma_p90": 0.737
+      }
+    }
+  },
+  "photoreal_pass_56": {
+    "date": "2026-12-16",
+    "description": "pass 56: closer left areola macro re-rendered with pass 55 lobulated nipple geometry; camera eye (-0.150,0.350,0.390), target (-0.078,0.358,0.155), lens 75, f/4.0; 1400x1750 192 spp; window light/grade pass 17",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass56_areola_macro.png": {
+        "median_rgb_srgb": [
+          0.729,
+          0.584,
+          0.522
+        ],
+        "median_saturation": 0.279,
+        "median_luma": 0.621,
+        "luma_p10": 0.482,
+        "luma_p90": 0.717
+      }
+    },
+    "note": "closer macro with lobulated nipple; alternate to pass 55; not in current best set"
+  },
+  "photoreal_pass_57": {
+    "date": "2026-12-16",
+    "description": "pass 57: mucosal micro-cobble bump — Voronoi F1 scale 2600, ramp 0-0.38, ×a_wet ×0.90, bump 0.26/0.00042 inserted between bump1 and bump2; upper macro pass 48 camera/grade; 1200x1800 192 spp",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass57_mucosa.png": {
+        "median_rgb_srgb": [
+          0.706,
+          0.533,
+          0.459
+        ],
+        "median_saturation": 0.346,
+        "median_luma": 0.577,
+        "luma_p10": 0.392,
+        "luma_p90": 0.695
+      }
+    },
+    "note": "subtle mucosal microrelief; not in current best set"
+  },
+  "photoreal_pass_58": {
+    "date": "2026-12-16",
+    "description": "pass 58: refreshed best soft DOF close-up on current sculpt/material — pass 49 mesh (soft hood, irregular minora), pass 57 mucosa micro-cobble, pass 32 hair, pass 24 droplets, pass 27 soft light; camera eye (0.030,-0.1615,0.0406), target (0,-0.0605,0.030), lens 55, f/8; 1200x1800 192 spp",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass58_current_soft.png": {
+        "median_rgb_srgb": [
+          0.773,
+          0.588,
+          0.51
+        ],
+        "median_saturation": 0.333,
+        "median_luma": 0.635,
+        "luma_p10": 0.427,
+        "luma_p90": 0.761
+      }
+    }
+  },
+  "photoreal_pass_59": {
+    "date": "2026-12-16",
+    "description": "pass 59: side/window DOF close-up rebuilt from current scene (pass 57 material, pass 49 sculpt, pass 32 hair, pass 24 droplets) + side light pass 19; eye (0.030,-0.1615,0.0406), target (0,-0.0605,0.030), lens 55, f/8; 1200x1800 192 spp",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass59_side_current.png": {
+        "median_rgb_srgb": [
+          0.733,
+          0.537,
+          0.451
+        ],
+        "median_saturation": 0.376,
+        "median_luma": 0.584,
+        "luma_p10": 0.367,
+        "luma_p90": 0.772
+      }
+    }
+  },
+  "photoreal_pass_61": {
+    "date": "2026-12-16",
+    "description": "pass 61: fine areola skin microrelief — noise 1050/detail 5/rough 0.62/distortion 0.5, ramp 0.36-0.66, ×a_areola ×0.75, bump_af 0.34/0.00038 between bump_g and bump_n; left 3/4 camera/window light/grade pass 52/17; 1400x1750 192 spp",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass61_areola_texture.png": {
+        "median_rgb_srgb": [
+          0.737,
+          0.588,
+          0.525
+        ],
+        "median_saturation": 0.277,
+        "median_luma": 0.625,
+        "luma_p10": 0.512,
+        "luma_p90": 0.737
+      }
+    }
+  },
+  "photoreal_pass_62": {
+    "date": "2026-12-16",
+    "description": "pass 62: body-context light shifted left — front fill (-0.06,-0.27,0.08) 0.22W, fill 0.055W, key (-0.32,-0.12,0.18) 1.8x0.62W, rim 0.45W, env 0.060, exposure 0.50; seam retouched x≈1046; pass 50/43 camera/geometry/hair",
+    "render": {
+      "body_context": "1600x1200, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "body_context_pass62_light.png": {
+        "median_rgb_srgb": [
+          0.667,
+          0.498,
+          0.408
+        ],
+        "median_saturation": 0.414,
+        "median_luma": 0.543,
+        "luma_p10": 0.344,
+        "luma_p90": 0.669
+      }
+    },
+    "wip": "right band still lighter/smoother; smooth CC0 body; post retouch; not in current best set"
+  },
+  "photoreal_pass_65": {
+    "date": "2026-12-17",
+    "description": "pass 65: body-context rebuilt on refined body (58,003 verts / 115,473 tris) with 12mm band fit (grid nearest-tri; 16,040 band verts), tuck 1.5mm, outer normals, body tone mottle/freckles (34), right-band tone, groin crease; combined mesh 82,900 verts / 164,625 tris; pass 62 light/camera; seam retouched x≈1035; 1600x1200 192 spp",
+    "render": {
+      "body_context": "1600x1200, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "body_context_pass65_refined.png": {
+        "median_rgb_srgb": [
+          0.671,
+          0.506,
+          0.416
+        ],
+        "median_saturation": 0.409,
+        "median_luma": 0.547,
+        "luma_p10": 0.344,
+        "luma_p90": 0.673
+      }
+    },
+    "wip": "right zone still lighter/smoother; seam post-retouched; smooth CC0 body; not in current best set"
+  },
+  "photoreal_pass_67": {
+    "date": "2026-12-17",
+    "description": "pass 67: soft labia-majora/thigh crease on refined body — line_x=0.0245+0.003sin((z-0.005)*85), gaussian width 3.5mm, z 0-64mm, inward +1.8mm, outer bulge -0.6mm at +6mm (side 1.0 right / 0.78 left); crease tone darkening 8.5/10.5/11.5% + rosy +0.010; normals recomputed after deformation; band fit to deformed surface; pass 62/65 light/camera; seam retouched x≈1036; 1600x1200 192 spp",
+    "render": {
+      "body_context": "1600x1200, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "body_context_pass67_crease.png": {
+        "median_rgb_srgb": [
+          0.671,
+          0.502,
+          0.412
+        ],
+        "median_saturation": 0.413,
+        "median_luma": 0.544,
+        "luma_p10": 0.343,
+        "luma_p90": 0.669
+      }
+    },
+    "wip": "crease is procedural; smooth CC0 body; seam post-retouched; not in current best set"
+  },
+  "photoreal_pass_69": {
+    "date": "2026-12-17",
+    "description": "pass 69: soft frontal chest refreshed on current mesh/material — female_chest_soft_scene rebuilt from current chest scene (veins 0.42, warped folds, Voronoi cracks, lobulated nipple, areola microrelief) + pass 12 soft light; camera eye (0.040,0.350,0.440), target (0,0.350,0.140), lens 40, f/3.4; 1400x1750 192 spp",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass69_soft_current.png": {
+        "median_rgb_srgb": [
+          0.78,
+          0.608,
+          0.529
+        ],
+        "median_saturation": 0.323,
+        "median_luma": 0.65,
+        "luma_p10": 0.437,
+        "luma_p90": 0.77
+      }
+    }
+  },
+  "photoreal_pass_71": {
+    "date": "2026-12-17",
+    "description": "pass 71: right 3/4 areola refreshed on current mesh/material — eye (0.175,0.350,0.400), target (0.075,0.355,0.152), lens 62, f/3.4; 1400x1750 192 spp; window light/grade pass 17; material pass 61/55/52/45/31/21",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass71_right_areola.png": {
+        "median_rgb_srgb": [
+          0.675,
+          0.518,
+          0.451
+        ],
+        "median_saturation": 0.32,
+        "median_luma": 0.557,
+        "luma_p10": 0.323,
+        "luma_p90": 0.677
+      }
+    },
+    "note": "right 3/4 refreshed; alternate to left pass 61; not in current best set"
+  },
+  "photoreal_pass_72": {
+    "date": "2026-12-17",
+    "description": "pass 72: 3/4 chest portrait refreshed on current mesh/material — eye (0.175,0.342,0.405), target (0.025,0.345,0.140), lens 55, f/3.4; 1400x1750 192 spp; window light/grade pass 17; material pass 61/55/52/45/31/21",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass72_threequarter_current.png": {
+        "median_rgb_srgb": [
+          0.686,
+          0.541,
+          0.475
+        ],
+        "median_saturation": 0.321,
+        "median_luma": 0.577,
+        "luma_p10": 0.352,
+        "luma_p90": 0.661
+      }
+    },
+    "note": "3/4 portrait refreshed; alternate; not in current best set"
+  },
+  "photoreal_pass_74": {
+    "date": "2026-12-17",
+    "description": "pass 74: wet folds/introitus macro — eye (0.016,-0.148,0.034), target (0,-0.058,0.026), lens 66, f/16 DOF; 1200x1800 192 spp; pass 57 material; grade exp 0.98 contrast 1.13 sat 1.04 vignette 0.28",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass74_wet_macro.png": {
+        "median_rgb_srgb": [
+          0.643,
+          0.455,
+          0.384
+        ],
+        "median_saturation": 0.397,
+        "median_luma": 0.502,
+        "luma_p10": 0.34,
+        "luma_p90": 0.627
+      }
+    },
+    "note": "wet folds/introitus macro; alternate detail; not in current best set"
+  },
+  "photoreal_pass_75": {
+    "date": "2026-12-17",
+    "description": "pass 75: portrait body-context 1200x1600 — eye (0.045,-0.272,0.062), target (0,-0.055,0.030), lens 72, f/8; refined body + 12mm band fit + fold + freckles; pass 62 light; seam retouched x≈872 (v4, rows 360-1240); 192 spp",
+    "render": {
+      "body_context": "1200x1600, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "body_context_pass75_portrait.png": {
+        "median_rgb_srgb": [
+          0.667,
+          0.49,
+          0.408
+        ],
+        "median_saturation": 0.4,
+        "median_luma": 0.53,
+        "luma_p10": 0.329,
+        "luma_p90": 0.644
+      }
+    },
+    "wip": "seam post-retouched; procedural fold; smooth CC0 body; not in current best set"
+  },
+  "photoreal_pass_78": {
+    "date": "2026-12-19",
+    "description": "pass 78: nipple/areola rework addressed to user crop critique — real sculpted geometry (3 tip lobules ±0.90mm, clefts −0.80mm, 7 side folds ±0.44mm, central cleft −1.10mm+rim, base groove −0.58mm, 5 lobules, 8 papules; areola 17 ridges ±0.30mm, 10 Montgomery nodules +0.34–0.55mm); vertex normals recomputed from displaced mesh + one 0.58/0.42 smoothing pass; material: roughness skin 0.44/areola 0.37/nipple 0.375 (was 0.235), coat fixed 0.048+0.085·areola+0.060·nipple, coat rough 0.30, spec 0.38, Voronoi cracks 0.72, areola/nipple colour mottle; renders: left 3/4, new grazing macro (eye −0.155,0.352,0.245; target −0.080,0.358,0.160; lens 70, f/8), soft frontal; 1400x1750 192 spp",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass78_sculpt_34.png": {
+        "median_rgb_srgb": [
+          0.733,
+          0.584,
+          0.522
+        ],
+        "median_saturation": 0.282,
+        "median_luma": 0.621,
+        "luma_p10": 0.505,
+        "luma_p90": 0.73
+      },
+      "breasts_photoreal_pass78_grazing.png": {
+        "median_rgb_srgb": [
+          0.647,
+          0.49,
+          0.424
+        ],
+        "median_saturation": 0.34,
+        "median_luma": 0.529,
+        "luma_p10": 0.423,
+        "luma_p90": 0.643
+      },
+      "breasts_photoreal_pass78_soft_frontal.png": {
+        "median_rgb_srgb": [
+          0.78,
+          0.604,
+          0.525
+        ],
+        "median_saturation": 0.329,
+        "median_luma": 0.646,
+        "luma_p10": 0.433,
+        "luma_p90": 0.764
+      }
+    },
+    "note": "response to user critique of the nipple crop; improved but still procedural/not photorealistic"
+  },
+  "photoreal_pass_79": {
+    "date": "2026-12-19",
+    "description": "pass 79: nipple rework refinement — bulge 0.34->0.22mm, groove3 0.80->0.64mm, base groove 0.58->0.48mm, normal smoothing 0.52/0.48; roughness nipple 0.375->0.395, spec 0.38->0.34, coat add 0.036->0.030; grazing light key (-0.55,0.36,0.64) 9.5W/0.62m, fill 0.85, bounce 0.42, exposure 0.22; re-rendered 3/4, grazing, soft frontal; 1400x1750 192 spp",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass79_sculpt_34.png": {
+        "median_rgb_srgb": [
+          0.733,
+          0.584,
+          0.518
+        ],
+        "median_saturation": 0.284,
+        "median_luma": 0.62,
+        "luma_p10": 0.505,
+        "luma_p90": 0.728
+      },
+      "breasts_photoreal_pass79_grazing_soft.png": {
+        "median_rgb_srgb": [
+          0.725,
+          0.569,
+          0.502
+        ],
+        "median_saturation": 0.293,
+        "median_luma": 0.606,
+        "luma_p10": 0.527,
+        "luma_p90": 0.699
+      },
+      "breasts_photoreal_pass79_soft_frontal.png": {
+        "median_rgb_srgb": [
+          0.78,
+          0.6,
+          0.522
+        ],
+        "median_saturation": 0.33,
+        "median_luma": 0.645,
+        "luma_p10": 0.432,
+        "luma_p90": 0.762
+      }
+    }
+  },
+  "photoreal_pass_80": {
+    "date": "2026-12-19",
+    "description": "pass 80: areola pigmentation calibration after pass78/79 — mont_fac 0.50->0.20 and colour 0.72/0.50/0.42; anm noise 560->360, amp 0.91–1.07; r_radial outer 0.66/0.55/0.50->0.78/0.67/0.61; gland 0.74->0.56; re-rendered soft frontal, left 3/4, grazing; 1400x1750 192 spp",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass80_sculpt_34.png": {
+        "median_rgb_srgb": [
+          0.737,
+          0.584,
+          0.522
+        ],
+        "median_saturation": 0.284,
+        "median_luma": 0.621,
+        "luma_p10": 0.507,
+        "luma_p90": 0.729
+      },
+      "breasts_photoreal_pass80_grazing_soft.png": {
+        "median_rgb_srgb": [
+          0.733,
+          0.569,
+          0.506
+        ],
+        "median_saturation": 0.293,
+        "median_luma": 0.609,
+        "luma_p10": 0.531,
+        "luma_p90": 0.701
+      },
+      "breasts_photoreal_pass80_soft_frontal.png": {
+        "median_rgb_srgb": [
+          0.784,
+          0.604,
+          0.525
+        ],
+        "median_saturation": 0.33,
+        "median_luma": 0.646,
+        "luma_p10": 0.434,
+        "luma_p90": 0.763
+      }
+    }
+  },
+  "photoreal_pass_81": {
+    "date": "2026-12-19",
+    "description": "pass 81: real vulva mucosal microrelief — glans cobblestone (24 bumps 0.05–0.11mm), vestibular papillae (68 bumps 0.06–0.14mm), inner-labia longitudinal ridges 0.075mm, hood wrinkles 0.070mm, outer-labia crepe 0.055mm; sculpt grid 193x129; normals recomputed; soft and side close-ups re-rendered 1200x1800 192 spp",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass81_soft.png": {
+        "median_rgb_srgb": [
+          0.773,
+          0.588,
+          0.51
+        ],
+        "median_saturation": 0.335,
+        "median_luma": 0.635,
+        "luma_p10": 0.427,
+        "luma_p90": 0.761
+      },
+      "labia_photoreal_pass81_side.png": {
+        "median_rgb_srgb": [
+          0.733,
+          0.537,
+          0.451
+        ],
+        "median_saturation": 0.376,
+        "median_luma": 0.584,
+        "luma_p10": 0.368,
+        "luma_p90": 0.772
+      }
+    }
+  },
+  "photoreal_pass_82": {
+    "date": "2026-12-19",
+    "description": "pass 82: body-context refreshed on pass 81 vulva microrelief sculpt — bridge rebuilt 82,900 verts / 164,625 tris; portrait 1200x1600, lens 72, f/8, pass 62 light; seam retouched x≈871 (v4)",
+    "render": {
+      "body_context": "1200x1600, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "body_context_pass82_portrait.png": {
+        "median_rgb_srgb": [
+          0.667,
+          0.49,
+          0.408
+        ],
+        "median_saturation": 0.4,
+        "median_luma": 0.53,
+        "luma_p10": 0.33,
+        "luma_p90": 0.644
+      }
+    },
+    "wip": "seam post-retouched; procedural fold; smooth CC0 body; not in best set"
+  },
+  "photoreal_pass_84": {
+    "date": "2026-12-19",
+    "description": "pass 84: sharper glans/hood/minora sculpt — glans exposure +0.55mm, coronal sulcus +0.40mm, hood arch +0.42mm, hood-glans groove +0.30mm, frenulum −0.30mm, extra minora edge fold −0.10mm, sulcus +0.16mm, outer crepe −0.030mm; soft and side re-rendered 1200x1800 192 spp",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass84_soft.png": {
+        "median_rgb_srgb": [
+          0.773,
+          0.584,
+          0.506
+        ],
+        "median_saturation": 0.336,
+        "median_luma": 0.631,
+        "luma_p10": 0.426,
+        "luma_p90": 0.759
+      },
+      "labia_photoreal_pass84_side.png": {
+        "median_rgb_srgb": [
+          0.729,
+          0.533,
+          0.447
+        ],
+        "median_saturation": 0.377,
+        "median_luma": 0.581,
+        "luma_p10": 0.367,
+        "luma_p90": 0.769
+      }
+    }
+  },
+  "photoreal_pass_85": {
+    "date": "2026-12-19",
+    "description": "pass 85: body-context portrait on pass 84 vulva sculpt — bridge 82,900 verts / 164,625 tris; portrait 1200x1600 lens 72 f/8 pass 62 light; seam retouch v4 median x≈871; best-of refreshed",
+    "render": {
+      "body_context": "1200x1600, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "body_context_pass85_portrait.png": {
+        "median_rgb_srgb": [
+          0.667,
+          0.49,
+          0.408
+        ],
+        "median_saturation": 0.4,
+        "median_luma": 0.53,
+        "luma_p10": 0.329,
+        "luma_p90": 0.645
+      }
+    },
+    "wip": "seam post-retouched; procedural fold; smooth CC0 body; not in best set"
+  },
+  "photoreal_pass_86": {
+    "date": "2026-12-19",
+    "description": "pass 86: minora asymmetry (left fuller +0.28mm, right flatter −0.16mm), stronger longitudinal rugae (+0.050mm, modulated), finer asymmetric hood-rim folds (0.085mm); soft and side re-rendered 1200x1800 192 spp",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass86_soft.png": {
+        "median_rgb_srgb": [
+          0.769,
+          0.584,
+          0.502
+        ],
+        "median_saturation": 0.338,
+        "median_luma": 0.628,
+        "luma_p10": 0.421,
+        "luma_p90": 0.758
+      },
+      "labia_photoreal_pass86_side.png": {
+        "median_rgb_srgb": [
+          0.729,
+          0.533,
+          0.447
+        ],
+        "median_saturation": 0.379,
+        "median_luma": 0.579,
+        "luma_p10": 0.365,
+        "luma_p90": 0.767
+      }
+    }
+  },
+  "photoreal_pass_87": {
+    "date": "2026-12-19",
+    "description": "pass 87: thinner, irregularly fringed minora free edges — edge band compressed toward midline by 8.5%, fringe/notch ±0.13mm X and −0.06mm Y; soft and side re-rendered 1200x1800 192 spp",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass87_soft.png": {
+        "median_rgb_srgb": [
+          0.773,
+          0.584,
+          0.506
+        ],
+        "median_saturation": 0.335,
+        "median_luma": 0.632,
+        "luma_p10": 0.426,
+        "luma_p90": 0.76
+      },
+      "labia_photoreal_pass87_side.png": {
+        "median_rgb_srgb": [
+          0.729,
+          0.533,
+          0.447
+        ],
+        "median_saturation": 0.377,
+        "median_luma": 0.581,
+        "luma_p10": 0.368,
+        "luma_p90": 0.769
+      }
+    }
+  },
+  "photoreal_pass_89": {
+    "date": "2026-12-19",
+    "description": "pass 89: oblique 3/4 vulva close-up refreshed on pass 87 sculpt — eye (0.050,-0.152,0.050), target (0,-0.060,0.032), lens 62, f/8; 1200x1800 192 spp; pass 24 light/grade; pass 57 material",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass89_oblique.png": {
+        "median_rgb_srgb": [
+          0.765,
+          0.576,
+          0.498
+        ],
+        "median_saturation": 0.34,
+        "median_luma": 0.623,
+        "luma_p10": 0.448,
+        "luma_p90": 0.752
+      }
+    },
+    "note": "oblique alternate close-up on current sculpt; not in current best set"
+  },
+  "photoreal_pass_91": {
+    "date": "2026-12-19",
+    "description": "pass 91: flatter sessile droplets — radius 0.24–1.06mm, normal scale 0.40–0.50r, centre +0.09r, tangential 0.90–1.10r, random tilt ±0.16 rad; soft and side re-rendered 1200x1800 192 spp",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass91_soft.png": {
+        "median_rgb_srgb": [
+          0.773,
+          0.584,
+          0.506
+        ],
+        "median_saturation": 0.335,
+        "median_luma": 0.632,
+        "luma_p10": 0.426,
+        "luma_p90": 0.76
+      },
+      "labia_photoreal_pass91_side.png": {
+        "median_rgb_srgb": [
+          0.729,
+          0.537,
+          0.447
+        ],
+        "median_saturation": 0.377,
+        "median_luma": 0.582,
+        "luma_p10": 0.368,
+        "luma_p90": 0.769
+      }
+    }
+  },
+  "photoreal_pass_93": {
+    "date": "2026-12-19",
+    "description": "pass 93: stronger vestibular papillae (120 bumps 0.09–0.19mm, σx 0.24–0.46, σz 0.46–0.76) and glans cobble (0.07–0.14mm); soft and side re-rendered 1200x1800 192 spp",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass93_soft.png": {
+        "median_rgb_srgb": [
+          0.773,
+          0.584,
+          0.506
+        ],
+        "median_saturation": 0.335,
+        "median_luma": 0.632,
+        "luma_p10": 0.427,
+        "luma_p90": 0.76
+      },
+      "labia_photoreal_pass93_side.png": {
+        "median_rgb_srgb": [
+          0.729,
+          0.537,
+          0.447
+        ],
+        "median_saturation": 0.377,
+        "median_luma": 0.582,
+        "luma_p10": 0.368,
+        "luma_p90": 0.769
+      }
+    }
+  },
+  "photoreal_pass_94": {
+    "date": "2026-12-19",
+    "description": "pass 94: denser stubble/vellus — stubble 900→1400, vellus 850→1100 (pubic 2400 unchanged); soft and side re-rendered 1200x1800 192 spp; best-of refreshed",
+    "render": {
+      "labia": "1200x1800, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "labia_photoreal_pass94_soft.png": {
+        "median_rgb_srgb": [
+          0.769,
+          0.58,
+          0.502
+        ],
+        "median_saturation": 0.34,
+        "median_luma": 0.628,
+        "luma_p10": 0.424,
+        "luma_p90": 0.757
+      },
+      "labia_photoreal_pass94_side.png": {
+        "median_rgb_srgb": [
+          0.725,
+          0.529,
+          0.443
+        ],
+        "median_saturation": 0.382,
+        "median_luma": 0.577,
+        "luma_p10": 0.365,
+        "luma_p90": 0.765
+      }
+    }
+  },
+  "photoreal_pass_97": {
+    "date": "2026-12-20",
+    "description": "pass 97: right 3/4 + 3/4 portrait refreshed with right-side key (mirrored key/fill/rim), fixing the right-nipple dark crater (lighting, not geometry); right nipple simplified to a gentle mound, r_nipshade centre lightened to 0.95; soft frontal re-rendered on synced soft scene; 1400x1750 192 spp",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass97_soft_frontal.png": {
+        "median_rgb_srgb": [
+          0.784,
+          0.604,
+          0.525
+        ],
+        "median_saturation": 0.33,
+        "median_luma": 0.646,
+        "luma_p10": 0.435,
+        "luma_p90": 0.763
+      },
+      "breasts_photoreal_pass97_right_34.png": {
+        "median_rgb_srgb": [
+          0.741,
+          0.592,
+          0.529
+        ],
+        "median_saturation": 0.282,
+        "median_luma": 0.629,
+        "luma_p10": 0.521,
+        "luma_p90": 0.739
+      },
+      "breasts_photoreal_pass97_threequarter_portrait.png": {
+        "median_rgb_srgb": [
+          0.741,
+          0.588,
+          0.518
+        ],
+        "median_saturation": 0.296,
+        "median_luma": 0.624,
+        "luma_p10": 0.487,
+        "luma_p90": 0.705
+      }
+    }
+  },
+  "photoreal_pass_98": {
+    "date": "2026-12-20",
+    "description": "pass 99: closer 3/4 areola macro refreshed on current sculpt/material — pass 53 camera (eye −0.150,0.350,0.390; target −0.078,0.358,0.155; lens 75, f/4), 1400x1750 192 spp, window light/grade pass 17; left nipple full features, areola pass 80",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass99_areola_macro.png": {
+        "median_rgb_srgb": [
+          0.725,
+          0.576,
+          0.514
+        ],
+        "median_saturation": 0.286,
+        "median_luma": 0.613,
+        "luma_p10": 0.476,
+        "luma_p90": 0.714
+      }
+    },
+    "note": "closer macro refreshed; alternate; not in current best set"
+  },
+  "photoreal_pass_99": {
+    "date": "2026-12-20",
+    "description": "pass 99: closer 3/4 areola macro refreshed on current sculpt/material — pass 53 camera (eye −0.150,0.350,0.390; target −0.078,0.358,0.155; lens 75, f/4), 1400x1750 192 spp, window light/grade pass 17; left nipple full features, areola pass 80",
+    "render": {
+      "breasts": "1400x1750, 192 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "breasts_photoreal_pass99_areola_macro.png": {
+        "median_rgb_srgb": [
+          0.725,
+          0.576,
+          0.514
+        ],
+        "median_saturation": 0.286,
+        "median_luma": 0.613,
+        "luma_p10": 0.476,
+        "luma_p90": 0.714
+      }
+    },
+    "note": "closer macro refreshed; alternate; not in current best set"
+  },
+  "photoreal_pass_100": {
+    "date": "2026-12-20",
+    "description": "pass 100: CC0 We Are Beautiful vulva scan, scan-specific masks v2 — adjacency-smoothed wet prior (x1.8, clip .75), tones base .66/.43/.34 → mucosa .62/.29/.23 by wet, rough .46→.34, no old hair/droplets; close camera eye (0,-0.195,0.042)->target (0,-0.059,0.027), lens 60 f/8, 1000x1500 96 spp; wide 800x800 lens 45; post exp 1.55",
+    "render": {
+      "vulva_scan": "1000x1500 / 800x800, 96 / 64 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "scan_vulva_cc0_pass100_masked.png": {
+        "median_rgb_srgb": [
+          0.624,
+          0.412,
+          0.333
+        ],
+        "median_saturation": 0.469,
+        "median_luma": 0.467,
+        "luma_p10": 0.37,
+        "luma_p90": 0.554
+      },
+      "scan_vulva_cc0_pass100_wide.png": {
+        "median_rgb_srgb": [
+          0.647,
+          0.439,
+          0.357
+        ],
+        "median_saturation": 0.447,
+        "median_luma": 0.492,
+        "luma_p10": 0.399,
+        "luma_p90": 0.582
+      }
+    },
+    "note": "first scan-specific mask pass; probe only, behind procedural best-of"
+  },
+  "photoreal_pass_101": {
+    "date": "2026-12-20",
+    "description": "pass 101: CC0 vulva scan curvature-aware masks — concavity term cc=clip((−curv−0.15)/0.9), wet=clip(W+0.45cc), tone×(1−0.22cc), rough −0.05cc; close eye (0,-0.195,0.045)->target (0,-0.059,0.028), lens 60, f/14, 1000x1500 96 spp; post exp 1.55",
+    "render": {
+      "vulva_scan": "1000x1500, 96 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "scan_vulva_cc0_pass101_curvature.png": {
+        "median_rgb_srgb": [
+          0.631,
+          0.416,
+          0.337
+        ],
+        "median_saturation": 0.465,
+        "median_luma": 0.472,
+        "luma_p10": 0.373,
+        "luma_p90": 0.558
+      }
+    },
+    "note": "scan curvature masks v3 + f/14; still probe, behind procedural best-of"
+  },
+  "photoreal_pass_102": {
+    "date": "2026-12-20",
+    "description": "pass 102: CC0 vulva scan side/window light (pass 19) on curvature masks v3; close camera eye (0,-0.195,0.045)->target (0,-0.059,0.028), lens 60, f/14, 1000x1500 96 spp; post exp 1.5",
+    "render": {
+      "vulva_scan": "1000x1500, 96 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "scan_vulva_cc0_pass102_side.png": {
+        "median_rgb_srgb": [
+          0.592,
+          0.396,
+          0.322
+        ],
+        "median_saturation": 0.457,
+        "median_luma": 0.445,
+        "luma_p10": 0.342,
+        "luma_p90": 0.539
+      }
+    },
+    "note": "scan side/window probe; hair attempt rejected; still behind procedural best-of"
+  },
+  "photoreal_pass_103": {
+    "date": "2026-12-20",
+    "description": "pass 103: CC0 vulva scan wide centred framing — eye (0,-0.200,0.040)->target (0,-0.060,0.030), lens 45, f/14, 1000x1300 96 spp; soft key pass 24; curvature masks v3; post exp 1.5",
+    "render": {
+      "vulva_scan": "1000x1300, 96 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "scan_vulva_cc0_pass103_wide_centered.png": {
+        "median_rgb_srgb": [
+          0.627,
+          0.427,
+          0.349
+        ],
+        "median_saturation": 0.44,
+        "median_luma": 0.478,
+        "luma_p10": 0.374,
+        "luma_p90": 0.563
+      }
+    },
+    "note": "scan wide/centred framing; hair attempt #2 rejected; still behind procedural best-of"
+  },
+  "photoreal_pass_105": {
+    "date": "2026-12-20",
+    "description": "pass 105: CC0 vulva scan oblique 3/4 — eye (0.060,-0.185,0.045)->target (0,-0.060,0.028), lens 50, f/14, 1000x1400 96 spp; soft key pass 24; curvature masks v3; post exp 1.5",
+    "render": {
+      "vulva_scan": "1000x1400, 96 spp",
+      "engine": "Cycles, AgX, denoise"
+    },
+    "no_photo_pixels": true,
+    "stats": {
+      "scan_vulva_cc0_pass105_oblique.png": {
+        "median_rgb_srgb": [
+          0.647,
+          0.443,
+          0.361
+        ],
+        "median_saturation": 0.433,
+        "median_luma": 0.496,
+        "luma_p10": 0.407,
+        "luma_p90": 0.581
+      }
+    },
+    "note": "scan oblique 3/4 probe; still behind procedural best-of"
+  }
+}

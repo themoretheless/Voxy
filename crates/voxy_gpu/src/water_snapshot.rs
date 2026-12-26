@@ -121,7 +121,10 @@ impl WaterTransferProgram {
     /// # Errors
     /// Rejects invalid states/budgets and graph inputs before submission; lazy
     /// reads and transaction failures are returned later by `try_plan`.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn begin_plan_world(
         &self,
         queue: &wgpu::Queue,
@@ -172,7 +175,10 @@ impl WaterTransferProgram {
     /// Rejects invalid states/budgets, graph limits, lazy device reads, numerical
     /// coordinate overflow, malformed output and transaction budget violations.
     /// The queue must belong to this program's device. No world mutation occurs.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn plan_world(
         &self,
         queue: &wgpu::Queue,
@@ -216,7 +222,6 @@ impl crate::CudaWaterTransferProgram {
     /// # Errors
     /// Rejects invalid budgets/states, missing/unknown samples, CUDA failures and
     /// invalid output before returning a transaction.
-    #[allow(clippy::too_many_arguments)]
     pub fn plan_world(
         &self,
         view: &impl VoxelView,
@@ -640,6 +645,10 @@ mod tests {
     use voxy_world::{CommitError, ResourceKey, Sample};
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn captured_revision_rejects_stale_gpu_transaction_atomically() {
         let mut scene = voxy_runtime::build_bootstrap_scene(42, 0).unwrap();
         let mut levels = [BlockStateId::AIR; 8];

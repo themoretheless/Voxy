@@ -1,0 +1,12 @@
+[package]
+name = "v2_sandbox_player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+v2_runtime = { path = "../../../crates/v2_runtime" }
+v2_sandbox_game = { path = "../game" }
+
+[lints]
+workspace = true

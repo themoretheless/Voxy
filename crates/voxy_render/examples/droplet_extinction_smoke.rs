@@ -1,9 +1,15 @@
 //! Physical GPU extinction readback against the native f64 cell reference.
+#[path = "droplet_extinction_smoke/fragment.rs"]
+mod fragment;
 use physics::liquid::*;
 use voxy_render::{
     ComputeProgram, DROPLET_EXTINCTION_SHADER, DropletExtinctionComputeInput, ExtinctionGridView,
     GraphicsOptions,
 };
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut liquid = Liquid::new(
         vec![
@@ -254,12 +260,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(error.into());
     }
     println!(
-        "EXTINCTION PASS rays={} maximum_tau_error={max_tau:.17e} maximum_transmission_error={max_transmission:.17e}",
-        analytic_ray_count
+        "EXTINCTION PASS rays={analytic_ray_count} maximum_tau_error={max_tau:.17e} maximum_transmission_error={max_transmission:.17e}"
     );
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn verify_rendered_scene(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -335,25 +344,26 @@ fn verify_rendered_scene(
     let color_read = buffer();
     let depth_read = buffer();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let draws = [
+        SceneDraw {
+            geometry: &back,
+            texture: &checker,
+            transform: &transform,
+            overlay: false,
+        },
+        SceneDraw {
+            geometry: &front,
+            texture: &white,
+            transform: &transform,
+            overlay: false,
+        },
+    ];
     renderer.encode(
         &mut encoder,
         &color.create_view(&Default::default()),
         &depth.create_view(&Default::default()),
         wgpu::Color::BLACK,
-        &[
-            SceneDraw {
-                geometry: &back,
-                texture: &checker,
-                transform: &transform,
-                overlay: false,
-            },
-            SceneDraw {
-                geometry: &front,
-                texture: &white,
-                transform: &transform,
-                overlay: false,
-            },
-        ],
+        &draws,
     );
     for (texture, buffer, aspect) in [
         (&color, &color_read, wgpu::TextureAspect::All),
@@ -731,11 +741,16 @@ fn verify_rendered_scene(
         "EXTINCTION RENDERED SCENE PASS pixels={} unchanged_foreground_pixels={foreground} attenuated_background_pixels={attenuated} maximum_rgb_error={maximum_error:.17e}",
         outputs.len()
     );
+    fragment::compare(device, queue, camera, &depth, &draws)?;
     Ok(())
 }
 
 // Synthetic storage fixture independently verifies HDR/alpha, row order and
 // a non-square extent. This input upload is not used by scene composition.
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn verify_hdr_storage_presentation(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -968,6 +983,10 @@ fn verify_hdr_storage_presentation(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn verify_single_scattering(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -1189,6 +1208,10 @@ fn verify_single_scattering(
 }
 
 #[allow(deprecated)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn verify_solid_shadow_scattering(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -1492,8 +1515,12 @@ fn verify_solid_shadow_scattering(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 #[allow(deprecated)]
+#[expect(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn verify_shadow_setting_updates(
     device: &wgpu::Device,
     queue: &wgpu::Queue,

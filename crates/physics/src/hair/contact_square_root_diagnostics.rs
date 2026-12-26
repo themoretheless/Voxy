@@ -49,15 +49,16 @@ pub(super) fn export_entry_input(
 
     // External profilers must see a complete operator, never a half-written one.
     static ENTRY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _entry = ENTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _entry = ENTRY_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut pending = path.clone();
     pending.push(".pending");
     if export_input_to(
         &pending, requests, columns, bounds, effective, tolerance, refinement, false,
-    ) {
-        if let Err(error) = std::fs::rename(&pending, &path) {
-            eprintln!("HAIR QR ENTRY INPUT PUBLISH ERROR {error}");
-        }
+    ) && let Err(error) = std::fs::rename(&pending, &path)
+    {
+        eprintln!("HAIR QR ENTRY INPUT PUBLISH ERROR {error}");
     }
 }
 
@@ -87,6 +88,10 @@ pub(super) fn export_profile_input(
     );
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub(super) fn export_input_to(
     path: &std::ffi::OsStr,
     requests: &[HairResponseSystem],
@@ -97,7 +102,9 @@ pub(super) fn export_input_to(
     refinement: usize,
     preserve_existing: bool,
 ) -> bool {
-    let _capture_guard = CAPTURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _capture_guard = CAPTURE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let write = || -> std::io::Result<()> {
         let file = if preserve_existing {
             std::fs::OpenOptions::new()
@@ -142,8 +149,8 @@ pub(super) fn export_input_to(
     match write() {
         Ok(()) => {
             eprintln!(
-                "HAIR QR INPUT EXPORT {:?} systems={} rows={} refinement={refinement}",
-                path,
+                "HAIR QR INPUT EXPORT {} systems={} rows={} refinement={refinement}",
+                std::path::Path::new(&path).display(),
                 requests.len(),
                 bounds.len()
             );
@@ -156,6 +163,10 @@ pub(super) fn export_input_to(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 pub(super) fn export(
     requests: &[HairResponseSystem],
     columns: &[Vec<f64>],
@@ -169,7 +180,9 @@ pub(super) fn export(
     let Some(path) = std::env::var_os("VOXY_HAIR_QR_FAILURE_EXPORT") else {
         return;
     };
-    let _capture_guard = CAPTURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _capture_guard = CAPTURE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let write = || -> std::io::Result<()> {
         let mut out = std::io::BufWriter::new(std::fs::File::create(&path)?);
         out.write_all(b"VQI1")?;
@@ -211,8 +224,8 @@ pub(super) fn export(
     };
     match write() {
         Ok(()) => eprintln!(
-            "HAIR QR FAILURE EXPORT {:?} systems={} rows={} coordinates={} failed_row={failed_row}",
-            path,
+            "HAIR QR FAILURE EXPORT {} systems={} rows={} coordinates={} failed_row={failed_row}",
+            std::path::Path::new(&path).display(),
             requests.len(),
             bounds.len(),
             coordinates.len()

@@ -182,6 +182,11 @@ impl PulsedEmitter {
         )
     }
     /// Same transaction with explicit absolute conservation tolerances.
+    #[expect(
+        clippy::too_many_lines,
+        clippy::too_many_arguments,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn advance_from_translating_source_with_accuracy(
         &mut self,
         liquid: &mut Liquid,
@@ -1061,3 +1066,7 @@ mod tests {
         assert!(limited.particles.is_empty());
     }
 }
+
+#[path = "emission_checkpoint.rs"]
+mod checkpoint;
+pub use checkpoint::PulsedEmitterCheckpoint;

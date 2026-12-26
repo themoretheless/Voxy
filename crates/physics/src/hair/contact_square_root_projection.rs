@@ -89,10 +89,10 @@ impl<'a> FrozenSystems<'a> {
         self.loads
             .iter()
             .map(|slot| {
-                slot.lock()
-                    .unwrap()
-                    .as_ref()
-                    .map_or(0, |cache| cache.computed_columns())
+                slot.lock().unwrap().as_ref().map_or(
+                    0,
+                    crate::hair::contact_response_system::NativeLoadCache::computed_columns,
+                )
             })
             .sum()
     }
@@ -172,6 +172,11 @@ fn solve_with_workers(
 ) -> Result<PositionIncrement, &'static str> {
     solve_with_workers_prepared(constraints, rods, dt, free, tolerance, workers, None, None)
 }
+#[expect(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn solve_with_workers_prepared(
     constraints: &mut [Constraint],
     rods: &[HairRod],
@@ -190,7 +195,7 @@ fn solve_with_workers_prepared(
         .fold(1., f64::max);
     let use_hints = backend
         .as_deref()
-        .is_some_and(|backend| backend.joint_contact_hints_enabled());
+        .is_some_and(crate::hair::HairLinearSolver::joint_contact_hints_enabled);
     let results = if let Some(backend) = backend {
         // Preflight the entire independent batch before any accelerator call.
         // A later invalid island must not consume device work for earlier ones.
@@ -283,10 +288,8 @@ fn solve_with_workers_prepared(
         return Err("native square-root Newton admission failed");
     }
     // Publish hints only after every original global physical check passed.
-    if use_hints {
-        if let Some(prepared) = prepared {
-            prepared.publish_hints(constraints, &staged_reactions);
-        }
+    if use_hints && let Some(prepared) = prepared {
+        prepared.publish_hints(constraints, &staged_reactions);
     }
     for (constraint, reaction) in constraints.iter_mut().zip(staged_reactions) {
         constraint.multiplier = reaction;
@@ -435,6 +438,10 @@ fn export_capacity_failure(
 }
 
 type IslandSolution = (Vec<Vec<f64>>, Vec<f64>);
+#[expect(
+    clippy::too_many_arguments,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn solve_independent_islands(
     groups: &[(Vec<usize>, Vec<usize>)],
     constraints: &[Constraint],
@@ -466,39 +473,52 @@ fn solve_independent_islands(
     if workers <= 1 {
         return groups.iter().map(solve_one).collect();
     }
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let next = AtomicUsize::new(0);
     let observation_frame = crate::hair::phase_diagnostics::observation_frame();
-    std::thread::scope(|scope| {
-        let mut handles = Vec::new();
-        for _ in 0..workers {
-            let next = &next;
-            let solve_one = &solve_one;
-            handles.push(scope.spawn(move || {
-                crate::hair::phase_diagnostics::with_observation_frame(observation_frame, || {
-                    let mut output = Vec::new();
-                    loop {
-                        let index = next.fetch_add(1, Ordering::Relaxed);
-                        if index >= groups.len() {
-                            break;
-                        }
-                        output.push((index, solve_one(&groups[index])));
-                    }
-                    output
-                })
-            }));
-        }
-        let mut ordered = Vec::with_capacity(groups.len());
-        for handle in handles {
-            ordered.extend(
-                handle
-                    .join()
-                    .map_err(|_| "native contact island worker panicked")?,
-            );
-        }
-        ordered.sort_unstable_by_key(|(index, _)| *index);
-        ordered.into_iter().map(|(_, result)| result).collect()
-    })
+    #[cfg(feature = "experimental-reusable-query-workers")]
+    return crate::hair::ordered_queries::ordered_query_results(groups, workers, |group| {
+        crate::hair::phase_diagnostics::with_observation_frame(observation_frame, || {
+            solve_one(group).map(Some)
+        })
+    });
+
+    #[cfg(not(feature = "experimental-reusable-query-workers"))]
+    {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for _ in 0..workers {
+                let next = &next;
+                let solve_one = &solve_one;
+                handles.push(scope.spawn(move || {
+                    crate::hair::phase_diagnostics::with_observation_frame(
+                        observation_frame,
+                        || {
+                            let mut output = Vec::new();
+                            loop {
+                                let index = next.fetch_add(1, Ordering::Relaxed);
+                                if index >= groups.len() {
+                                    break;
+                                }
+                                output.push((index, solve_one(&groups[index])));
+                            }
+                            output
+                        },
+                    )
+                }));
+            }
+            let mut ordered = Vec::with_capacity(groups.len());
+            for handle in handles {
+                ordered.extend(
+                    handle
+                        .join()
+                        .map_err(|_| "native contact island worker panicked")?,
+                );
+            }
+            ordered.sort_unstable_by_key(|(index, _)| *index);
+            ordered.into_iter().map(|(_, result)| result).collect()
+        })
+    }
 }
 
 // Independent islands advance in ready rounds through original Newton-row
@@ -625,6 +645,10 @@ fn prepare_joint<'a>(
 
 // Refine numerical response addition against original Newton rows. A local
 // load inequality is insufficient when adding its response rounds again.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn solve_island_increment(
     requests: &[crate::hair::HairResponseSystem],
     ids: &[usize],
@@ -726,6 +750,10 @@ fn export_failed_island_context(
         eprintln!("HAIR FAILED ISLAND CONTEXT ERROR {error}");
     }
 }
+#[expect(
+    clippy::too_many_arguments,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn solve_prepared_island_increment(
     prepared: &crate::hair::contact_response_system::PreparedNativeJoint<'_>,
     requests: &[crate::hair::HairResponseSystem],
@@ -756,7 +784,7 @@ fn solve_prepared_island_increment(
     // The coordinate owner reconstructs its primal from current columns.
     let use_hints = backend
         .as_deref()
-        .is_some_and(|backend| backend.joint_contact_hints_enabled());
+        .is_some_and(crate::hair::HairLinearSolver::joint_contact_hints_enabled);
     let mut coordinate_seeds = if use_hints {
         frozen.map_or_else(Vec::new, |frozen| frozen.hints_for(rows, constraints))
     } else {
@@ -776,10 +804,8 @@ fn solve_prepared_island_increment(
                             &coordinate_seeds,
                         )
                     };
-                    if use_hints {
-                        if let Some((_, reactions)) = &output {
-                            coordinate_seeds.clone_from(reactions);
-                        }
+                    if use_hints && let Some((_, reactions)) = &output {
+                        coordinate_seeds.clone_from(reactions);
                     }
                     output
                 })?;
@@ -838,11 +864,10 @@ fn observe_island_input(
             .unwrap_or(53);
         let minimum = std::env::var("VOXY_HAIR_ISLAND_INPUT_MIN_TOLERANCE")
             .ok()
-            .map(|v| {
+            .map_or(0., |v| {
                 v.parse::<f64>()
                     .expect("invalid observed island minimum tolerance")
-            })
-            .unwrap_or(0.);
+            });
         assert!(
             minimum.is_finite() && minimum >= 0.,
             "invalid observed island minimum tolerance"
@@ -859,11 +884,10 @@ fn observe_island_input(
             let index = counter.fetch_add(1, Ordering::Relaxed);
             let limit = std::env::var("VOXY_HAIR_ISLAND_INPUT_LIMIT")
                 .ok()
-                .map(|v| {
+                .map_or(16, |v| {
                     v.parse::<usize>()
                         .expect("invalid observed island input limit")
-                })
-                .unwrap_or(16);
+                });
             assert!(
                 (1..=1024).contains(&limit),
                 "observed island input limit outside 1..1024"
@@ -873,17 +897,16 @@ fn observe_island_input(
             // remain independent; filenames retain the original call index.
             let skip = std::env::var("VOXY_HAIR_ISLAND_INPUT_SKIP")
                 .ok()
-                .map(|v| {
+                .map_or(0, |v| {
                     v.parse::<usize>()
                         .expect("invalid observed island input skip")
-                })
-                .unwrap_or(0);
+                });
             if index >= skip && index - skip < limit {
                 let directory = std::path::Path::new(&directory);
                 match std::fs::create_dir_all(directory) {
                     Ok(()) => {
                         let path = directory.join(format!("{label}-{index:02}.vqc"));
-                        if prepared.capture_observed_input(&path, &bounds, tolerance) {
+                        if prepared.capture_observed_input(&path, bounds, tolerance) {
                             // Record global rod ordering only after the immutable
                             // input was successfully written. Sidecar failure is
                             // diagnostic and cannot change physical admission.
@@ -919,6 +942,10 @@ fn observe_island_input(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn admit_island_response(
     requests: &[crate::hair::HairResponseSystem],
     rows: &[usize],
@@ -973,8 +1000,9 @@ fn contact_islands(
     constraints: &[Constraint],
     count: usize,
 ) -> Result<Vec<(Vec<usize>, Vec<usize>)>, &'static str> {
-    fn root(parent: &[usize], mut i: usize) -> usize {
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
         while parent[i] != i {
+            parent[i] = parent[parent[i]];
             i = parent[i];
         }
         i
@@ -983,19 +1011,19 @@ fn contact_islands(
     let mut owners = Vec::with_capacity(constraints.len());
     let mut involved = vec![false; count];
     for constraint in constraints {
-        let ids: Vec<_> = constraint
+        let mut ids = constraint
             .entries
             .iter()
             .filter(|e| e.gradient.iter().any(|&value| value != 0.))
-            .map(|e| e.rod)
-            .collect();
-        let Some(&first) = ids.first() else {
+            .map(|e| e.rod);
+        let Some(first) = ids.next() else {
             return Err("square-root contact has no movable owner");
         };
-        for &id in &ids {
+        involved[first] = true;
+        for id in ids {
             involved[id] = true;
-            let a = root(&parent, first);
-            let b = root(&parent, id);
+            let a = root(&mut parent, first);
+            let b = root(&mut parent, id);
             parent[a.max(b)] = a.min(b);
         }
         owners.push(first);
@@ -1004,11 +1032,15 @@ fn contact_islands(
         Default::default();
     for (r, used) in involved.iter().enumerate() {
         if *used {
-            groups.entry(root(&parent, r)).or_default().0.push(r);
+            groups.entry(root(&mut parent, r)).or_default().0.push(r);
         }
     }
     for (i, owner) in owners.into_iter().enumerate() {
-        groups.entry(root(&parent, owner)).or_default().1.push(i);
+        groups
+            .entry(root(&mut parent, owner))
+            .or_default()
+            .1
+            .push(i);
     }
     Ok(groups.into_values().collect())
 }
@@ -1063,6 +1095,10 @@ mod tests {
         assert!(constraints.iter().all(|row| row.multiplier == 0.));
     }
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn independent_physical_islands_batch_initial_trials_and_preserve_admission() {
         struct Backend {
             mode: usize,
@@ -1217,6 +1253,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn frozen_dual_hints_follow_exact_rows_and_only_opt_in_backends() {
         struct Backend {
             seen: Vec<Vec<f64>>,
@@ -1339,6 +1379,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     fn cooperative_newton_rounds_retry_only_unfinished_original_rows() {
         struct Backend {
             rounds: Vec<usize>,

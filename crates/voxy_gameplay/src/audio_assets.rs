@@ -3,7 +3,7 @@ use crate::GameplayError;
 use crate::{SceneAudioRuntime, SceneAudioSnapshot};
 use std::collections::HashMap;
 use voxy_assets::{AssetCatalog, AssetId, ImportInputs, ImportedAsset};
-use voxy_audio::{Clip, decode_wav};
+use voxy_audio::{Clip, DecodeLimits, decode_audio};
 #[derive(Clone, Copy, Debug)]
 pub struct AudioImportSettings {
     pub target_rate: u32,
@@ -62,55 +62,56 @@ impl AudioImportConfig {
         })
     }
 }
-/// Imports through the common observation/revalidation boundary, then uses the
-/// existing bounded WAV decoder and filtered rate converter.
+/// Imports audio through the common observation/revalidation boundary, then
+/// decodes WAV/OGG/MP3/FLAC and converts it to the mixer sample rate.
 /// # Errors
 /// Rejects input drift, decoding, rate or allocation/work budgets.
-pub fn import_wav_asset(
+pub fn import_audio_asset(
     source: AssetId,
     settings: AudioImportSettings,
     mut read: impl FnMut(&AssetId, usize) -> Result<Vec<u8>, String>,
 ) -> Result<ImportedAsset<Clip>, GameplayError> {
-    import_wav_with_inputs(
+    import_audio_with_inputs(
         ImportInputs::new(1, settings.max_input_bytes),
         source,
         settings,
         &mut read,
     )
 }
-/// Imports WAV while retaining prior observations such as a logical-ID manifest.
+/// Imports audio while retaining prior observations such as a logical-ID manifest.
 /// # Errors
 /// Rejects source drift, invalid audio and import budgets.
-pub fn import_wav_with_inputs(
+pub fn import_audio_with_inputs(
     inputs: ImportInputs,
     source: AssetId,
     settings: AudioImportSettings,
     mut read: impl FnMut(&AssetId, usize) -> Result<Vec<u8>, String>,
 ) -> Result<ImportedAsset<Clip>, GameplayError> {
-    import_wav_cached(inputs, source, settings, None, &mut read)
+    import_audio_cached(inputs, source, settings, None, &mut read)
 }
-/// Imports through the common artifact cache; invalid cached PCM falls back to WAV.
+/// Imports through the common artifact cache; invalid cached PCM falls back to
+/// decoding the observed source bytes.
 /// # Errors
 /// Rejects source drift, decoding and bounded import settings.
-pub fn import_wav_cached(
+pub fn import_audio_cached(
     mut inputs: ImportInputs,
     source: AssetId,
     settings: AudioImportSettings,
     cache: Option<&voxy_assets::ArtifactCache>,
     mut read: impl FnMut(&AssetId, usize) -> Result<Vec<u8>, String>,
 ) -> Result<ImportedAsset<Clip>, GameplayError> {
-    let clip = decode_wav_observed(&mut inputs, source, settings, cache, &mut read)?;
+    let clip = decode_audio_observed(&mut inputs, source, settings, cache, &mut read)?;
     inputs
         .finish(clip, &mut read)
         .map_err(|e| format!("{e:?}"))
         .map_err(Into::into)
 }
 
-/// Decodes a WAV within the caller's observed import transaction.
+/// Decodes audio within the caller's observed import transaction.
 /// The common import worker owns final dependency revalidation and publication.
 /// # Errors
 /// Rejects invalid audio, cache payloads and allocation/work budget violations.
-pub fn decode_wav_observed(
+pub fn decode_audio_observed(
     inputs: &mut ImportInputs,
     source: AssetId,
     settings: AudioImportSettings,
@@ -132,7 +133,7 @@ pub fn decode_wav_observed(
         options.extend_from_slice(&u64::try_from(limit)?.to_le_bytes());
     }
     let key = inputs
-        .build_key("voxy.wav", "1", "pcm1-filtered65", &options)
+        .build_key("voxy.audio", "2", "pcm1-filtered65", &options)
         .map_err(|e| format!("{e:?}"))?;
     if let Some(cache) = cache
         && let Ok(Some(bytes)) = cache.load(&key)
@@ -141,8 +142,15 @@ pub fn decode_wav_observed(
     {
         return Ok(clip);
     }
-    let decoded = decode_wav(&observed.bytes, settings.max_frames)?;
-    let clip = decoded.resample_filtered(
+    let decoded = decode_audio(
+        &observed.bytes,
+        DecodeLimits {
+            max_input_bytes: settings.max_input_bytes,
+            max_frames: settings.max_frames,
+            max_sample_rate: 192_000,
+        },
+    )?;
+    let clip = decoded.into_clip()?.resample_filtered(
         settings.target_rate,
         settings.max_frames,
         settings.max_filter_evaluations,
@@ -155,6 +163,52 @@ pub fn decode_wav_observed(
     }
     Ok(clip)
 }
+
+/// Compatibility wrapper for callers that still name the WAV-only path.
+/// # Errors
+/// Rejects input drift, decoding, rate or allocation/work budgets.
+pub fn import_wav_asset(
+    source: AssetId,
+    settings: AudioImportSettings,
+    read: impl FnMut(&AssetId, usize) -> Result<Vec<u8>, String>,
+) -> Result<ImportedAsset<Clip>, GameplayError> {
+    import_audio_asset(source, settings, read)
+}
+/// Compatibility wrapper for callers that still name the WAV-only path.
+/// # Errors
+/// Rejects source drift, invalid audio and import budgets.
+pub fn import_wav_with_inputs(
+    inputs: ImportInputs,
+    source: AssetId,
+    settings: AudioImportSettings,
+    read: impl FnMut(&AssetId, usize) -> Result<Vec<u8>, String>,
+) -> Result<ImportedAsset<Clip>, GameplayError> {
+    import_audio_with_inputs(inputs, source, settings, read)
+}
+/// Compatibility wrapper for callers that still name the WAV-only path.
+/// # Errors
+/// Rejects source drift, decoding and bounded import settings.
+pub fn import_wav_cached(
+    inputs: ImportInputs,
+    source: AssetId,
+    settings: AudioImportSettings,
+    cache: Option<&voxy_assets::ArtifactCache>,
+    read: impl FnMut(&AssetId, usize) -> Result<Vec<u8>, String>,
+) -> Result<ImportedAsset<Clip>, GameplayError> {
+    import_audio_cached(inputs, source, settings, cache, read)
+}
+/// Compatibility wrapper for callers that still name the WAV-only path.
+/// # Errors
+/// Rejects invalid audio, cache payloads and allocation/work budget violations.
+pub fn decode_wav_observed(
+    inputs: &mut ImportInputs,
+    source: AssetId,
+    settings: AudioImportSettings,
+    cache: Option<&voxy_assets::ArtifactCache>,
+    read: impl FnMut(&AssetId, usize) -> Result<Vec<u8>, String>,
+) -> Result<Clip, GameplayError> {
+    decode_audio_observed(inputs, source, settings, cache, read)
+}
 /// Captures publication revisions and immutable clips in one owner operation;
 /// failed/ongoing reloads use the catalog's last-good publication.
 /// # Errors
@@ -165,17 +219,54 @@ pub fn synchronize_audio_assets(
     catalog: &AssetCatalog<ImportedAsset<Clip>>,
 ) -> Result<(), GameplayError> {
     let mut publications = HashMap::new();
-    for source in &snapshot.sources {
-        let id = &source.descriptor.asset;
-        if !publications.contains_key(id) {
-            let publication = catalog
-                .snapshot_with_revision(&AssetId(id.clone()))
-                .ok_or_else(|| format!("audio asset {id} has no publication"))?;
-            publications.insert(id.clone(), publication);
-        }
+    // `import_recipes` covers every playback variant (random-container assets
+    // or the legacy authored asset), so every resolved key has a publication.
+    for (id, _) in snapshot.import_recipes()? {
+        let publication = catalog
+            .snapshot_with_revision(&id)
+            .ok_or_else(|| format!("audio asset {} has no publication", id.0))?;
+        publications.insert(id.0, publication);
     }
     runtime.synchronize_published(
         snapshot,
+        |id| {
+            publications
+                .get(id)
+                .map(|(revision, _)| *revision)
+                .ok_or_else(|| "missing captured audio publication".into())
+        },
+        |id| {
+            publications
+                .get(id)
+                .map(|(_, asset)| asset.value().clone())
+                .ok_or_else(|| "missing captured audio clip".into())
+        },
+    )
+}
+/// Elapsed-time variant of [`synchronize_audio_assets`] that forwards
+/// `elapsed_seconds` to [`SceneAudioRuntime::synchronize_published_at`] so
+/// host Play loops get acoustic Doppler from frame positions. The non-Doppler
+/// wrapper above keeps its historical behavior.
+/// # Errors
+/// Rejects missing publications and scene/mixer errors before playback changes.
+pub fn synchronize_audio_assets_at(
+    runtime: &mut SceneAudioRuntime,
+    snapshot: &SceneAudioSnapshot,
+    catalog: &AssetCatalog<ImportedAsset<Clip>>,
+    elapsed_seconds: f64,
+) -> Result<(), GameplayError> {
+    let mut publications = HashMap::new();
+    // `import_recipes` covers every playback variant (random-container assets
+    // or the legacy authored asset), so every resolved key has a publication.
+    for (id, _) in snapshot.import_recipes()? {
+        let publication = catalog
+            .snapshot_with_revision(&id)
+            .ok_or_else(|| format!("audio asset {} has no publication", id.0))?;
+        publications.insert(id.0, publication);
+    }
+    runtime.synchronize_published_at(
+        snapshot,
+        elapsed_seconds,
         |id| {
             publications
                 .get(id)
@@ -258,6 +349,35 @@ mod tests {
         assert_eq!(imported.inputs().observations().len(), 1);
         worker.close().join().unwrap();
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn compressed_sources_import_and_resample_through_the_common_path() {
+        const OGG: &[u8] = include_bytes!("../../voxy_audio/tests/fixtures/tone.ogg");
+        const MP3: &[u8] = include_bytes!("../../voxy_audio/tests/fixtures/tone.mp3");
+        const FLAC: &[u8] = include_bytes!("../../voxy_audio/tests/fixtures/tone.flac");
+        let settings = AudioImportSettings {
+            target_rate: 48_000,
+            max_input_bytes: 64 * 1024,
+            max_frames: 48_000,
+            max_filter_evaluations: 48_000 * 65,
+        };
+        for bytes in [OGG, MP3, FLAC] {
+            let imported =
+                import_audio_asset(AssetId("tone".into()), settings, |_, _| Ok(bytes.to_vec()))
+                    .unwrap();
+            assert_eq!(imported.value().sample_rate(), 48_000);
+            assert!(imported.value().frame_count() > 11_000);
+            assert!(imported.value().frame_count() <= 48_000);
+            assert!(
+                imported
+                    .value()
+                    .to_pcm_bytes()
+                    .unwrap()
+                    .iter()
+                    .any(|byte| *byte != 0)
+            );
+        }
     }
 
     #[test]
@@ -439,6 +559,8 @@ mod tests {
                     spatial: false,
                     near: 1.,
                     far: 5.,
+                    reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -478,5 +600,67 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn synchronize_audio_assets_captures_every_random_container_variant() {
+        let settings = AudioImportSettings {
+            target_rate: 48000,
+            max_input_bytes: 1024,
+            max_frames: 10,
+            max_filter_evaluations: 650,
+        };
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "authored".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: false,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::audio_scene::AudioRandomContainerElement {
+                    assets: vec!["clip-a".into(), "clip-b".into()],
+                    playback_mode: crate::audio_scene::AudioRandomPlaybackMode::Sequential,
+                    avoid_repeating: false,
+                    start_index: 0,
+                    seed: 0,
+                },
+            )
+            .unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        let mut catalog: AssetCatalog<ImportedAsset<Clip>> = AssetCatalog::new(2, 2).unwrap();
+        for (id, sample) in [("clip-a", 8_192_i16), ("clip-b", 16_384_i16)] {
+            let ticket = catalog.request(AssetId(id.into())).unwrap();
+            catalog
+                .complete(
+                    &ticket,
+                    import_wav_asset(AssetId("tone.wav".into()), settings, |_, _| Ok(wav(sample)))
+                        .map_err(|e| e.to_string()),
+                )
+                .unwrap();
+        }
+        let mut runtime = SceneAudioRuntime::new(48000, 1, 1).unwrap();
+        synchronize_audio_assets(&mut runtime, &snapshot, &catalog).unwrap();
+        assert_eq!(runtime.source_current_asset(owner), Some("clip-a"));
+        let mut out = [[0.0; 2]; 1];
+        runtime.render(&mut out);
+        assert!((out[0][0] - 0.25).abs() < 1e-6);
+        assert_eq!(runtime.source_current_asset(owner), Some("clip-b"));
+        runtime.render(&mut out);
+        assert!((out[0][0] - 0.5).abs() < 1e-6);
     }
 }

@@ -62,35 +62,14 @@ impl GpuMediumProgram {
             label: Some("gpu medium shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("medium_solver.wgsl").into()),
         });
-        let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("gpu medium layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                storage(1, true),
-                storage(2, true),
-                storage(3, false),
-                storage(4, false),
-            ],
-        });
+        let bind_group_layout =
+            voxy_gpu_core::BindGroupLayoutBuilder::with_capacity(Some("gpu medium layout"), 5)
+                .uniform_buffer(0, wgpu::ShaderStages::COMPUTE)
+                .storage_buffer(1, wgpu::ShaderStages::COMPUTE, true)
+                .storage_buffer(2, wgpu::ShaderStages::COMPUTE, true)
+                .storage_buffer(3, wgpu::ShaderStages::COMPUTE, false)
+                .storage_buffer(4, wgpu::ShaderStages::COMPUTE, false)
+                .build(device);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("gpu medium pipeline layout"),
             bind_group_layouts: &[Some(&bind_group_layout)],
@@ -118,6 +97,10 @@ impl GpuMediumProgram {
     /// `gas_velocity` is per cell; `mass_kg` is the species mass per cell.
     /// # Errors
     /// Rejects mismatched sizes, nonfinite input or GPU failures.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
     pub fn transport(
         &self,
         queue: &wgpu::Queue,
@@ -187,32 +170,13 @@ impl GpuMediumProgram {
         let settled = make("medium settled", &vec![0.; cells]);
         let bind_groups: Vec<wgpu::BindGroup> = (0..2)
             .map(|i| {
-                self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("medium bind group"),
-                    layout: &self.bind_group_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: uniform.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: velocity.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: buffers[i].as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 3,
-                            resource: buffers[1 - i].as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 4,
-                            resource: settled.as_entire_binding(),
-                        },
-                    ],
-                })
+                voxy_gpu_core::BindGroupBuilder::with_capacity(Some("medium bind group"), 5)
+                    .buffer(0, &uniform)
+                    .buffer(1, &velocity)
+                    .buffer(2, &buffers[i])
+                    .buffer(3, &buffers[1 - i])
+                    .buffer(4, &settled)
+                    .build(&self.device, &self.bind_group_layout)
             })
             .collect();
         let staging_mass = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -291,5 +255,34 @@ impl GpuMediumProgram {
             mass_kg: mass,
             settled_kg: settled_total,
         })
+    }
+}
+
+/// Evaluates the normalized 3D Henyey–Greenstein anisotropic scattering phase function
+/// $\Phi(\cos\theta; g) = \frac{1 - g^2}{4\pi (1 + g^2 - 2 g \cos\theta)^{3/2}}$
+/// for cosine scattering angle `cos_theta` $\in [-1, 1]$ and asymmetry factor `g` $\in (-1, 1)$.
+#[must_use]
+pub fn henyey_greenstein_phase(cos_theta: f32, g: f32) -> f32 {
+    if !cos_theta.is_finite() || !g.is_finite() {
+        return 0.0;
+    }
+    let mu = cos_theta.clamp(-1.0, 1.0);
+    let g_clamped = g.clamp(-0.99, 0.99);
+    let g2 = g_clamped * g_clamped;
+    let denom_base = (1.0 + g2 - 2.0 * g_clamped * mu).max(1e-5);
+    (1.0 - g2) / (4.0 * std::f32::consts::PI * denom_base * denom_base.sqrt())
+}
+
+#[cfg(test)]
+mod phase_tests {
+    use super::*;
+
+    #[test]
+    fn henyey_greenstein_favors_forward_scattering_for_positive_g() {
+        let iso = henyey_greenstein_phase(0.0, 0.0);
+        assert!((iso - 1.0 / (4.0 * std::f32::consts::PI)).abs() < 1e-6);
+        let fwd = henyey_greenstein_phase(1.0, 0.7);
+        let back = henyey_greenstein_phase(-1.0, 0.7);
+        assert!(fwd > back * 10.0);
     }
 }

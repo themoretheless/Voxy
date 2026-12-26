@@ -11,6 +11,10 @@ use wgpu::util::DeviceExt;
 
 #[test]
 #[ignore = "requires real GPU; explicit skeletal LOD color/depth acceptance"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+)]
 fn gpu_skeletal_lod_pose_switches_indices_and_preserves_shared_streams() {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter =
@@ -276,4 +280,90 @@ fn gpu_skeletal_lod_pose_switches_indices_and_preserves_shared_streams() {
     assert_eq!(gpu.index, base);
     assert_eq!(lod.bytes, pinned);
     assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+#[ignore = "requires a graphics adapter, perspective HDR and ordinary color readback"]
+fn resident_actor_selects_using_actual_pass_and_returns_with_current_pose() {
+    use crate::{GraphicsOptions, Renderer, VisibilityMode};
+    let mut r = pollster::block_on(Renderer::new_offscreen(
+        512,
+        384,
+        GraphicsOptions::default(),
+    ))
+    .unwrap();
+    let source = crate::skinned_lod::test_source();
+    let joints = [Mat4::IDENTITY, Mat4::from_translation(Vec3::Z * 0.06)];
+    let pose = source.prepare(&joints, Mat4::IDENTITY).unwrap();
+    let camera = CameraView {
+        eye: Vec3::Z * 6.,
+        target: Vec3::Z * 5.,
+        up: Vec3::Y,
+        ..Default::default()
+    };
+    r.update_camera(camera).unwrap();
+    r.upload_skinned_lod(pose, 0, 1 << 20).unwrap();
+    assert!(r.ensure_skinned_lod_level(1, 1 << 20).unwrap());
+    // Use the actual pose error. Projected scale is ~64 px/unit at this
+    // depth, ~32 at half resolution and 192 for this orthographic camera.
+    let error = r.skinned_lod.as_ref().unwrap().pose.levels()[1].object_error;
+    assert!(error > 0.);
+    let policy = LodPolicy {
+        target_pixels: error * 50.,
+        hysteresis: 0.,
+    };
+    assert_eq!(r.select_skinned_lod(policy, None).unwrap(), 0);
+    r.set_bodycam_render_scale(0.5);
+    let (ortho, osize) = r.skinned_lod_view(false);
+    let (perspective, psize) = r.skinned_lod_view(true);
+    assert_eq!(osize, [512, 384]);
+    assert_eq!(psize, [256, 192]);
+    assert!(matches!(
+        ortho.projection,
+        SceneProjection::Orthographic { .. }
+    ));
+    assert!(matches!(
+        perspective.projection,
+        SceneProjection::Perspective { .. }
+    ));
+    for (bodycam, scale, expected) in [
+        (true, 0.5, 1),
+        (false, 0.5, 0),
+        (true, 1., 0),
+        (true, 0.5, 1),
+    ] {
+        r.set_bodycam_render_scale(scale);
+        let (_, _, image) = if bodycam {
+            r.capture_bodycam_rgba8(2)
+        } else {
+            r.capture_world_rgba8(2)
+        }
+        .unwrap();
+        assert!(!image.is_empty());
+        let gpu = r.skinned.as_ref().unwrap();
+        assert_eq!(r.skinned_lod_residency().unwrap().selected_level, expected);
+        assert_eq!(gpu.opaque_ranges.len(), 1);
+        assert_eq!(gpu.opaque_ranges[0], 0..if expected == 1 { 3 } else { 6 });
+        assert!(gpu.fibre_ranges.is_empty());
+    }
+    let visible = |r: &Renderer| {
+        r.visible_chunks(ortho.view_projection_reverse_z().unwrap(), osize)
+            .1
+            .visible()
+    };
+    let displaced = Mat4::from_translation(Vec3::X * 25.);
+    r.update_skinned_pose(&joints, displaced).unwrap();
+    if VisibilityMode::configured() != VisibilityMode::Off {
+        assert!(!visible(&r));
+    }
+    let (_, _, away) = r.capture_world_rgba8(3).unwrap();
+    r.update_skinned_pose(&[Mat4::IDENTITY; 2], Mat4::from_translation(Vec3::X * 0.2))
+        .unwrap();
+    assert!(visible(&r));
+    let (_, _, returned) = r.capture_world_rgba8(4).unwrap();
+    assert_ne!(away, returned);
+    // Removing the envelope forces full submission, without changing the pose.
+    r.skinned_envelope = None;
+    let (_, _, full) = r.capture_world_rgba8(4).unwrap();
+    assert_eq!(returned, full);
 }

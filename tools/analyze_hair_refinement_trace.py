@@ -12,6 +12,7 @@ def analyze(data):
     temporal_retries = []
     temporal_admissions = []
     profiles = []
+    failed_profiles = []
     refinement_profiles = []
     transactions = []
     pending = None
@@ -202,7 +203,24 @@ def analyze(data):
             profile['refinements'] = int(fields['refinements'])
             profile['refinement_and_final_check_ms'] = max(0., profile['elapsed_ms']
                 - setup - profile['initial_projection_ms'] - profile['initial_admission_ms'])
-            profiles.append(profile)
+            # Legacy logs emitted timings only after successful local admission.
+            status = fields.get('status', 'completed')
+            if status not in ('completed', 'exhausted', 'rejected'):
+                raise ValueError(f'invalid sweep status at line {line_number}')
+            if 'contact_only' in fields:
+                if fields['contact_only'] not in ('true', 'false'):
+                    raise ValueError(f'invalid projection mode at line {line_number}')
+                profile['contact_only'] = fields['contact_only'] == 'true'
+            if 'dt' in fields:
+                dt = float(fields['dt'])
+                if not math.isfinite(dt) or dt <= 0:
+                    raise ValueError(f'invalid sweep dt at line {line_number}')
+                profile['dt'] = dt
+            if status == 'completed':
+                profiles.append(profile)
+            else:
+                profile['status'] = status
+                failed_profiles.append(profile)
             if current:
                 transactions.append(current)
                 current = []
@@ -279,7 +297,9 @@ def analyze(data):
             'observed_uphill_full_steps': sum(event['delta_j'] > 0 for event in elastic_full_steps),
             'model_deferrals_with_trial_descent': sum(event['descent_found'] for event in model_deferrals),
             'feasible_elastic_accepted_steps': sum(step['before'] == 0 and step['accepted'] == 0 for step in nonlinear_steps),
-             'completed_profile_count': len(profiles),
+            'completed_profile_count': len(profiles),
+            'failed_profiles': failed_profiles,
+            'failed_profile_total_ms': sum(p['elapsed_ms'] for p in failed_profiles),
             'setup_separately_measured_profile_count': sum(p['setup_separately_measured'] for p in profiles),
             'detailed_refinement_profile_count': len(refinement_profiles),
             'detailed_refinement_totals_ms': {key: sum(profile[key] for profile in refinement_profiles)
