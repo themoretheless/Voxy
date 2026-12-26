@@ -684,7 +684,7 @@ impl Scene2dPhysics {
                     scene,
                     entry.owner,
                     center,
-                    Quat::from_rotation_z(body.angle as f32),
+                    crate::axis_rotation::quat(Vec3::Z, body.angle as f32),
                 )?;
             } else {
                 edits.stage(scene, entry.owner, center)?;
@@ -754,11 +754,13 @@ fn rotation_2d(rotation: Quat) -> Result<f64, GameplayError> {
     } else {
         rotation
     };
-    let planar_length = q.z.hypot(q.w);
+    let planar_length = libm::hypotf(q.z, q.w);
     if planar_length <= 0.5 || q.x.abs() > 1e-4 || q.y.abs() > 1e-4 {
         return Err("2D physics bodies must rotate only about the Z axis".into());
     }
-    Ok(wrap_angle(2.0 * f64::from(q.z).atan2(f64::from(q.w))))
+    Ok(wrap_angle(
+        2.0 * libm::atan2(f64::from(q.z), f64::from(q.w)),
+    ))
 }
 
 /// Builds a root transform for an axis-aligned 2D body centre.
@@ -776,7 +778,7 @@ pub fn body_transform_2d(center: [f32; 2]) -> voxy_scene::Transform {
 pub fn body_transform_2d_oriented(center: [f32; 2], angle: f32) -> voxy_scene::Transform {
     voxy_scene::Transform {
         translation: Vec3::new(center[0], center[1], 0.0),
-        rotation: Quat::from_rotation_z(angle),
+        rotation: crate::axis_rotation::quat(Vec3::Z, angle),
         ..voxy_scene::Transform::default()
     }
 }

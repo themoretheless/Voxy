@@ -338,7 +338,7 @@ struct ContactSupport {
 fn convex_hull_outside_distance(hull: &[[f64; 2]], point: [f64; 2]) -> f64 {
     match hull.len() {
         0 => f64::INFINITY,
-        1 => (point[0] - hull[0][0]).hypot(point[1] - hull[0][1]),
+        1 => libm::hypot(point[0] - hull[0][0], point[1] - hull[0][1]),
         2 => {
             let a = hull[0];
             let b = hull[1];
@@ -351,7 +351,7 @@ fn convex_hull_outside_distance(hull: &[[f64; 2]], point: [f64; 2]) -> f64 {
                 0.0
             };
             let closest = [a[0] + edge[0] * parameter, a[1] + edge[1] * parameter];
-            (point[0] - closest[0]).hypot(point[1] - closest[1])
+            libm::hypot(point[0] - closest[0], point[1] - closest[1])
         }
         _ => {
             let mut outside = 0.0_f64;
@@ -361,7 +361,7 @@ fn convex_hull_outside_distance(hull: &[[f64; 2]], point: [f64; 2]) -> f64 {
                 let edge = [b[0] - a[0], b[1] - a[1]];
                 let relative = [point[0] - a[0], point[1] - a[1]];
                 let side = edge[0] * relative[1] - edge[1] * relative[0];
-                let length = edge[0].hypot(edge[1]);
+                let length = libm::hypot(edge[0], edge[1]);
                 if length > 0.0 && side < 0.0 {
                     outside = outside.max(-side / length);
                 }

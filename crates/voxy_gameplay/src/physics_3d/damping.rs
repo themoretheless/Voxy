@@ -112,12 +112,12 @@ impl DampingStep {
                 if linear == 0.0 {
                     1.0
                 } else {
-                    (-linear * dt).exp()
+                    libm::exp(-linear * dt)
                 },
                 if angular == 0.0 {
                     1.0
                 } else {
-                    (-angular * dt).exp()
+                    libm::exp(-angular * dt)
                 },
             ));
         }

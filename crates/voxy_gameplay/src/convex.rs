@@ -402,7 +402,7 @@ impl AffineBox {
             let mut result = [(DVec3::ZERO, 0.); 3];
             for (slot, row) in result.iter_mut().zip(rows) {
                 let row = DVec3::from_array(row);
-                let length = row.x.hypot(row.y).hypot(row.z);
+                let length = libm::hypot(libm::hypot(row.x, row.y), row.z);
                 if !length.is_finite() || length == 0. {
                     return Err(PhysicsError::ContactWitness);
                 }

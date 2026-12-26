@@ -633,7 +633,7 @@ pub fn quaternion_from_axis_angle(
     if !angle.is_finite() {
         return Err(OrientedCapsule3dError::InvalidBody);
     }
-    let (sin, cos) = (0.5 * angle).sin_cos();
+    let (sin, cos) = libm::sincos(0.5 * angle);
     Ok([axis[0] * sin, axis[1] * sin, axis[2] * sin, cos])
 }
 

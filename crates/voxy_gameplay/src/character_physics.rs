@@ -881,7 +881,7 @@ impl CharacterPhysics {
                 .and_then(|id| input.state_by_id(id))
                 .map_or(0.0, |s| s.value),
         );
-        let length = move_x.hypot(move_z).max(1.0);
+        let length = libm::hypot(move_x, move_z).max(1.0);
         let jump_pressed = actions
             .jump
             .and_then(|id| input.state_by_id(id))
