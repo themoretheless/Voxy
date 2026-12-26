@@ -50,7 +50,13 @@ pub struct ArchiveMaterial {
 }
 impl ArchiveMaterial {
     /// Metal/roughness parameters with no scanned maps or procedural surface.
-    pub const fn metallic_roughness(colour: [f32; 4], metallic: f32, roughness: f32, transmission: f32, cutoff: f32) -> Self {
+    pub const fn metallic_roughness(
+        colour: [f32; 4],
+        metallic: f32,
+        roughness: f32,
+        transmission: f32,
+        cutoff: f32,
+    ) -> Self {
         Self {
             diffuse: colour,
             specular_gloss: [1.; 4],
@@ -72,7 +78,11 @@ pub enum ArchiveImageSource {
     Bc7(Bc7ImageAsset),
     Rgba(crate::ImageAsset),
     /// Linear float32 pixels retain the precision of 16-bit scanned source maps.
-    Float { width: u32, height: u32, pixels: Vec<f32> },
+    Float {
+        width: u32,
+        height: u32,
+        pixels: Vec<f32>,
+    },
 }
 impl ArchiveImageSource {
     /// Upload source pixels and every mip level; float data retains float32 precision.
@@ -83,30 +93,76 @@ impl ArchiveImageSource {
     ) -> Result<Arc<voxy_gpu_core::ManagedTexture>, crate::ComputeError> {
         match self {
             Self::Bc7(image) => image.upload(device, queue),
-            Self::Float { width, height, pixels } => {
-                if width == 0 || height == 0 || width > device.limits().max_texture_dimension_2d
+            Self::Float {
+                width,
+                height,
+                pixels,
+            } => {
+                if width == 0
+                    || height == 0
+                    || width > device.limits().max_texture_dimension_2d
                     || height > device.limits().max_texture_dimension_2d
                     || u64::from(width) * u64::from(height) * 4 != pixels.len() as u64
                     || pixels.iter().any(|p| !p.is_finite())
-                    || !device.features().contains(wgpu::Features::FLOAT32_FILTERABLE) {
-                    return Err(crate::ComputeError::Validation("invalid float material or missing FLOAT32_FILTERABLE".into()));
+                    || !device
+                        .features()
+                        .contains(wgpu::Features::FLOAT32_FILTERABLE)
+                {
+                    return Err(crate::ComputeError::Validation(
+                        "invalid float material or missing FLOAT32_FILTERABLE".into(),
+                    ));
                 }
                 let mips = width.max(height).ilog2() + 1;
-                let texture = ComputeMemoryBudget::for_device(device).allocate_texture(&wgpu::TextureDescriptor {
-                    label: Some("full precision scanned material"), size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-                    mip_level_count: mips, sample_count: 1, dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::Rgba32Float,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
-                    view_formats: &[],
-                })?;
-                let mut pixels = image::Rgba32FImage::from_raw(width, height, pixels).ok_or_else(|| crate::ComputeError::Validation("invalid float pixels".into()))?;
+                let texture = ComputeMemoryBudget::for_device(device).allocate_texture(
+                    &wgpu::TextureDescriptor {
+                        label: Some("full precision scanned material"),
+                        size: wgpu::Extent3d {
+                            width,
+                            height,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: mips,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::Rgba32Float,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING
+                            | wgpu::TextureUsages::COPY_DST
+                            | wgpu::TextureUsages::COPY_SRC,
+                        view_formats: &[],
+                    },
+                )?;
+                let mut pixels =
+                    image::Rgba32FImage::from_raw(width, height, pixels).ok_or_else(|| {
+                        crate::ComputeError::Validation("invalid float pixels".into())
+                    })?;
                 for mip in 0..mips {
-                    let (w,h) = pixels.dimensions();
-                    queue.write_texture(wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: mip, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                        bytemuck::cast_slice(pixels.as_raw()), wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 16), rows_per_image: Some(h) },
-                        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
+                    let (w, h) = pixels.dimensions();
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &texture,
+                            mip_level: mip,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        bytemuck::cast_slice(pixels.as_raw()),
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(w * 16),
+                            rows_per_image: Some(h),
+                        },
+                        wgpu::Extent3d {
+                            width: w,
+                            height: h,
+                            depth_or_array_layers: 1,
+                        },
+                    );
                     if mip + 1 < mips {
-                        pixels = image::imageops::resize(&pixels, (w/2).max(1), (h/2).max(1), image::imageops::FilterType::Triangle);
+                        pixels = image::imageops::resize(
+                            &pixels,
+                            (w / 2).max(1),
+                            (h / 2).max(1),
+                            image::imageops::FilterType::Triangle,
+                        );
                     }
                 }
                 Ok(texture)
@@ -360,7 +416,9 @@ fn depth(device: &wgpu::Device, w: u32, h: u32) -> wgpu::Texture {
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Depth32Float,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     })
 }
@@ -437,7 +495,10 @@ impl ArchiveSceneRenderer {
         sun_colour: [f32; 4],
         bounds: (Vec3, Vec3),
     ) -> Result<Self, crate::ComputeError> {
-        Self::new_with_environment(device, queue, format, width, height, images, sources, geometry, lights, sun, sun_colour, bounds, None)
+        Self::new_with_environment(
+            device, queue, format, width, height, images, sources, geometry, lights, sun,
+            sun_colour, bounds, None,
+        )
     }
     pub fn new_with_environment(
         device: &wgpu::Device,
@@ -457,23 +518,77 @@ impl ArchiveSceneRenderer {
         let environment_enabled = environment.is_some();
         let (panorama, background_panorama, intensity) = match environment {
             Some(source) => (source.lighting, Some(source.background), source.intensity),
-            None => (crate::HdrImageAsset::from_rgb(2, 1, vec![0.;6], crate::ImageLimits::default())
-                .map_err(|e| crate::ComputeError::Validation(e.to_string()))?, None, 1.),
+            None => (
+                crate::HdrImageAsset::from_rgb(2, 1, vec![0.; 6], crate::ImageLimits::default())
+                    .map_err(|e| crate::ComputeError::Validation(e.to_string()))?,
+                None,
+                1.,
+            ),
         };
-        if !intensity.is_finite() || intensity <= 0. { return Err(crate::ComputeError::Validation("invalid environment intensity".into())); }
+        if !intensity.is_finite() || intensity <= 0. {
+            return Err(crate::ComputeError::Validation(
+                "invalid environment intensity".into(),
+            ));
+        }
         let sky = if let Some(panorama) = background_panorama {
-            ArchiveImageSource::Float { width: panorama.width(), height: panorama.height(),
-                pixels: panorama.rgb().chunks_exact(3).flat_map(|p| [p[0],p[1],p[2],1.]).collect() }.upload(device,queue)?
-        } else { ArchiveImageSource::Rgba(crate::ImageAsset::from_rgba(1,1,vec![0,0,0,255],crate::ImageLimits::default())
-            .map_err(|e|crate::ComputeError::Validation(e.to_string()))?).upload(device,queue)? };
-        let sky_sampler = device.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: wgpu::AddressMode::Repeat,
-            min_filter: wgpu::FilterMode::Linear, mag_filter: wgpu::FilterMode::Linear, ..Default::default() });
-        let environment = if environment_enabled { crate::ImportedEnvironment::from_panorama_full_precision(device, queue, &panorama,
-            1024, crate::ImageLimits { pixel_bytes: 512 * 1024 * 1024, ..Default::default() }) } else { crate::ImportedEnvironment::from_panorama(device, queue, &panorama, 1, crate::ImageLimits::default()) }
-            .map_err(|e| crate::ComputeError::Validation(e.to_string()))?;
-        let environment_bindings = crate::environment_lighting::EnvironmentBindings::new(device,
-            environment.specular(), environment.dfg(), Some(environment.diffuse()), intensity, None)
-            .map_err(|e| crate::ComputeError::Validation(e.to_string()))?;
+            ArchiveImageSource::Float {
+                width: panorama.width(),
+                height: panorama.height(),
+                pixels: panorama
+                    .rgb()
+                    .chunks_exact(3)
+                    .flat_map(|p| [p[0], p[1], p[2], 1.])
+                    .collect(),
+            }
+            .upload(device, queue)?
+        } else {
+            ArchiveImageSource::Rgba(
+                crate::ImageAsset::from_rgba(
+                    1,
+                    1,
+                    vec![0, 0, 0, 255],
+                    crate::ImageLimits::default(),
+                )
+                .map_err(|e| crate::ComputeError::Validation(e.to_string()))?,
+            )
+            .upload(device, queue)?
+        };
+        let sky_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::Repeat,
+            min_filter: wgpu::FilterMode::Linear,
+            mag_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let environment = if environment_enabled {
+            crate::ImportedEnvironment::from_panorama_full_precision(
+                device,
+                queue,
+                &panorama,
+                1024,
+                crate::ImageLimits {
+                    pixel_bytes: 512 * 1024 * 1024,
+                    ..Default::default()
+                },
+            )
+        } else {
+            crate::ImportedEnvironment::from_panorama(
+                device,
+                queue,
+                &panorama,
+                1,
+                crate::ImageLimits::default(),
+            )
+        }
+        .map_err(|e| crate::ComputeError::Validation(e.to_string()))?;
+        let environment_bindings = crate::environment_lighting::EnvironmentBindings::new(
+            device,
+            environment.specular(),
+            environment.dfg(),
+            Some(environment.diffuse()),
+            intensity,
+            None,
+        )
+        .map_err(|e| crate::ComputeError::Validation(e.to_string()))?;
         let mut preparation = device.create_command_encoder(&Default::default());
         environment.encode(&mut preparation);
         queue.submit([preparation.finish()]);
@@ -550,14 +665,28 @@ impl ArchiveSceneRenderer {
                 texture_entry(2, true),
                 uniform_entry(3, wgpu::ShaderStages::FRAGMENT),
                 texture_entry(4, false),
-                wgpu::BindGroupLayoutEntry { binding: 5, visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
                 texture_entry(6, false),
             ],
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("archive PBR"),
-            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("bsdf.wgsl"), include_str!("archive_environment.wgsl"), include_str!("soft_shadow.wgsl"), include_str!("probe_sampling.wgsl"), include_str!("archive_history.wgsl"), include_str!("archive_scene.wgsl")).into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("bsdf.wgsl"),
+                    include_str!("archive_environment.wgsl"),
+                    include_str!("soft_shadow.wgsl"),
+                    include_str!("probe_sampling.wgsl"),
+                    include_str!("archive_history.wgsl"),
+                    include_str!("archive_scene.wgsl")
+                )
+                .into(),
+            ),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("archive scene layout"),
@@ -664,38 +793,47 @@ impl ArchiveSceneRenderer {
         let timing = Timing::new(device)?;
         let post_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("archive display transform"),
-            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("display_transform.wgsl"), include_str!("archive_environment.wgsl"), include_str!("archive_post.wgsl")).into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("display_transform.wgsl"),
+                    include_str!("archive_environment.wgsl"),
+                    include_str!("archive_post.wgsl")
+                )
+                .into(),
+            ),
         });
         let post_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
             bind_group_layouts: &[Some(&post_layout), Some(&environment_bindings.layout)],
             immediate_size: 0,
         });
-        let create_post = |format| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("archive HDR display pass"),
-            layout: Some(&post_pl),
-            vertex: wgpu::VertexState {
-                module: &post_shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &post_shader,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let create_post = |format| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("archive HDR display pass"),
+                layout: Some(&post_pl),
+                vertex: wgpu::VertexState {
+                    module: &post_shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &post_shader,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
         let post = create_post(format);
         let post_linear = create_post(wgpu::TextureFormat::Rgba16Float);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -859,7 +997,7 @@ impl ArchiveSceneRenderer {
                 }
                 let centre = (low + high) * 0.5;
                 let radius = (high - low).length() * 0.5;
-                let spheres: Vec<(Vec3,f32)> = s
+                let spheres: Vec<(Vec3, f32)> = s
                     .instances
                     .iter()
                     .map(|instance| {
@@ -878,11 +1016,35 @@ impl ArchiveSceneRenderer {
                         )
                     })
                     .collect();
-                let instances = buffer(device,"scene instances",bytemuck::cast_slice(&s.instances),wgpu::BufferUsages::VERTEX|wgpu::BufferUsages::STORAGE)?;
-                let visible_instances = buffer(device,"visible authored instances",bytemuck::cast_slice(&s.instances),wgpu::BufferUsages::VERTEX|wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::COPY_SRC)?;
-                let culling = if std::env::var_os("VOXY_STREET_GPU_CULLING").is_some() && s.instances.len()>=1024 && !materials[s.material].transparent {
-                    Some(crate::ArchiveInstanceCulling::new(device,&instances,&visible_instances,&spheres,s.indices.len() as u32)?)
-                } else {None};
+                let instances = buffer(
+                    device,
+                    "scene instances",
+                    bytemuck::cast_slice(&s.instances),
+                    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
+                )?;
+                let visible_instances = buffer(
+                    device,
+                    "visible authored instances",
+                    bytemuck::cast_slice(&s.instances),
+                    wgpu::BufferUsages::VERTEX
+                        | wgpu::BufferUsages::STORAGE
+                        | wgpu::BufferUsages::COPY_DST
+                        | wgpu::BufferUsages::COPY_SRC,
+                )?;
+                let culling = if std::env::var_os("VOXY_STREET_GPU_CULLING").is_some()
+                    && s.instances.len() >= 1024
+                    && !materials[s.material].transparent
+                {
+                    Some(crate::ArchiveInstanceCulling::new(
+                        device,
+                        &instances,
+                        &visible_instances,
+                        &spheres,
+                        s.indices.len() as u32,
+                    )?)
+                } else {
+                    None
+                };
                 Ok(Mesh {
                     culling,
                     frustum: crate::archive_frustum::ArchiveFrustumGroups::new(&spheres),
@@ -921,11 +1083,21 @@ impl ArchiveSceneRenderer {
         let hdr = target(device, width, height)?;
         let background = target(device, width, height)?;
         let depth_texture = depth(device, width, height);
-        let history_depth=ComputeMemoryBudget::for_device(device).allocate_texture(&wgpu::TextureDescriptor {
-            label:Some("opaque radiance history depth"),size:wgpu::Extent3d {width,height,depth_or_array_layers:1},
-            mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Depth32Float,
-            usage:wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::COPY_DST,view_formats:&[],
-        })?;
+        let history_depth =
+            ComputeMemoryBudget::for_device(device).allocate_texture(&wgpu::TextureDescriptor {
+                label: Some("opaque radiance history depth"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            })?;
         let shadow = depth(device, 8192, 8192);
         let comparison = device.create_sampler(&wgpu::SamplerDescriptor {
             compare: Some(wgpu::CompareFunction::LessEqual),
@@ -966,17 +1138,38 @@ impl ArchiveSceneRenderer {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&comparison),
                 },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&depth_texture.create_view(&Default::default())) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&history_depth.create_view(&Default::default())) },
-                wgpu::BindGroupEntry { binding: 5, resource: probe_sh.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 6, resource: probe_grid.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(
+                        &depth_texture.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(
+                        &history_depth.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: probe_sh.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: probe_grid.as_entire_binding(),
+                },
             ],
         });
         let hdr_output = format == wgpu::TextureFormat::Rgba16Float;
         let display_parameters = buffer(
             device,
             "street HDR display parameters",
-            bytemuck::cast_slice(&[display_mode(hdr_output, ArchiveToneMapper::default()), 1., 1., 0.]),
+            bytemuck::cast_slice(&[
+                display_mode(hdr_output, ArchiveToneMapper::default()),
+                1.,
+                1.,
+                0.,
+            ]),
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         )?;
         let bloom = crate::bloom::Bloom::new(device, width, height)?;
@@ -994,11 +1187,30 @@ impl ArchiveSceneRenderer {
                     binding: 1,
                     resource: display_parameters.as_entire_binding(),
                 },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&depth_texture.create_view(&Default::default())) },
-                wgpu::BindGroupEntry { binding: 3, resource: camera.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&sky.create_view(&Default::default())) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&sky_sampler) },
-                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&bloom.output()) },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(
+                        &depth_texture.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: camera.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(
+                        &sky.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&sky_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&bloom.output()),
+                },
             ],
         });
         Ok(Self {
@@ -1026,7 +1238,11 @@ impl ArchiveSceneRenderer {
                 .ok()
                 .and_then(|v| v.parse::<f32>().ok())
                 .filter(|v| v.is_finite() && *v > 0.)
-                .unwrap_or(if environment_enabled { 1. / 600. } else { 1. / 1200. }),
+                .unwrap_or(if environment_enabled {
+                    1. / 600.
+                } else {
+                    1. / 1200.
+                }),
             sky_strength: 4.,
             _environment: environment,
             environment_bindings,
@@ -1117,16 +1333,25 @@ impl ArchiveSceneRenderer {
             water.ripples().wake(from, to, radius, height);
         }
     }
-    pub fn set_weather(&mut self, weather: crate::weather::Weather) -> Result<(), crate::ComputeError> {
-        if !weather.is_valid() {return Err(crate::ComputeError::Validation("invalid weather".into()));}
-        if self.weather != weather { self.reset_temporal_history(); }
+    pub fn set_weather(
+        &mut self,
+        weather: crate::weather::Weather,
+    ) -> Result<(), crate::ComputeError> {
+        if !weather.is_valid() {
+            return Err(crate::ComputeError::Validation("invalid weather".into()));
+        }
+        if self.weather != weather {
+            self.reset_temporal_history();
+        }
         self.weather = weather;
         Ok(())
     }
     /// Override ground wetness in [0, 1]; `None` follows `Weather::rain`.
     pub fn set_surface_wetness(&mut self, wetness: Option<f32>) -> Result<(), crate::ComputeError> {
         if wetness.is_some_and(|w| !w.is_finite() || !(0. ..=1.).contains(&w)) {
-            return Err(crate::ComputeError::Validation("invalid surface wetness".into()));
+            return Err(crate::ComputeError::Validation(
+                "invalid surface wetness".into(),
+            ));
         }
         self.surface_wetness = wetness;
         Ok(())
@@ -1134,27 +1359,45 @@ impl ArchiveSceneRenderer {
     /// Fraction of fully wet upward-facing ground that pools into flat puddles.
     pub fn set_puddle_coverage(&mut self, coverage: f32) -> Result<(), crate::ComputeError> {
         if !coverage.is_finite() || !(0. ..=1.).contains(&coverage) {
-            return Err(crate::ComputeError::Validation("invalid puddle coverage".into()));
+            return Err(crate::ComputeError::Validation(
+                "invalid puddle coverage".into(),
+            ));
         }
         self.puddle_coverage = coverage;
         Ok(())
     }
-    pub fn surface_wetness(&self) -> f32 {self.surface_wetness.unwrap_or(self.weather.rain)}
+    pub fn surface_wetness(&self) -> f32 {
+        self.surface_wetness.unwrap_or(self.weather.rain)
+    }
     pub fn set_weather_time(&mut self, seconds: f32) {
-        if seconds.is_finite() { self.weather_time = seconds.rem_euclid(4096.); }
+        if seconds.is_finite() {
+            self.weather_time = seconds.rem_euclid(4096.);
+        }
     }
     /// Direction points toward the sun. Rebuild the matching directional shadow map.
-    pub fn set_sun(&mut self, direction: Vec3, colour: [f32; 4]) -> Result<(), crate::ComputeError> {
-        if !direction.is_finite() || direction.length_squared() < 1e-8 || colour.iter().any(|v| !v.is_finite() || *v < 0.) {
+    pub fn set_sun(
+        &mut self,
+        direction: Vec3,
+        colour: [f32; 4],
+    ) -> Result<(), crate::ComputeError> {
+        if !direction.is_finite()
+            || direction.length_squared() < 1e-8
+            || colour.iter().any(|v| !v.is_finite() || *v < 0.)
+        {
             return Err(crate::ComputeError::Validation("invalid sun".into()));
         }
         self.sun = direction.normalize();
         self.sun_colour = colour;
         let centre = (self.shadow_bounds.0 + self.shadow_bounds.1) * 0.5;
         let extent = ((self.shadow_bounds.1 - self.shadow_bounds.0).length() * 0.5).max(1.);
-        let up = if self.sun.dot(Vec3::Y).abs() > 0.99 {Vec3::Z} else {Vec3::Y};
-        self.shadow_matrix = Mat4::orthographic_rh(-extent, extent, -extent, extent, 0.1, extent * 4.)
-            * Mat4::look_at_rh(centre + self.sun * extent * 2., centre, up);
+        let up = if self.sun.dot(Vec3::Y).abs() > 0.99 {
+            Vec3::Z
+        } else {
+            Vec3::Y
+        };
+        self.shadow_matrix =
+            Mat4::orthographic_rh(-extent, extent, -extent, extent, 0.1, extent * 4.)
+                * Mat4::look_at_rh(centre + self.sun * extent * 2., centre, up);
         self.shadow_ready = false;
         self.reset_temporal_history();
         Ok(())
@@ -1172,12 +1415,17 @@ impl ArchiveSceneRenderer {
     /// Vertical field of view and camera up vector (roll) used by [`Self::draw`].
     pub fn set_camera_projection(&mut self, vertical_fov_radians: f32, up: Vec3) {
         if vertical_fov_radians.is_finite() && vertical_fov_radians > 0. && up.is_finite() {
-            self.vertical_fov = vertical_fov_radians.clamp(1_f32.to_radians(), 170_f32.to_radians());
+            self.vertical_fov =
+                vertical_fov_radians.clamp(1_f32.to_radians(), 170_f32.to_radians());
             self.camera_up = up.normalize_or(Vec3::Y);
         }
     }
     fn output_mode(&self) -> f32 {
-        if self.linear_output { 3. } else { display_mode(self.hdr_output, self.tone_mapper) }
+        if self.linear_output {
+            3.
+        } else {
+            display_mode(self.hdr_output, self.tone_mapper)
+        }
     }
     pub fn set_display_headroom(&mut self, headroom: f32) -> Result<(), crate::ComputeError> {
         if !headroom.is_finite() || headroom < 1. {
@@ -1200,22 +1448,44 @@ impl ArchiveSceneRenderer {
         Ok(())
     }
     /// Physical camera: f-number, shutter time in seconds and ISO sensitivity.
-    pub fn set_camera_exposure(&mut self, aperture: f32, shutter_s: f32, iso: f32) -> Result<(), crate::ComputeError> {
+    pub fn set_camera_exposure(
+        &mut self,
+        aperture: f32,
+        shutter_s: f32,
+        iso: f32,
+    ) -> Result<(), crate::ComputeError> {
         if !(aperture > 0. && shutter_s > 0. && iso > 0.) {
-            return Err(crate::ComputeError::Validation("invalid camera exposure".into()));
+            return Err(crate::ComputeError::Validation(
+                "invalid camera exposure".into(),
+            ));
         }
         self.set_exposure_ev100(ev100_from_camera(aperture, shutter_s, iso))
     }
-    pub fn exposure_ev100(&self) -> f32 {(1. / (1.2 * self.exposure)).log2()}
+    pub fn exposure_ev100(&self) -> f32 {
+        (1. / (1.2 * self.exposure)).log2()
+    }
     /// Thin-lens depth of field and shutter motion blur, applied in the
     /// temporal display pass (Temporal/MetalFx antialiasing only).
-    pub fn set_camera_lens(&mut self, lens: crate::archive_temporal::ArchiveCameraLens) -> Result<(), crate::ComputeError> {
-        let values = [lens.focal_length_m, lens.f_number, lens.focus_distance_m, lens.shutter_fraction, lens.sensor_width_m];
+    pub fn set_camera_lens(
+        &mut self,
+        lens: crate::archive_temporal::ArchiveCameraLens,
+    ) -> Result<(), crate::ComputeError> {
+        let values = [
+            lens.focal_length_m,
+            lens.f_number,
+            lens.focus_distance_m,
+            lens.shutter_fraction,
+            lens.sensor_width_m,
+        ];
         if values.iter().any(|v| !v.is_finite() || *v < 0.) {
-            return Err(crate::ComputeError::Validation("invalid camera lens".into()));
+            return Err(crate::ComputeError::Validation(
+                "invalid camera lens".into(),
+            ));
         }
         self.camera_lens = lens;
-        if let Some(temporal) = &mut self.temporal {temporal.lens = lens;}
+        if let Some(temporal) = &mut self.temporal {
+            temporal.lens = lens;
+        }
         Ok(())
     }
     /// Bake order-1 SH irradiance probes over `min..=max` by rendering the
@@ -1223,30 +1493,54 @@ impl ArchiveSceneRenderer {
     /// GPU. Probes then replace the distant environment's diffuse term inside
     /// the grid (screen-space GI still refines on-screen bounces). Static
     /// scenes need one bake; rebake after lighting changes. Returns the count.
-    pub fn bake_irradiance_probes(&mut self, min: Vec3, max: Vec3, spacing: f32) -> Result<usize, crate::ComputeError> {
+    pub fn bake_irradiance_probes(
+        &mut self,
+        min: Vec3,
+        max: Vec3,
+        spacing: f32,
+    ) -> Result<usize, crate::ComputeError> {
         let (grid, points) = crate::probe_gi::grid(min, max, spacing)
             .ok_or_else(|| crate::ComputeError::Validation("invalid probe grid".into()))?;
-        let face = ComputeMemoryBudget::for_device(&self.device).allocate_texture(&wgpu::TextureDescriptor {
-            label: Some("irradiance probe face"),
-            size: wgpu::Extent3d { width: self.width, height: self.height, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        })?;
+        let face = ComputeMemoryBudget::for_device(&self.device).allocate_texture(
+            &wgpu::TextureDescriptor {
+                label: Some("irradiance probe face"),
+                size: wgpu::Extent3d {
+                    width: self.width,
+                    height: self.height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+        )?;
         let view = face.create_view(&Default::default());
         let projector = crate::probe_gi::ProbeProjector::new(&self.device);
-        let saved = (self.antialiasing, self.linear_output, self.vertical_fov, self.camera_up);
+        let saved = (
+            self.antialiasing,
+            self.linear_output,
+            self.vertical_fov,
+            self.camera_up,
+        );
         // Probes see the scene without themselves, history or temporal AA.
-        self.queue.write_buffer(&self.probe_grid, 0, &[0; std::mem::size_of::<crate::probe_gi::ProbeGrid>()]);
+        self.queue.write_buffer(
+            &self.probe_grid,
+            0,
+            &[0; std::mem::size_of::<crate::probe_gi::ProbeGrid>()],
+        );
         self.set_antialiasing(crate::ArchiveAntialiasing::Off)?;
         self.set_linear_output(true);
         let faces = [
-            (Vec3::X, Vec3::Y), (Vec3::NEG_X, Vec3::Y),
-            (Vec3::Z, Vec3::Y), (Vec3::NEG_Z, Vec3::Y),
-            (Vec3::Y, Vec3::NEG_Z), (Vec3::NEG_Y, Vec3::Z),
+            (Vec3::X, Vec3::Y),
+            (Vec3::NEG_X, Vec3::Y),
+            (Vec3::Z, Vec3::Y),
+            (Vec3::NEG_Z, Vec3::Y),
+            (Vec3::Y, Vec3::NEG_Z),
+            (Vec3::NEG_Y, Vec3::Z),
         ];
         for (index, &point) in points.iter().enumerate() {
             for (face_index, &(forward, up)) in faces.iter().enumerate() {
@@ -1255,12 +1549,20 @@ impl ArchiveSceneRenderer {
                 self.draw(&view, point, forward);
                 let right = forward.cross(up).normalize();
                 projector.project(
-                    &self.device, &self.queue, &view, (self.width, self.height), &self.probe_sh,
-                    index, face_index, [forward, right, up], 1. / self.exposure,
+                    &self.device,
+                    &self.queue,
+                    &view,
+                    (self.width, self.height),
+                    &self.probe_sh,
+                    index,
+                    face_index,
+                    [forward, right, up],
+                    1. / self.exposure,
                 );
             }
         }
-        self.queue.write_buffer(&self.probe_grid, 0, bytemuck::bytes_of(&grid));
+        self.queue
+            .write_buffer(&self.probe_grid, 0, bytemuck::bytes_of(&grid));
         self.set_linear_output(saved.1);
         self.set_camera_projection(saved.2, saved.3);
         self.set_antialiasing(saved.0)?;
@@ -1273,23 +1575,48 @@ impl ArchiveSceneRenderer {
         self.tone_mapper = tone_mapper;
         self.write_display_parameters();
     }
-    pub fn tone_mapper(&self) -> ArchiveToneMapper {self.tone_mapper}
+    pub fn tone_mapper(&self) -> ArchiveToneMapper {
+        self.tone_mapper
+    }
     /// Directional spatial AA, enabled by default on all backends including Metal.
     /// Disable for native-pixel comparisons or when applying an external AA pass.
     pub fn set_spatial_antialiasing(&mut self, enabled: bool) {
         self.temporal = None;
-        self.antialiasing = if enabled {crate::ArchiveAntialiasing::Spatial} else {crate::ArchiveAntialiasing::Off};
+        self.antialiasing = if enabled {
+            crate::ArchiveAntialiasing::Spatial
+        } else {
+            crate::ArchiveAntialiasing::Off
+        };
         self.spatial_antialiasing = enabled;
         self.write_display_parameters();
     }
     /// Select temporal AA explicitly. Unsupported MetalFX returns an error and
     /// preserves the current mode; it never silently falls back to spatial AA.
-    pub fn set_antialiasing(&mut self, mode: crate::ArchiveAntialiasing) -> Result<(), crate::ComputeError> {
-        if mode == self.antialiasing {return Ok(());}
-        let temporal = if matches!(mode, crate::ArchiveAntialiasing::Temporal | crate::ArchiveAntialiasing::MetalFx) {
-            Some(crate::archive_temporal::ArchiveTemporal::new(&self.device,self.width,self.height,self.output_format,mode)?)
-        } else {None};
-        self.temporal = temporal.map(|mut t| {t.lens = self.camera_lens; t});
+    pub fn set_antialiasing(
+        &mut self,
+        mode: crate::ArchiveAntialiasing,
+    ) -> Result<(), crate::ComputeError> {
+        if mode == self.antialiasing {
+            return Ok(());
+        }
+        let temporal = if matches!(
+            mode,
+            crate::ArchiveAntialiasing::Temporal | crate::ArchiveAntialiasing::MetalFx
+        ) {
+            Some(crate::archive_temporal::ArchiveTemporal::new(
+                &self.device,
+                self.width,
+                self.height,
+                self.output_format,
+                mode,
+            )?)
+        } else {
+            None
+        };
+        self.temporal = temporal.map(|mut t| {
+            t.lens = self.camera_lens;
+            t
+        });
         self.antialiasing = mode;
         self.spatial_antialiasing = mode == crate::ArchiveAntialiasing::Spatial;
         self.write_display_parameters();
@@ -1300,10 +1627,14 @@ impl ArchiveSceneRenderer {
     pub fn temporal_motion_texture(&self) -> Option<&wgpu::Texture> {
         self.temporal.as_ref().map(|t| t.motion_texture())
     }
-    pub fn antialiasing(&self) -> crate::ArchiveAntialiasing {self.antialiasing}
+    pub fn antialiasing(&self) -> crate::ArchiveAntialiasing {
+        self.antialiasing
+    }
     /// Call on camera cuts or changes to scene lighting/materials/exposure.
     pub fn reset_temporal_history(&mut self) {
-        if let Some(temporal) = &mut self.temporal {temporal.reset();}
+        if let Some(temporal) = &mut self.temporal {
+            temporal.reset();
+        }
         self.previous_vp = None;
     }
     fn write_display_parameters(&self) {
@@ -1337,8 +1668,17 @@ impl ArchiveSceneRenderer {
         self.set_linear_output(linear);
         let mut encoder = self.device.create_command_encoder(&Default::default());
         resolve.encode(
-            &self.queue, &mut encoder, output,
-            if linear { 3. } else { display_mode(output.texture().format() == wgpu::TextureFormat::Rgba16Float, self.tone_mapper) },
+            &self.queue,
+            &mut encoder,
+            output,
+            if linear {
+                3.
+            } else {
+                display_mode(
+                    output.texture().format() == wgpu::TextureFormat::Rgba16Float,
+                    self.tone_mapper,
+                )
+            },
             self.display_headroom,
         );
         Ok(self.queue.submit([encoder.finish()]))
@@ -1352,7 +1692,7 @@ impl ArchiveSceneRenderer {
         if let Some(timing) = &mut self.timing {
             if let Some(ms) = timing.collect(self.queue.get_timestamp_period()) {
                 self.gpu_times_ms.push(ms[0]);
-                self.gpu_shading_times_ms.push([ms[1],ms[2]]);
+                self.gpu_shading_times_ms.push([ms[1], ms[2]]);
             }
         }
         let time_this_frame = self.timing.as_ref().is_some_and(|t| !t.pending);
@@ -1376,12 +1716,16 @@ impl ArchiveSceneRenderer {
             rows[2],
             rows[3] - rows[2],
         ];
-        let raw_planes=planes;
+        let raw_planes = planes;
         let planes = planes.map(|p| (p, p.truncate().length()));
         for mesh in &mut self.meshes {
-            if let Some(culling)=&mesh.culling {culling.prepare(&self.queue,raw_planes);mesh.visible_count=mesh.copies;continue;}
-            mesh.frustum.collect(&planes,&mut mesh.scratch_ids);
-            let ids=&mut mesh.scratch_ids;
+            if let Some(culling) = &mesh.culling {
+                culling.prepare(&self.queue, raw_planes);
+                mesh.visible_count = mesh.copies;
+                continue;
+            }
+            mesh.frustum.collect(&planes, &mut mesh.scratch_ids);
+            let ids = &mut mesh.scratch_ids;
             if self.materials[mesh.material].transparent {
                 ids.sort_by(|&a, &b| {
                     mesh.spheres[b]
@@ -1393,7 +1737,8 @@ impl ArchiveSceneRenderer {
             if *ids != mesh.visible_ids {
                 if !ids.is_empty() {
                     mesh.scratch_instances.clear();
-                    mesh.scratch_instances.extend(ids.iter().map(|&i|mesh.source_instances[i]));
+                    mesh.scratch_instances
+                        .extend(ids.iter().map(|&i| mesh.source_instances[i]));
                     self.queue.write_buffer(
                         &mesh.visible_instances,
                         0,
@@ -1401,16 +1746,27 @@ impl ArchiveSceneRenderer {
                     );
                 }
                 mesh.visible_count = ids.len() as u32;
-                std::mem::swap(&mut mesh.visible_ids,&mut mesh.scratch_ids);
+                std::mem::swap(&mut mesh.visible_ids, &mut mesh.scratch_ids);
             }
         }
         let mut jittered_vp = vp;
         let output_mode = self.output_mode();
         if let Some(temporal) = &mut self.temporal {
             let jitter = temporal.jitter();
-            let offset = glam::Vec2::new(2. * jitter.x / self.width as f32, -2. * jitter.y / self.height as f32);
+            let offset = glam::Vec2::new(
+                2. * jitter.x / self.width as f32,
+                -2. * jitter.y / self.height as f32,
+            );
             jittered_vp = Mat4::from_translation(Vec3::new(offset.x, offset.y, 0.)) * vp;
-            temporal.prepare(&self.queue, vp, jittered_vp, eye, direction, output_mode, self.display_headroom);
+            temporal.prepare(
+                &self.queue,
+                vp,
+                jittered_vp,
+                eye,
+                direction,
+                output_mode,
+                self.display_headroom,
+            );
         }
         self.queue.write_buffer(
             &self.camera,
@@ -1421,13 +1777,41 @@ impl ArchiveSceneRenderer {
                 inverse_vp: jittered_vp.inverse().to_cols_array_2d(),
                 eye: [eye.x, eye.y, eye.z, f32::from(self.environment_enabled)],
                 sun: [self.sun.x, self.sun.y, self.sun.z, 0.],
-                sun_colour: { let mut c = self.sun_colour; c[3] *= (1. - self.weather.coverage * 0.75) * (1. - 0.9 * self.weather.rain); c },
-                weather: [self.weather.coverage, self.weather.density, self.weather.rain, self.weather.snow],
-                atmosphere: [self.weather_time, self.weather.cloud_base, self.weather.cloud_thickness, 0.],
-                wind: [self.weather.wind[0], self.weather.wind[1], self.weather.wind_gust, 0.],
+                sun_colour: {
+                    let mut c = self.sun_colour;
+                    c[3] *= (1. - self.weather.coverage * 0.75) * (1. - 0.9 * self.weather.rain);
+                    c
+                },
+                weather: [
+                    self.weather.coverage,
+                    self.weather.density,
+                    self.weather.rain,
+                    self.weather.snow,
+                ],
+                atmosphere: [
+                    self.weather_time,
+                    self.weather.cloud_base,
+                    self.weather.cloud_thickness,
+                    0.,
+                ],
+                wind: [
+                    self.weather.wind[0],
+                    self.weather.wind[1],
+                    self.weather.wind_gust,
+                    0.,
+                ],
                 previous_vp: self.previous_vp.unwrap_or(jittered_vp).to_cols_array_2d(),
-                previous_inverse_vp: self.previous_vp.unwrap_or(jittered_vp).inverse().to_cols_array_2d(),
-                surface: [self.surface_wetness(), self.puddle_coverage, f32::from(u8::from(self.previous_vp.is_some())), 2.*(self.vertical_fov*0.5).tan()/self.height as f32],
+                previous_inverse_vp: self
+                    .previous_vp
+                    .unwrap_or(jittered_vp)
+                    .inverse()
+                    .to_cols_array_2d(),
+                surface: [
+                    self.surface_wetness(),
+                    self.puddle_coverage,
+                    f32::from(u8::from(self.previous_vp.is_some())),
+                    2. * (self.vertical_fov * 0.5).tan() / self.height as f32,
+                ],
                 viewport: [
                     self.width as f32,
                     self.height as f32,
@@ -1440,7 +1824,11 @@ impl ArchiveSceneRenderer {
         // the next frame's opaque reflections reproject into it.
         self.previous_vp = Some(jittered_vp);
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        for mesh in &self.meshes {if let Some(culling)=&mesh.culling {culling.encode(&mut encoder);}}
+        for mesh in &self.meshes {
+            if let Some(culling) = &mesh.culling {
+                culling.encode(&mut encoder);
+            }
+        }
         if !self.shadow_ready {
             let shadow_view = self.shadow.create_view(&Default::default());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1513,21 +1901,29 @@ impl ArchiveSceneRenderer {
                 pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                 pass.set_vertex_buffer(1, mesh.visible_instances.slice(..));
                 pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                if let Some(culling)=&mesh.culling {pass.draw_indexed_indirect(culling.indirect(),0);}else{pass.draw_indexed(0..mesh.count, 0, 0..mesh.visible_count);}
+                if let Some(culling) = &mesh.culling {
+                    pass.draw_indexed_indirect(culling.indirect(), 0);
+                } else {
+                    pass.draw_indexed(0..mesh.count, 0, 0..mesh.visible_count);
+                }
             }
         }
         for transparent in [false, true] {
             if transparent {
                 if let Some(water) = &mut self.water {
-                    water.encode(&self.queue, &mut encoder, &crate::archive_water::WaterFrame {
-                        hdr: &self.hdr,
-                        background: &self.background,
-                        depth: &self.depth,
-                        camera: &self.camera_bind,
-                        environment: &self.environment_bindings.group,
-                        eye,
-                        planes: raw_planes,
-                    });
+                    water.encode(
+                        &self.queue,
+                        &mut encoder,
+                        &crate::archive_water::WaterFrame {
+                            hdr: &self.hdr,
+                            background: &self.background,
+                            depth: &self.depth,
+                            camera: &self.camera_bind,
+                            environment: &self.environment_bindings.group,
+                            eye,
+                            planes: raw_planes,
+                        },
+                    );
                 }
                 encoder.copy_texture_to_texture(
                     wgpu::TexelCopyTextureInfo {
@@ -1555,11 +1951,17 @@ impl ArchiveSceneRenderer {
                 } else {
                     "authored opaque surfaces"
                 }),
-                timestamp_writes: if time_this_frame { self.timing.as_ref().map(|t| wgpu::RenderPassTimestampWrites {
-                    query_set: &t.set,
-                    beginning_of_pass_write_index: Some(if transparent {3} else {1}),
-                    end_of_pass_write_index: Some(if transparent {4} else {2}),
-                }) } else {None},
+                timestamp_writes: if time_this_frame {
+                    self.timing
+                        .as_ref()
+                        .map(|t| wgpu::RenderPassTimestampWrites {
+                            query_set: &t.set,
+                            beginning_of_pass_write_index: Some(if transparent { 3 } else { 1 }),
+                            end_of_pass_write_index: Some(if transparent { 4 } else { 2 }),
+                        })
+                } else {
+                    None
+                },
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &hdr_view,
                     depth_slice: None,
@@ -1618,14 +2020,25 @@ impl ArchiveSceneRenderer {
                 pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                 pass.set_vertex_buffer(1, mesh.visible_instances.slice(..));
                 pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                if let Some(culling)=&mesh.culling {pass.draw_indexed_indirect(culling.indirect(),0);}else{pass.draw_indexed(0..mesh.count, 0, 0..mesh.visible_count);}
+                if let Some(culling) = &mesh.culling {
+                    pass.draw_indexed_indirect(culling.indirect(), 0);
+                } else {
+                    pass.draw_indexed(0..mesh.count, 0, 0..mesh.visible_count);
+                }
             }
         }
-        let temporal_view = self.temporal.as_ref().map(|t| t.current.create_view(&Default::default()));
+        let temporal_view = self
+            .temporal
+            .as_ref()
+            .map(|t| t.current.create_view(&Default::default()));
         // Without temporal AA the display pass applies bloom itself; the
         // temporal display pass has its own chain over the resolved image.
         if self.temporal.is_none() && !self.linear_output {
-            self.bloom.encode(&self.device, &mut encoder, &self.hdr.create_view(&Default::default()));
+            self.bloom.encode(
+                &self.device,
+                &mut encoder,
+                &self.hdr.create_view(&Default::default()),
+            );
         }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1652,24 +2065,44 @@ impl ArchiveSceneRenderer {
                 })],
                 ..Default::default()
             });
-            pass.set_pipeline(if self.temporal.is_some() || self.linear_output {&self.post_linear} else {&self.post});
+            pass.set_pipeline(if self.temporal.is_some() || self.linear_output {
+                &self.post_linear
+            } else {
+                &self.post
+            });
             pass.set_bind_group(0, &self.post_bind, &[]);
             pass.set_bind_group(1, &self.environment_bindings.group, &[]);
             pass.draw(0..3, 0..1);
         }
         let mut preceding_commands = Vec::new();
         if let Some(temporal) = &mut self.temporal {
-            let timestamps = if time_this_frame {self.timing.as_ref().map(|t| wgpu::RenderPassTimestampWrites {
-                query_set: &t.set, beginning_of_pass_write_index: None, end_of_pass_write_index: Some(5),
-            })} else {None};
+            let timestamps = if time_this_frame {
+                self.timing
+                    .as_ref()
+                    .map(|t| wgpu::RenderPassTimestampWrites {
+                        query_set: &t.set,
+                        beginning_of_pass_write_index: None,
+                        end_of_pass_write_index: Some(5),
+                    })
+            } else {
+                None
+            };
             temporal.encode_guides(&self.device, &mut encoder, &self.depth);
-            #[cfg(target_os="macos")]
+            #[cfg(target_os = "macos")]
             if temporal.native() {
                 preceding_commands.push(encoder.finish());
-                let mut native = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {label:Some("native MetalFX only")});
+                let mut native =
+                    self.device
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("native MetalFX only"),
+                        });
                 temporal.encode_native(&mut native, &self.depth);
                 preceding_commands.push(native.finish());
-                encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {label:Some("MetalFX final HDR display")});
+                encoder = self
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("MetalFX final HDR display"),
+                    });
             }
             temporal.encode_display(&self.device, &mut encoder, output, timestamps);
         }
@@ -1681,9 +2114,24 @@ impl ArchiveSceneRenderer {
         // Save depth only after all old-radiance reads. Both histories then
         // describe the same opaque frame and use the same previous camera.
         encoder.copy_texture_to_texture(
-            wgpu::TexelCopyTextureInfo {texture:&self.depth,mip_level:0,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::All},
-            wgpu::TexelCopyTextureInfo {texture:&self.history_depth,mip_level:0,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::All},
-            wgpu::Extent3d {width:self.width,height:self.height,depth_or_array_layers:1});
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.depth,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.history_depth,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
         preceding_commands.push(encoder.finish());
         let submission = self.queue.submit(preceding_commands);
         if time_this_frame {
@@ -1743,18 +2191,35 @@ impl Timing {
             pending: false,
         }))
     }
-    fn collect(&mut self, period: f32) -> Option<[f64;3]> {
+    fn collect(&mut self, period: f32) -> Option<[f64; 3]> {
         if self.ready.swap(0, std::sync::atomic::Ordering::AcqRel) != 1 {
             return None;
         }
         let bytes = self.readback.slice(..).get_mapped_range().ok()?;
-        let ticks: Vec<u64> = bytes.chunks_exact(8).map(|chunk|u64::from_le_bytes(chunk.try_into().unwrap())).collect();
+        let ticks: Vec<u64> = bytes
+            .chunks_exact(8)
+            .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()))
+            .collect();
         drop(bytes);
         self.readback.unmap();
         self.pending = false;
         // Unsupported/invalid timestamp results must not look like a zero-cost frame.
-        if ticks.len()!=6 || !period.is_finite() || period<=0. || ticks.windows(2).any(|w|w[1]<w[0]) || ticks[5]==ticks[0] {return None;}
-        Some([ticks[5]-ticks[0],ticks[2]-ticks[1],ticks[4]-ticks[3]].map(|ticks|ticks as f64 * f64::from(period) / 1e6))
+        if ticks.len() != 6
+            || !period.is_finite()
+            || period <= 0.
+            || ticks.windows(2).any(|w| w[1] < w[0])
+            || ticks[5] == ticks[0]
+        {
+            return None;
+        }
+        Some(
+            [
+                ticks[5] - ticks[0],
+                ticks[2] - ticks[1],
+                ticks[4] - ticks[3],
+            ]
+            .map(|ticks| ticks as f64 * f64::from(period) / 1e6),
+        )
     }
 }
 
@@ -1781,11 +2246,21 @@ mod tests {
     use super::*;
     #[test]
     fn scene_shader_validates() {
-        let source = concat!(include_str!("bsdf.wgsl"), include_str!("archive_environment.wgsl"), include_str!("soft_shadow.wgsl"), include_str!("probe_sampling.wgsl"), include_str!("archive_history.wgsl"), include_str!("archive_scene.wgsl"));
+        let source = concat!(
+            include_str!("bsdf.wgsl"),
+            include_str!("archive_environment.wgsl"),
+            include_str!("soft_shadow.wgsl"),
+            include_str!("probe_sampling.wgsl"),
+            include_str!("archive_history.wgsl"),
+            include_str!("archive_scene.wgsl")
+        );
         let module = naga::front::wgsl::parse_str(source).unwrap();
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
-            .validate(&module)
-            .unwrap();
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
     }
     #[test]
     fn camera_layout_matches_shader() {

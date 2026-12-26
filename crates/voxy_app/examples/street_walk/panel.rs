@@ -38,7 +38,12 @@ impl Panel {
             Some(device.limits().max_texture_dimension_2d as usize),
         );
         let renderer = egui_wgpu::Renderer::new(device, format, Default::default());
-        Self { ctx, state, renderer, visible: true }
+        Self {
+            ctx,
+            state,
+            renderer,
+            visible: true,
+        }
     }
     /// True when egui consumed the event.
     pub fn on_event(&mut self, window: &Window, event: &winit::event::WindowEvent) -> bool {
@@ -68,7 +73,8 @@ impl Panel {
                 .exact_size(WIDTH)
                 .show(ui, |ui| contents(ui, &mut settings));
         });
-        self.state.handle_platform_output(window, output.platform_output);
+        self.state
+            .handle_platform_output(window, output.platform_output);
         let jobs = self.ctx.tessellate(output.shapes, output.pixels_per_point);
         let screen = egui_wgpu::ScreenDescriptor {
             size_in_pixels: size,
@@ -82,7 +88,9 @@ impl Panel {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("street settings panel"),
         });
-        let extra = self.renderer.update_buffers(device, queue, &mut encoder, &jobs, &screen);
+        let extra = self
+            .renderer
+            .update_buffers(device, queue, &mut encoder, &jobs, &screen);
         {
             let mut pass = encoder
                 .begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -91,7 +99,10 @@ impl Panel {
                         view,
                         depth_slice: None,
                         resolve_target: None,
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
                     })],
                     depth_stencil_attachment: None,
                     timestamp_writes: None,
@@ -114,7 +125,10 @@ fn contents(ui: &mut egui::Ui, s: &mut Settings) {
     ui.separator();
 
     let mut enabled = s.cycle.is_some();
-    if ui.checkbox(&mut enabled, "Смена дня, сезонов и погоды").changed() {
+    if ui
+        .checkbox(&mut enabled, "Смена дня, сезонов и погоды")
+        .changed()
+    {
         *s.cycle = enabled.then(|| DayCycle::new(s.seed));
     }
     if let Some(cycle) = s.cycle.as_mut() {
@@ -128,16 +142,34 @@ fn contents(ui: &mut egui::Ui, s: &mut Settings) {
             (hour.fract() * 60.) as u32,
             season_name(c.season())
         ));
-        if ui.add(egui::Slider::new(&mut hour, 0.0..=23.99).text("час")).changed() {
+        if ui
+            .add(egui::Slider::new(&mut hour, 0.0..=23.99).text("час"))
+            .changed()
+        {
             c.hours = day * 24. + hour;
         }
         let mut day_of_year = day + 1.;
-        if ui.add(egui::Slider::new(&mut day_of_year, 1.0..=365.).integer().text("день года")).changed() {
+        if ui
+            .add(
+                egui::Slider::new(&mut day_of_year, 1.0..=365.)
+                    .integer()
+                    .text("день года"),
+            )
+            .changed()
+        {
             c.hours = (day_of_year - 1.) * 24. + c.hour();
         }
         ui.horizontal(|ui| {
-            for season in [Season::Spring, Season::Summer, Season::Autumn, Season::Winter] {
-                if ui.selectable_label(c.season() == season, season_name(season)).clicked() {
+            for season in [
+                Season::Spring,
+                Season::Summer,
+                Season::Autumn,
+                Season::Winter,
+            ] {
+                if ui
+                    .selectable_label(c.season() == season, season_name(season))
+                    .clicked()
+                {
                     c.hours = season.middle_day() * 24. + c.hour();
                 }
             }
@@ -147,7 +179,11 @@ fn contents(ui: &mut egui::Ui, s: &mut Settings) {
         ui.checkbox(&mut cycle.paused, "Пауза времени");
         let mut minutes = 1. / cycle.time_scale.max(1e-6) * 24. / 60.;
         if ui
-            .add(egui::Slider::new(&mut minutes, 0.5..=240.).logarithmic(true).text("мин на сутки"))
+            .add(
+                egui::Slider::new(&mut minutes, 0.5..=240.)
+                    .logarithmic(true)
+                    .text("мин на сутки"),
+            )
             .changed()
         {
             cycle.time_scale = 24. / (minutes * 60.);
@@ -168,7 +204,11 @@ fn contents(ui: &mut egui::Ui, s: &mut Settings) {
         ] {
             if ui.button(name).clicked() {
                 let (wind, gust) = (s.weather.wind, s.weather.wind_gust);
-                *s.weather = Weather { wind, wind_gust: gust, ..preset };
+                *s.weather = Weather {
+                    wind,
+                    wind_gust: gust,
+                    ..preset
+                };
             }
         }
     });
@@ -180,8 +220,12 @@ fn contents(ui: &mut egui::Ui, s: &mut Settings) {
     let [x, z] = w.wind;
     let mut speed = x.hypot(z);
     let mut direction = z.atan2(x).to_degrees().rem_euclid(360.);
-    let wind_speed = ui.add(egui::Slider::new(&mut speed, 0.0..=30.).text("ветер м/с")).changed();
-    let wind_direction = ui.add(egui::Slider::new(&mut direction, 0.0..=359.).text("направление °")).changed();
+    let wind_speed = ui
+        .add(egui::Slider::new(&mut speed, 0.0..=30.).text("ветер м/с"))
+        .changed();
+    let wind_direction = ui
+        .add(egui::Slider::new(&mut direction, 0.0..=359.).text("направление °"))
+        .changed();
     if wind_speed || wind_direction {
         let a = direction.to_radians();
         w.wind = [a.cos() * speed, a.sin() * speed];
@@ -223,7 +267,12 @@ fn ageing(ui: &mut egui::Ui, a: &mut crate::original::Ageing, rebuild: &mut bool
     slider(ui, &mut a.dirt, "грязь и трещины");
     ui.horizontal(|ui| {
         if ui.button("Новая").clicked() {
-            *a = crate::original::Ageing { damage: 0., colour: 0., relaid: 0., dirt: 0. };
+            *a = crate::original::Ageing {
+                damage: 0.,
+                colour: 0.,
+                relaid: 0.,
+                dirt: 0.,
+            };
             *rebuild = true;
         }
         if ui.button("По умолчанию").clicked() {
