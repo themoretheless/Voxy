@@ -8,7 +8,7 @@ use v2_ecs::{
     capture_entity,
 };
 use v2_math::{Aabb, DVec3, IVec3, Ray, Vec2, Vec3};
-use v2_physics::{BoxCollider, PickHit, pick_entity_or_voxel};
+use v2_physics::{BoxCollider, PickHit, SphereCollider, collider_bounds, pick_entity_or_voxel};
 use v2_ui::UiTextState;
 use v2_world::{BlockId, raycast_blocks};
 
@@ -174,13 +174,18 @@ impl EditorState {
                         ..MeshRenderer::default()
                     },
                 );
-                world.insert(
-                    e,
-                    BoxCollider {
-                        half_extents,
-                        is_static: true,
-                    },
-                );
+                if kind == "sphere" {
+                    world.insert(e, SphereCollider::default());
+                } else {
+                    let is_static = true;
+                    world.insert(
+                        e,
+                        BoxCollider {
+                            half_extents,
+                            is_static,
+                        },
+                    );
+                }
             }
             Ok(())
         })
@@ -205,12 +210,9 @@ impl EditorState {
             if let Some(name) = name {
                 world.insert(e, Name::new(name));
             }
-            let width = world
-                .get::<BoxCollider>(e)
-                .map_or(0.5, |c| c.half_extents.x)
-                * 2.0;
+            let width = collider_bounds(world, e).map_or(1.0, |b| b.max.x - b.min.x);
             if let Some(tr) = world.get_mut::<TransformComponent>(e) {
-                tr.position.x += (width * tr.scale.x).max(1.0) as f64;
+                tr.position.x += width.max(1.0) as f64;
             }
             Ok(())
         })
@@ -262,11 +264,10 @@ impl EditorState {
         };
         let occupied = |cell: IVec3| {
             voxels.is_solid(cell)
-                || world.iter::<BoxCollider>().any(|(e, c)| {
-                    world.get::<TransformComponent>(e).is_some_and(|tr| {
+                || world.iter::<TransformComponent>().any(|(e, _)| {
+                    collider_bounds(world, e).is_some_and(|b| {
                         // Shrunk a little so that merely touching neighbours do not count.
-                        let half = c.half_extents * tr.scale * 0.98;
-                        Aabb::from_center_half(tr.position.as_vec3(), half)
+                        Aabb::from_center_half(b.center(), b.half_extents() * 0.98)
                             .intersects(unit_box(cell))
                     })
                 })

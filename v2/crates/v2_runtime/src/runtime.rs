@@ -5,7 +5,7 @@ use v2_ecs::{
     BlockEdit, EditTarget, MeshRenderer, TypeRegistry, World, WorldSnapshot, restore_snapshot,
 };
 use v2_math::Aabb;
-use v2_physics::step_physics;
+use v2_physics::Physics;
 use v2_render::{FrameStats, RenderCamera, WorldRenderer};
 use v2_ui::UiDrawList;
 use v2_world::{BlockId, VoxelWorld};
@@ -71,6 +71,7 @@ impl FixedClock {
 pub struct EngineRuntime {
     pub world: World,
     pub voxels: VoxelWorld,
+    pub physics: Physics,
     pub renderer: WorldRenderer,
     pub audio: AudioEngine,
     pub input: InputState,
@@ -96,6 +97,7 @@ impl EngineRuntime {
         Ok(Self {
             world: World::new(),
             voxels: VoxelWorld::new(),
+            physics: Physics::default(),
             renderer,
             audio: AudioEngine::new_headless(),
             input: InputState::default(),
@@ -120,7 +122,7 @@ impl EngineRuntime {
     pub fn step(&mut self, ctx: &mut EngineContext, plugin: &mut dyn GamePlugin, dt: f32) {
         self.world.advance_tick();
         plugin.fixed_update(&mut self.world, &mut self.voxels, &self.input, dt);
-        step_physics(&mut self.world, &self.voxels, dt);
+        self.physics.step(&mut self.world, &self.voxels, dt);
         self.sync_clips(ctx);
         if let Ok(mut mixer) = self.audio.mixer.try_lock() {
             sync_audio_world(&mut self.world, &mut mixer);

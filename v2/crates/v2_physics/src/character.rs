@@ -1,10 +1,12 @@
-use crate::{BoxCollider, CharacterController, RigidBody};
+use crate::shape::{Shape, collider_bounds};
+use crate::{BoxCollider, CharacterController, GRAVITY, RigidBody, SphereCollider};
 use v2_ecs::{Entity, TransformComponent, World};
 use v2_math::{Aabb, DVec3, IVec3, Ray, Vec3};
 use v2_world::{VoxelHit, VoxelWorld, raycast_voxels};
 
-const GRAVITY: f32 = -20.0;
 const EPS: f32 = 1e-4;
+/// A support that rises by up to this much in one step still carries the character.
+const LIFT: f32 = 0.05;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PickHit {
@@ -12,20 +14,27 @@ pub enum PickHit {
     Voxel(VoxelHit),
 }
 
-fn collect_static_aabbs(world: &World) -> Vec<Aabb> {
-    let mut out = Vec::new();
-    for (entity, col) in world.iter::<BoxCollider>() {
-        if !col.is_static {
-            continue;
-        }
-        if let Some(tr) = world.get::<TransformComponent>(entity) {
-            out.push(Aabb::from_center_half(
-                tr.position.as_vec3(),
-                col.half_extents * tr.scale,
-            ));
-        }
+/// Boxes a character collides with. Static boxes ignore rotation, moving bodies use their bounds.
+pub(crate) struct Obstacles(Vec<Aabb>);
+
+impl Obstacles {
+    pub(crate) fn collect(world: &World) -> Self {
+        let boxes = world.iter::<BoxCollider>().map(|(e, _)| e);
+        let spheres = world.iter::<SphereCollider>().map(|(e, _)| e);
+        let bounds = boxes.chain(spheres).filter_map(|e| {
+            let tr = world.get::<TransformComponent>(e)?;
+            match Shape::of(world, e, tr.scale)? {
+                (Shape::Box(half), true) => {
+                    Some(Aabb::from_center_half(tr.position.as_vec3(), half))
+                }
+                (_, is_static) if is_static || world.has::<RigidBody>(e) => {
+                    collider_bounds(world, e)
+                }
+                _ => None,
+            }
+        });
+        Self(bounds.collect())
     }
-    out
 }
 
 fn collect_overlapping_solid_aabbs(
@@ -128,8 +137,8 @@ pub fn resolve_aabb_move(
                             d = allowed;
                             hit[1] = true;
                         }
-                    } else if d < 0.0 && cur.min.y >= obs.max.y - EPS {
-                        let allowed = (obs.max.y - cur.min.y + EPS).min(0.0);
+                    } else if d < 0.0 && cur.min.y >= obs.max.y - LIFT {
+                        let allowed = obs.max.y - cur.min.y + EPS;
                         if allowed > d {
                             d = allowed;
                             hit[1] = true;
@@ -166,23 +175,26 @@ pub fn resolve_aabb_move(
     (pos.as_dvec3(), hit, grounded)
 }
 
-pub fn step_physics(world: &mut World, voxels: &VoxelWorld, dt: f32) {
-    let dt = dt.clamp(0.0, 0.05);
-    let statics = collect_static_aabbs(world);
-
-    // Step CharacterControllers.
+/// Moves every character and returns the velocity with which each one pushes bodies.
+pub(crate) fn step_characters(
+    world: &mut World,
+    voxels: &VoxelWorld,
+    obstacles: &Obstacles,
+    dt: f32,
+) -> Vec<(Entity, Vec3)> {
     let chars: Vec<(Entity, CharacterController)> = world
         .iter::<CharacterController>()
         .map(|(e, &c)| (e, c))
         .collect();
+    let mut pushes = Vec::with_capacity(chars.len());
     for (entity, mut cc) in chars {
         let Some(pos) = world.get::<TransformComponent>(entity).map(|t| t.position) else {
             continue;
         };
         cc.velocity.y += GRAVITY * dt;
-        let delta = cc.velocity * dt;
+        let wanted = cc.velocity;
         let (next_pos, hit, grounded) =
-            resolve_aabb_move(pos, cc.half_extents, delta, voxels, &statics);
+            resolve_aabb_move(pos, cc.half_extents, wanted * dt, voxels, &obstacles.0);
         if hit[0] {
             cc.velocity.x = 0.0;
         }
@@ -193,6 +205,8 @@ pub fn step_physics(world: &mut World, voxels: &VoxelWorld, dt: f32) {
             cc.velocity.z = 0.0;
         }
         cc.grounded = grounded;
+        // A blocked character keeps pushing sideways, but does not press down with its weight.
+        pushes.push((entity, Vec3::new(wanted.x, cc.velocity.y, wanted.z)));
         if let Some(tr) = world.get_mut::<TransformComponent>(entity) {
             tr.position = next_pos;
         }
@@ -200,74 +214,31 @@ pub fn step_physics(world: &mut World, voxels: &VoxelWorld, dt: f32) {
             *dst = cc;
         }
     }
-
-    // Step dynamic RigidBodies.
-    let bodies: Vec<(Entity, RigidBody, Vec3)> = world
-        .iter::<RigidBody>()
-        .filter_map(|(e, &rb)| {
-            let col = world.get::<BoxCollider>(e)?;
-            (!col.is_static).then_some((e, rb, col.half_extents))
-        })
-        .collect();
-    for (entity, mut rb, half) in bodies {
-        let Some(pos) = world.get::<TransformComponent>(entity).map(|t| t.position) else {
-            continue;
-        };
-        rb.velocity.y += GRAVITY * rb.gravity_scale * dt;
-        let (next_pos, hit, grounded) =
-            resolve_aabb_move(pos, half, rb.velocity * dt, voxels, &statics);
-        if hit[0] {
-            rb.velocity.x *= -rb.restitution;
-        }
-        if hit[1] {
-            if rb.velocity.y.abs() < 0.8 {
-                rb.velocity.y = 0.0;
-            } else {
-                rb.velocity.y *= -rb.restitution;
-            }
-        }
-        if hit[2] {
-            rb.velocity.z *= -rb.restitution;
-        }
-        if grounded {
-            rb.velocity.x *= 0.86;
-            rb.velocity.z *= 0.86;
-        }
-        rb.grounded = grounded;
-        if let Some(tr) = world.get_mut::<TransformComponent>(entity) {
-            tr.position = next_pos;
-        }
-        if let Some(dst) = world.get_mut::<RigidBody>(entity) {
-            *dst = rb;
-        }
-    }
+    pushes
 }
 
-/// Casts a ray against both ECS entities (with `BoxCollider`) and `VoxelWorld`, returning the closest hit.
+/// Casts a ray against both ECS colliders and `VoxelWorld`, returning the closest hit.
 pub fn pick_entity_or_voxel(
     world: &World,
     voxels: &VoxelWorld,
     ray: Ray,
     max_dist: f32,
 ) -> Option<PickHit> {
-    let mut best: Option<PickHit> =
-        raycast_voxels(voxels, ray.origin, ray.dir, max_dist).map(PickHit::Voxel);
+    let voxel = raycast_voxels(voxels, ray.origin, ray.dir, max_dist);
+    let mut limit = voxel.map_or(max_dist, |v| v.distance);
+    let mut best = voxel.map(PickHit::Voxel);
 
-    for (entity, col) in world.iter::<BoxCollider>() {
+    let boxes = world.iter::<BoxCollider>().map(|(e, _)| e);
+    let spheres = world.iter::<SphereCollider>().map(|(e, _)| e);
+    for entity in boxes.chain(spheres) {
         let Some(tr) = world.get::<TransformComponent>(entity) else {
             continue;
         };
-        let aabb = Aabb::from_center_half(tr.position.as_vec3(), col.half_extents * tr.scale);
-        let limit = match best {
-            Some(PickHit::Entity { distance, .. }) => distance,
-            Some(PickHit::Voxel(v)) => v.distance,
-            None => max_dist,
-        };
-        if let Some(dist) = aabb.intersect_ray(ray, limit) {
-            best = Some(PickHit::Entity {
-                entity,
-                distance: dist,
-            });
+        if let Some((shape, _)) = Shape::of(world, entity, tr.scale)
+            && let Some(distance) = shape.raycast(tr.position, tr.rotation, ray, limit)
+        {
+            limit = distance;
+            best = Some(PickHit::Entity { entity, distance });
         }
     }
     best

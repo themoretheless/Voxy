@@ -7,7 +7,7 @@ use v2_ecs::{
     World,
 };
 use v2_math::{Color, DVec3, Quat, Ray, Vec3};
-use v2_physics::{BoxCollider, CharacterController, RigidBody};
+use v2_physics::{BoxCollider, CharacterController, RigidBody, SphereCollider};
 use v2_runtime::{FrameStats, GamePlugin, InputKey, InputState, MouseBtn};
 use v2_ui::UiDrawList;
 use v2_world::{BlockId, VoxelWorld, raycast_voxels};
@@ -227,14 +227,58 @@ impl GamePlugin for SandboxGame {
                     cast_shadows: true,
                 },
             );
-            world.insert(
-                e,
-                BoxCollider {
-                    half_extents: Vec3::splat(0.5),
-                    is_static: p.is_static,
-                },
-            );
+            let is_static = p.is_static;
+            if p.mesh == "sphere" {
+                world.insert(
+                    e,
+                    SphereCollider {
+                        radius: 0.5,
+                        is_static,
+                    },
+                );
+            } else {
+                world.insert(
+                    e,
+                    BoxCollider {
+                        half_extents: Vec3::splat(0.5),
+                        is_static,
+                    },
+                );
+            }
             if !p.is_static {
+                world.insert(e, RigidBody::default());
+            }
+        }
+
+        // A pile of crates to walk into.
+        for (row, count) in [(0, 3), (1, 2), (2, 1)] {
+            for i in 0..count {
+                let e = world.spawn();
+                world.insert(e, Name::new(format!("Crate{row}{i}")));
+                let x = 1.9 + (i as f64 + row as f64 * 0.5) * 0.65;
+                let position = DVec3::new(x, 6.3 + row as f64 * 0.6, 3.6);
+                world.insert(
+                    e,
+                    TransformComponent {
+                        scale: Vec3::splat(0.6),
+                        ..TransformComponent::from_position(position)
+                    },
+                );
+                world.insert(
+                    e,
+                    MeshRenderer {
+                        base_color: Color::hex(0xB98A55),
+                        roughness: 0.75,
+                        ..MeshRenderer::default()
+                    },
+                );
+                world.insert(
+                    e,
+                    BoxCollider {
+                        is_static: false,
+                        ..BoxCollider::default()
+                    },
+                );
                 world.insert(e, RigidBody::default());
             }
         }

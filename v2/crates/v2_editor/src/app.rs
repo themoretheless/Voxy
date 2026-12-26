@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Instant;
 use v2_assets::FilesystemSource;
 use v2_ecs::{CommandBus, Entity, Name, TransformComponent, capture_scene_snapshot};
-use v2_math::{Aabb, Color, Ray, Vec2, Vec3};
-use v2_physics::{BoxCollider, PickHit, pick_entity_or_voxel};
+use v2_math::{Aabb, Color, Ray, Vec2};
+use v2_physics::{PickHit, collider_bounds, pick_entity_or_voxel};
 use v2_render::{GpuContext, read_texture_rgba, write_png_rgba};
 use v2_runtime::{
     ASSET_DIR, EngineContext, EngineRuntime, GamePlugin, PAK_FILE, SCENE_FILE, SceneDocument,
@@ -356,14 +356,12 @@ impl EditorState {
                 .flatten()
         } else if self.mode == EditorMode::Edit {
             self.selected.and_then(|e| {
-                let tr = self.edit_runtime.world.get::<TransformComponent>(e)?;
-                let half = self
-                    .edit_runtime
-                    .world
-                    .get::<BoxCollider>(e)
-                    .map(|c| c.half_extents * tr.scale)
-                    .unwrap_or(Vec3::splat(0.6) * tr.scale);
-                Some(Aabb::from_center_half(tr.position.as_vec3(), half))
+                let world = &self.edit_runtime.world;
+                collider_bounds(world, e).or_else(|| {
+                    let tr = world.get::<TransformComponent>(e)?;
+                    let half = tr.scale * 0.6;
+                    Some(Aabb::from_center_half(tr.position.as_vec3(), half))
+                })
             })
         } else {
             None

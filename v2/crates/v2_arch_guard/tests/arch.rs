@@ -141,7 +141,7 @@ fn crate_loc_budgets_remain_lean() {
         ("v2_assets", 2_000),
         ("v2_audio", 2_000),
         ("v2_world", 2_500),
-        ("v2_physics", 1_800),
+        ("v2_physics", 2_600),
         ("v2_ui", 2_500),
         ("v2_render", 3_500),
         ("v2_runtime", 2_000),

@@ -13,13 +13,15 @@
 | `v2_assets` | Generational `Handle<T>`, `.pak` архивы (`V2PK\x01` + CRC-32), парсеры `.obj` и `.wav`, `AssetServer` с `mtime` hot-reload |
 | `v2_audio` | Reflected `AudioBus`/`AudioSource`/`AudioListener`, процедурные SFX, 3D стерео-миксер с ресемплером, опциональный `cpal`-вывод (headless fallback) |
 | `v2_world` | Чанки 16×16×16 с `epoch`, палитра блоков, greedy mesher с cross-chunk culling и 4-уровневым baked AO, 3D DDA raycast |
-| `v2_physics` | `BoxCollider`, `RigidBody`, `CharacterController`, axis-separated swept AABB по статике и вокселям, единый `pick_entity_or_voxel` |
+| `v2_physics` | `BoxCollider`, `SphereCollider`, `RigidBody` с вращением, трением, стопками и сном, `CharacterController` (swept AABB, толкает тела), столкновения со статикой и вокселями, единый `pick_entity_or_voxel` |
 | `v2_ui` | Персистентный 8×8 bitmap-атлас (грузится один раз), immediate-mode виджеты, клавиатурное редактирование текста и чисел, авто-инспектор поверх `Reflect` + `CommandBus` |
 | `v2_render` | Единый Forward+ PBR конвейер для 3D-мешей и вокселей (`ShadowPass` 2048² → `Sky + PBR + Split-band IBL` → `Tonemap` → `UI`), `#include`-препроцессор WGSL, чистый RGBA8 PNG-энкодер |
 | `v2_runtime` | Общий `EngineContext`, `EngineRuntime`, трейт `GamePlugin`, `run_standalone` и headless-рендер |
 | `v2_editor` | Обёртка над двумя изолированными `EngineRuntime` (`Edit` / `Play`), `Play/Pause/Step/Eject`, `Undo/Redo/Load/Pack/Save`, создание и удаление объектов, кисть блоков, MCP JSON-RPC 2.0 сервер (17 инструментов) |
 | `v2_arch_guard` | Автотесты на allow-list внешних крейтов, строгий DAG (игра и плеер не зависят от `v2_editor`) и лимиты LOC |
 | `examples/sandbox/*` | `v2_sandbox_game` (зависит только от runtime), `v2_sandbox_player` (0 байт редактора) и `v2_sandbox_editor` |
+
+Перенос возможностей первой версии и его порядок описаны в [`PORTING.md`](PORTING.md).
 
 ## Ключевые инварианты
 

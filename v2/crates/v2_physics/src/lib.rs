@@ -1,11 +1,21 @@
-//! Lightweight self-written game physics: axis-separated swept AABB collision
-//! against both static ECS colliders and VoxelWorld, plus unified raycast picking.
+//! Self-written game physics: rotating rigid bodies with stacking, friction and sleep, swept
+//! AABB characters, both against ECS colliders and `VoxelWorld`, plus unified raycast picking.
 
+mod character;
 mod components;
-mod solver;
+mod contact;
+mod dynamics;
+mod narrow;
+mod shape;
 
-pub use components::{BoxCollider, CharacterController, RigidBody, register_physics_types};
-pub use solver::{PickHit, pick_entity_or_voxel, resolve_aabb_move, step_physics};
+pub use character::{PickHit, pick_entity_or_voxel, resolve_aabb_move};
+pub use components::{
+    BoxCollider, CharacterController, RigidBody, SphereCollider, register_physics_types,
+};
+pub use dynamics::Physics;
+pub use shape::{Shape, collider_bounds};
+
+const GRAVITY: f32 = -20.0;
 
 #[cfg(test)]
 mod tests {
@@ -41,8 +51,9 @@ mod tests {
             },
         );
 
+        let mut physics = Physics::default();
         for _ in 0..90 {
-            step_physics(&mut world, &voxels, 1.0 / 60.0);
+            physics.step(&mut world, &voxels, 1.0 / 60.0);
         }
 
         let tr = world.get::<TransformComponent>(player).unwrap();
