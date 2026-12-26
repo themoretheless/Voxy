@@ -181,7 +181,7 @@ fn neural(
             "enabled" => {
                 next.enabled = value
                     .as_bool()
-                    .ok_or("neural_rendering.enabled must be a bool")?
+                    .ok_or("neural_rendering.enabled must be a bool")?;
             }
             "structure" | "tone" => {
                 #[allow(clippy::cast_possible_truncation)]

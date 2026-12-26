@@ -214,18 +214,20 @@ impl Server {
         Ok(out)
     }
     fn tree(&self) -> Value {
+        use std::fmt::Write as _;
         fn walk(scene: &SceneDocument, parent: Option<&ObjectId>, depth: usize, out: &mut String) {
             for o in scene.objects.iter().filter(|o| o.parent.as_ref() == parent) {
                 let keys: Vec<_> = o.components.keys().map(String::as_str).collect();
-                out.push_str(&format!(
-                    "{}{} [{}]{} t={:?} {}\n",
+                let _ = writeln!(
+                    out,
+                    "{}{} [{}]{} t={:?} {}",
                     "  ".repeat(depth),
                     o.name,
                     o.id.0,
                     if o.active { "" } else { " (inactive)" },
                     o.translation,
                     keys.join(",")
-                ));
+                );
                 walk(scene, Some(&o.id), depth + 1, out);
             }
         }
@@ -359,6 +361,7 @@ impl Server {
             {"type":"image","mimeType":"image/png","data":base64::engine::general_purpose::STANDARD.encode(&png)}
         ],"structuredContent":meta,"isError":false}))
     }
+    #[allow(clippy::too_many_lines)] // Flat dispatch over the tool names.
     fn call(&mut self, params: &Value) -> Result<Value> {
         let name = params["name"].as_str().ok_or("missing tool name")?;
         let args = params

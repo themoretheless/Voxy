@@ -23,13 +23,14 @@ fn default_fov() -> f32 {
 pub const PRIMITIVES: [&str; 3] = ["cube", "plane", "sphere"];
 
 fn primitive_obj(name: &str) -> Option<String> {
+    use std::fmt::Write as _;
     let mut s = String::new();
     match name {
         "cube" => {
             for z in [-0.5f32, 0.5] {
                 for y in [-0.5f32, 0.5] {
                     for x in [-0.5f32, 0.5] {
-                        s += &format!("v {x} {y} {z}\n");
+                        let _ = writeln!(s, "v {x} {y} {z}");
                     }
                 }
             }
@@ -42,8 +43,9 @@ fn primitive_obj(name: &str) -> Option<String> {
                 [1, 5, 7, 3],
                 [2, 4, 8, 6],
             ] {
-                s += &format!(
-                    "f {} {} {}\nf {} {} {}\n",
+                let _ = writeln!(
+                    s,
+                    "f {} {} {}\nf {} {} {}",
                     f[0], f[1], f[2], f[0], f[2], f[3]
                 );
             }
@@ -57,8 +59,9 @@ fn primitive_obj(name: &str) -> Option<String> {
                 let phi = std::f32::consts::PI * r as f32 / rings as f32;
                 for g in 0..segs {
                     let th = std::f32::consts::TAU * g as f32 / segs as f32;
-                    s += &format!(
-                        "v {} {} {}\n",
+                    let _ = writeln!(
+                        s,
+                        "v {} {} {}",
                         0.5 * phi.sin() * th.cos(),
                         0.5 * phi.cos(),
                         0.5 * phi.sin() * th.sin()
@@ -71,7 +74,7 @@ fn primitive_obj(name: &str) -> Option<String> {
                     let b = r * segs + (g + 1) % segs + 1;
                     let c = a + segs;
                     let d = b + segs;
-                    s += &format!("f {a} {b} {d}\nf {a} {d} {c}\n");
+                    let _ = writeln!(s, "f {a} {b} {d}\nf {a} {d} {c}");
                 }
             }
         }
@@ -94,7 +97,7 @@ pub fn model_source(dir: &Path, id: &str) -> Result<String> {
             .and_then(|a| a.iter().find(|a| a["asset"].as_str() == Some(id)))
             .and_then(|a| a["source"].as_str())
         {
-            source = s.to_owned();
+            s.clone_into(&mut source);
         }
     }
     let path = dir.join(&source).canonicalize()?;
@@ -119,6 +122,7 @@ pub struct Rendered {
     pub info: Value,
 }
 
+#[allow(clippy::too_many_lines)] // One linear offscreen pass: camera, uploads, draw, readback.
 pub fn render(
     scene: &SceneDocument,
     registry: &ComponentRegistry,
