@@ -183,6 +183,15 @@ jobs:
           --dynamics target/dynamics-${{ github.run_id }}-${{ github.run_attempt }}
           --output target/portable-${{ github.run_id }}-${{ github.run_attempt }}
 
+      # A digest alone does not say which field differs between platforms.
+      - name: Keep the continued saves of a failed platform comparison
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-slots-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/portable-${{ github.run_id }}-${{ github.run_attempt }}/*.slot
+          if-no-files-found: ignore
+
       - name: Exercise editor input, recovery, import, build and player saves on X11
         if: runner.os == 'Linux'
         run: |
