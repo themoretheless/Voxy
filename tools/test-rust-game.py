@@ -76,8 +76,9 @@ def exercise(root, project, binary):
     scene.write_text(json.dumps(doc), encoding="utf-8")
     run(root, binary, "--check", descriptor, reject=True)
     project.rename(root / "unavailable")
-    # The compiled host moved with the renamed project; keep using it from there.
-    binary = root / "unavailable" / binary.relative_to(project)
+    # A host built inside the project moved with it. CARGO_TARGET_DIR puts it elsewhere.
+    if binary.is_relative_to(project):
+        binary = root / "unavailable" / binary.relative_to(project)
     if state(run(root, runtime, "--embedded-game-check")) != expected:
         raise RuntimeError("relocated compiled host changed the application behavior")
     for args in (("--package-check", package), ("--package", package, "--game-check"),

@@ -680,6 +680,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "color_quant"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
+
+[[package]]
 name = "combine"
 version = "4.6.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1181,6 +1187,16 @@ dependencies = [
  "cfg-if",
  "libc",
  "r-efi 6.0.0",
+]
+
+[[package]]
+name = "gif"
+version = "0.14.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
+dependencies = [
+ "color_quant",
+ "weezl",
 ]
 
 [[package]]
@@ -3401,6 +3417,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxy_cad"
+version = "0.1.0"
+
+[[package]]
 name = "voxy_core"
 version = "0.1.0"
 
@@ -3431,7 +3451,9 @@ dependencies = [
  "voxy_mcp",
  "voxy_model",
  "voxy_model_runtime",
+ "voxy_part",
  "voxy_player",
+ "voxy_presentation",
  "voxy_render",
  "voxy_runtime",
  "voxy_scene",
@@ -3557,6 +3579,17 @@ name = "voxy_navigation"
 version = "0.1.0"
 
 [[package]]
+name = "voxy_part"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "serde",
+ "serde_json",
+ "themoretheless-tokenizer-rush",
+ "voxy_cad",
+]
+
+[[package]]
 name = "voxy_player"
 version = "0.1.0"
 dependencies = [
@@ -3574,11 +3607,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxy_presentation"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "thiserror 2.0.20",
+ "voxy_assets",
+ "voxy_gameplay",
+ "voxy_render",
+ "voxy_scene",
+ "wgpu",
+]
+
+[[package]]
 name = "voxy_render"
 version = "0.1.0"
 dependencies = [
  "blake3",
  "bytemuck",
+ "gif",
  "glam",
  "gltf",
  "half",
@@ -3986,6 +4033,12 @@ dependencies = [
  "js-sys",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "weezl"
+version = "0.1.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "wgpu"
