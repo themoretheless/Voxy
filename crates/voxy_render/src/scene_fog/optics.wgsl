@@ -103,13 +103,16 @@ fn directional_scattering(start:vec3<f32>,end:vec3<f32>,metadata:u32)->vec3<f32>
     if hi<1.0 {exit=start+delta*hi;}
     // Clipping identifies exact boundary coordinates. Avoid cancellation in
     // camera-origin interpolation, amplified by dense-medium extinction.
-    for (var axis=0u;axis<3u;axis+=1u) {
-        if delta[axis]!=0.0 {
-            var near_plane=origin[axis];var far_plane=upper[axis];
-            if delta[axis]<0.0 {near_plane=upper[axis];far_plane=origin[axis];}
-            if lo>0.0 && lo==(near_plane-start[axis])/delta[axis] {entry[axis]=near_plane;}
-            if hi<1.0 && hi==(far_plane-start[axis])/delta[axis] {exit[axis]=far_plane;}
-        }
+    let moving=delta!=vec3<f32>(0.0);
+    let divisor=select(vec3<f32>(1.0),delta,moving);
+    let backward=delta<vec3<f32>(0.0);
+    let near_plane=select(origin,upper,backward);
+    let far_plane=select(upper,origin,backward);
+    if lo>0.0 {
+        entry=select(entry,near_plane,moving&(vec3<f32>(lo)==(near_plane-start)/divisor));
+    }
+    if hi<1.0 {
+        exit=select(exit,far_plane,moving&(vec3<f32>(hi)==(far_plane-start)/divisor));
     }
     let span=exit-entry;
     let shadow_distance=2.0*length(extent);
