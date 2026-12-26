@@ -26,12 +26,12 @@ pub fn angle_difference(a: f64, b: f64) -> f64 {
 /// Unit local axes `(ux, uy)` for a counter-clockwise Z rotation.
 #[must_use]
 pub fn rotation_axes(angle: f64) -> ([f64; 2], [f64; 2]) {
-    let (sin, cos) = angle.sin_cos();
+    let (sin, cos) = libm::sincos(angle);
     ([cos, sin], [-sin, cos])
 }
 
 fn normalize2(vector: [f64; 2]) -> Option<[f64; 2]> {
-    let length = vector[0].hypot(vector[1]);
+    let length = libm::hypot(vector[0], vector[1]);
     (length.is_finite() && length > 0.0).then(|| [vector[0] / length, vector[1] / length])
 }
 
@@ -54,9 +54,7 @@ pub fn box_inverse_inertia_2d(mass: f64, half_extents: [f64; 2]) -> f64 {
 /// Speed used for sleeping: linear speed or rotational rim speed.
 #[must_use]
 pub fn sleep_speed_2d(velocity: [f64; 2], angular_velocity: f64, radius: f64) -> f64 {
-    velocity[0]
-        .hypot(velocity[1])
-        .max(radius * angular_velocity.abs())
+    libm::hypot(velocity[0], velocity[1]).max(radius * angular_velocity.abs())
 }
 
 /// Oriented 2D box: centre, half extents and counter-clockwise Z rotation.
@@ -410,7 +408,7 @@ pub fn point_obb_distance_2d(point: [f64; 2], obb: Obb2) -> f64 {
         return f64::INFINITY;
     }
     let closest = closest_point_on_obb(point, obb);
-    (point[0] - closest[0]).hypot(point[1] - closest[1])
+    libm::hypot(point[0] - closest[0], point[1] - closest[1])
 }
 
 fn point_segment_distance(point: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -422,7 +420,7 @@ fn point_segment_distance(point: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
         0.0
     };
     let closest = [a[0] + edge[0] * t, a[1] + edge[1] * t];
-    (point[0] - closest[0]).hypot(point[1] - closest[1])
+    libm::hypot(point[0] - closest[0], point[1] - closest[1])
 }
 
 /// Euclidean distance between an axis-aligned query box and an oriented box;
@@ -626,7 +624,7 @@ pub(super) fn rotation_closing_bound(
     if omega == 0.0 || horizon <= 0.0 {
         return 0.0;
     }
-    let phi = axis[1].atan2(axis[0]);
+    let phi = libm::atan2(axis[1], axis[0]);
     let start = angle - phi;
     let end = start + omega * horizon;
     let (low, high) = if start <= end {
@@ -635,7 +633,7 @@ pub(super) fn rotation_closing_bound(
         (end, start)
     };
     let derivative = |delta: f64| -> f64 {
-        let (sin, cos) = delta.sin_cos();
+        let (sin, cos) = libm::sincos(delta);
         let sign_cos = if cos >= 0.0 { 1.0 } else { -1.0 };
         let sign_sin = if sin >= 0.0 { 1.0 } else { -1.0 };
         -half_extents[0] * sin * sign_cos + half_extents[1] * cos * sign_sin
@@ -661,7 +659,7 @@ pub(super) fn rotation_closing_bound(
 /// quadrant. The derivative decreases monotonically from the quadrant start
 /// value to the quadrant end value.
 fn projection_radius_derivative(delta: f64, half_extents: [f64; 2]) -> f64 {
-    let (sin, cos) = delta.sin_cos();
+    let (sin, cos) = libm::sincos(delta);
     let sign_cos = if cos >= 0.0 { 1.0 } else { -1.0 };
     let sign_sin = if sin >= 0.0 { 1.0 } else { -1.0 };
     -half_extents[0] * sin * sign_cos + half_extents[1] * cos * sign_sin
@@ -784,7 +782,7 @@ fn axis_contact_time(
 ) -> Option<f64> {
     let sign = if offset >= 0.0 { 1.0 } else { -1.0 };
     let linear_closing = (sign * speed).max(0.0);
-    let phi = axis[1].atan2(axis[0]);
+    let phi = libm::atan2(axis[1], axis[0]);
     let mut crossings = Vec::new();
     let coarse = !push_quadrant_crossings(a.angle, a_omega, phi, horizon, &mut crossings)
         || !push_quadrant_crossings(b.angle, b_omega, phi, horizon, &mut crossings);
@@ -1063,13 +1061,13 @@ pub fn sweep_circle_against_obb(
     };
     let local_center = to_local(center);
     let closest = closest_local(local_center);
-    let initial_distance = (local_center[0] - closest[0]).hypot(local_center[1] - closest[1]);
+    let initial_distance = libm::hypot(local_center[0] - closest[0], local_center[1] - closest[1]);
     if initial_distance <= radius + tolerance {
         let normal = vector_to_world(local_normal(local_center));
         return Some((0.0, normal, world_point(local_center)));
     }
     let local_displacement = vector_to_local(displacement);
-    let length = local_displacement[0].hypot(local_displacement[1]);
+    let length = libm::hypot(local_displacement[0], local_displacement[1]);
     if !length.is_finite() || length <= 0.0 {
         return None;
     }

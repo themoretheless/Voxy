@@ -79,7 +79,7 @@ pub fn quat_from_axis_angle(axis: [f64; 3], angle: f64) -> Option<[f64; 4]> {
     if !length.is_finite() || length == 0.0 {
         return None;
     }
-    let (sin, cos) = (angle * 0.5).sin_cos();
+    let (sin, cos) = libm::sincos(angle * 0.5);
     let unit = scale(axis, 1.0 / length);
     quat_normalize([unit[0] * sin, unit[1] * sin, unit[2] * sin, cos])
 }
@@ -89,7 +89,7 @@ pub fn quat_from_axis_angle(axis: [f64; 3], angle: f64) -> Option<[f64; 4]> {
 pub fn quat_angle_between(a: [f64; 4], b: [f64; 4]) -> f64 {
     let dot = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]).abs();
     let dot = dot.clamp(0.0, 1.0);
-    let angle = 2.0 * dot.acos();
+    let angle = 2.0 * libm::acos(dot);
     if angle.is_finite() { angle } else { 0.0 }
 }
 

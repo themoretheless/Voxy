@@ -183,7 +183,7 @@ fn clamp_disk(vector: [f64; 2], limit: f64) -> [f64; 2] {
     if !vector[0].is_finite() || !vector[1].is_finite() || limit <= 0.0 {
         return [0.0, 0.0];
     }
-    let length = vector[0].hypot(vector[1]);
+    let length = libm::hypot(vector[0], vector[1]);
     if length <= limit || length == 0.0 {
         vector
     } else {
@@ -202,7 +202,7 @@ fn distance_point_segment_2d(point: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
         0.0
     };
     let closest = [a[0] + edge[0] * t, a[1] + edge[1] * t];
-    (point[0] - closest[0]).hypot(point[1] - closest[1])
+    libm::hypot(point[0] - closest[0], point[1] - closest[1])
 }
 
 fn cross_2d(origin: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -251,7 +251,7 @@ fn convex_hull_2d(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
 fn point_in_convex_hull(hull: &[[f64; 2]], point: [f64; 2], tolerance: f64) -> bool {
     match hull.len() {
         0 => false,
-        1 => (point[0] - hull[0][0]).hypot(point[1] - hull[0][1]) <= tolerance,
+        1 => libm::hypot(point[0] - hull[0][0], point[1] - hull[0][1]) <= tolerance,
         2 => distance_point_segment_2d(point, hull[0], hull[1]) <= tolerance,
         _ => {
             for index in 0..hull.len() {
@@ -260,7 +260,7 @@ fn point_in_convex_hull(hull: &[[f64; 2]], point: [f64; 2], tolerance: f64) -> b
                 let edge = [b[0] - a[0], b[1] - a[1]];
                 let relative = [point[0] - a[0], point[1] - a[1]];
                 let side = edge[0] * relative[1] - edge[1] * relative[0];
-                let length = edge[0].hypot(edge[1]);
+                let length = libm::hypot(edge[0], edge[1]);
                 if side < -tolerance * length {
                     return false;
                 }

@@ -255,7 +255,7 @@ fn clamp_disk(vector: [f64; 2], limit: f64) -> [f64; 2] {
     if !vector[0].is_finite() || !vector[1].is_finite() || limit <= 0.0 {
         return [0.0, 0.0];
     }
-    let length = vector[0].hypot(vector[1]);
+    let length = libm::hypot(vector[0], vector[1]);
     if length <= limit || length == 0.0 {
         vector
     } else {

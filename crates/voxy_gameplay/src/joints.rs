@@ -217,7 +217,7 @@ fn hinge_twist(relative: Quat, axis: Vec3) -> f32 {
     } else {
         1.0
     };
-    2.0 * (sign * projected).atan2(relative.w.abs())
+    2.0 * libm::atan2f(sign * projected, relative.w.abs())
 }
 
 // A non-uniform scale followed by rotation introduces shear. Compose the authored
@@ -354,7 +354,7 @@ fn constrained_rotation(
             let axis = Vec3::from_array(axis).normalize();
             let relative = target_rotation.inverse() * world_rotation(scene, owner)?;
             let angle = hinge_twist(relative, axis).clamp(min_angle_rad, max_angle_rad);
-            target_rotation * Quat::from_axis_angle(axis, angle)
+            target_rotation * crate::axis_rotation::quat(axis, angle)
         }
         PhysicsJointKind::DistanceSpring { .. } => world_rotation(scene, owner)?,
     };

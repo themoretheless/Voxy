@@ -843,7 +843,7 @@ impl World3 {
                 let candidate_0 = point.jt[0] + slip_0 / point.k_t[0];
                 let candidate_1 = point.jt[1] + slip_1 / point.k_t[1];
                 let limit = constraint.friction * point.jn;
-                let magnitude = candidate_0.hypot(candidate_1);
+                let magnitude = libm::hypot(candidate_0, candidate_1);
                 let (next_0, next_1) = if magnitude > limit && magnitude > 0.0 {
                     let scale = limit / magnitude;
                     (candidate_0 * scale, candidate_1 * scale)

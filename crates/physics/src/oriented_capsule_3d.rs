@@ -259,7 +259,7 @@ pub(super) fn integrate_quaternion(
         return None;
     }
     let half = 0.5 * angle;
-    let (sin, cos) = half.sin_cos();
+    let (sin, cos) = libm::sincos(half);
     let axis = scale3(angular_velocity, speed.recip());
     let delta = [axis[0] * sin, axis[1] * sin, axis[2] * sin, cos];
     normalize_quaternion(quaternion_mul(delta, orientation))

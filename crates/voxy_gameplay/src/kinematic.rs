@@ -132,7 +132,7 @@ impl PlatformMotion {
         if delta.w < 0.0 {
             delta = -delta;
         }
-        let angle = 2.0 * f64::from(delta.w.clamp(-1.0, 1.0)).acos();
+        let angle = 2.0 * libm::acos(f64::from(delta.w.clamp(-1.0, 1.0)));
         let sin_half = (1.0 - f64::from(delta.w) * f64::from(delta.w))
             .max(0.0)
             .sqrt();
@@ -385,7 +385,7 @@ pub(crate) fn step_kinematic_with_limits(
         if angle == 0.0 {
             continue;
         }
-        let delta = glam::Quat::from_rotation_y(angle as f32);
+        let delta = crate::axis_rotation::quat(glam::Vec3::Y, angle as f32);
         let accepted = Transform {
             rotation: delta * pose.rotation,
             ..pose
@@ -430,7 +430,7 @@ fn rotation_limit(
     let sign = angle.signum();
     let magnitude = angle.abs();
     let clear = |candidate: f64| {
-        let candidate_rotation = glam::DQuat::from_rotation_y(candidate * sign);
+        let candidate_rotation = crate::axis_rotation::dquat(DVec3::Y, candidate * sign);
         let candidate_edges = [
             candidate_rotation * shape.edges[0],
             candidate_rotation * shape.edges[1],

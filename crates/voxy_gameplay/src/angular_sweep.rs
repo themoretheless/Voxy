@@ -46,7 +46,7 @@ fn support_max(edges: [DVec3; 3], axis: DVec3, normal: DVec3, angle: f64) -> f64
     let evaluate = |t: f64| {
         terms
             .iter()
-            .map(|[a, b, c]| (a * t.cos() + b * t.sin() + c).abs())
+            .map(|[a, b, c]| (a * libm::cos(t) + b * libm::sin(t) + c).abs())
             .sum::<f64>()
     };
     // At most 2 endpoints + 3 terms x 2 bases x 4 periods = 26 cuts, so a fixed
@@ -55,12 +55,12 @@ fn support_max(edges: [DVec3; 3], axis: DVec3, normal: DVec3, angle: f64) -> f64
     let mut count = 2;
     cuts[1] = end;
     for [a, b, c] in terms {
-        let radius = a.hypot(b);
+        let radius = libm::hypot(a, b);
         if radius == 0. || c.abs() > radius {
             continue;
         }
-        let offset = b.atan2(a);
-        let root = (-c / radius).clamp(-1., 1.).acos();
+        let offset = libm::atan2(b, a);
+        let root = libm::acos((-c / radius).clamp(-1., 1.));
         for base in [offset - root, offset + root] {
             for period in -1..=2 {
                 let t = base + f64::from(period) * std::f64::consts::TAU;
@@ -87,7 +87,7 @@ fn support_max(edges: [DVec3; 3], axis: DVec3, normal: DVec3, angle: f64) -> f64
         let middle = (interval[0] + interval[1]) * 0.5;
         let (mut a, mut b) = (0., 0.);
         for [first, second, constant] in terms {
-            let sign = if first * middle.cos() + second * middle.sin() + constant >= 0. {
+            let sign = if first * libm::cos(middle) + second * libm::sin(middle) + constant >= 0. {
                 1.
             } else {
                 -1.
@@ -96,7 +96,7 @@ fn support_max(edges: [DVec3; 3], axis: DVec3, normal: DVec3, angle: f64) -> f64
             b += sign * second;
         }
         for period in -2..=4 {
-            let t = b.atan2(a) + f64::from(period) * std::f64::consts::PI;
+            let t = libm::atan2(b, a) + f64::from(period) * std::f64::consts::PI;
             if t > interval[0] && t < interval[1] {
                 maximum = maximum.max(evaluate(t));
             }
@@ -162,7 +162,7 @@ pub(crate) fn sweep_with_query_limit(
     advance(
         &candidates,
         |time| {
-            let rotation = DQuat::from_axis_angle(axis, angle * time);
+            let rotation = crate::axis_rotation::dquat(axis, angle * time);
             Ok((center, edges.map(|edge| rotate_vector(rotation, edge))))
         },
         angle * rotation_radius,

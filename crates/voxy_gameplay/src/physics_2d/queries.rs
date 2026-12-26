@@ -285,7 +285,7 @@ impl Scene2dPhysics {
             return Err("invalid 2D ray".into());
         }
         let direction = direction.map(|x| x / largest);
-        let length = direction[0].hypot(direction[1]);
+        let length = libm::hypot(direction[0], direction[1]);
         let direction = direction.map(|x| x / length);
         let mut best: Option<Raycast2dHit> = None;
         for (index, floor) in self.statics.iter().enumerate() {
@@ -619,7 +619,7 @@ fn closest_point_on_aabb_2d(point: [f64; 2], center: [f64; 2], half: [f64; 2]) -
 }
 
 fn normalize_2d(vector: [f64; 2]) -> Option<[f64; 2]> {
-    let length = vector[0].hypot(vector[1]);
+    let length = libm::hypot(vector[0], vector[1]);
     (length.is_finite() && length > 0.0).then(|| [vector[0] / length, vector[1] / length])
 }
 
@@ -791,7 +791,7 @@ fn sweep_candidate(
         let point = closest_point_on_aabb_2d(center, target_center, target_half);
         return Some((0.0, normal, point));
     }
-    let length = displacement[0].hypot(displacement[1]);
+    let length = libm::hypot(displacement[0], displacement[1]);
     if !length.is_finite() || length <= 0.0 {
         return None;
     }

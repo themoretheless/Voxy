@@ -133,15 +133,15 @@ fn capsule_axis_support_bound(
     let constant = dot3(parallel, n);
     let cos_coefficient = dot3(perpendicular, n);
     let sin_coefficient = dot3(cross3(k, perpendicular), n);
-    let amplitude = cos_coefficient.hypot(sin_coefficient);
+    let amplitude = libm::hypot(cos_coefficient, sin_coefficient);
     if amplitude == 0.0 || !amplitude.is_finite() {
         return constant.abs();
     }
-    let phase = sin_coefficient.atan2(cos_coefficient);
+    let phase = libm::atan2(sin_coefficient, cos_coefficient);
     // a(t).n = constant + amplitude * cos(speed*t - phase).
     let low = -phase;
     let high = speed * h - phase;
-    let evaluate = |theta: f64| -> f64 { (constant + amplitude * theta.cos()).abs() };
+    let evaluate = |theta: f64| -> f64 { (constant + amplitude * libm::cos(theta)).abs() };
     let mut best = evaluate(low).max(evaluate(high));
     if high.is_finite() && low.is_finite() {
         let first = (low / std::f64::consts::PI).ceil();

@@ -754,7 +754,7 @@ impl World {
             let candidate_0 = contact.jt[0] + slip_0 / contact.k_t[0];
             let candidate_1 = contact.jt[1] + slip_1 / contact.k_t[1];
             let limit = contact.friction * contact.jn;
-            let magnitude = candidate_0.hypot(candidate_1);
+            let magnitude = libm::hypot(candidate_0, candidate_1);
             let (next_0, next_1) = if magnitude > limit && magnitude > 0.0 {
                 let factor = limit / magnitude;
                 (candidate_0 * factor, candidate_1 * factor)

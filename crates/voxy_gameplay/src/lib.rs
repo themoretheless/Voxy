@@ -9,6 +9,7 @@ mod angular_sweep;
 mod audio_assets;
 mod audio_runtime;
 mod audio_scene;
+mod axis_rotation;
 mod behaviors;
 mod body_bindings;
 mod body_checkpoint;

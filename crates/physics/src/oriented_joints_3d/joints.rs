@@ -56,7 +56,7 @@ fn rotation_vector(q: [f64; 4]) -> [f64; 3] {
     if length < 1e-12 {
         return scale(vector, 2.0);
     }
-    let angle = 2.0 * length.atan2(scalar);
+    let angle = 2.0 * libm::atan2(length, scalar);
     scale(vector, angle / length)
 }
 
@@ -143,7 +143,10 @@ pub(super) fn shared_hinge_axis(axis_a: [f64; 3], axis_b: [f64; 3]) -> [f64; 3] 
 /// Raw signed hinge angle from `a`'s perpendicular to `b`'s about `axis`,
 /// wrapped to `(-pi, pi]`.
 pub(super) fn raw_hinge_angle(perp_a: [f64; 3], perp_b: [f64; 3], axis: [f64; 3]) -> f64 {
-    wrap_angle(dot(cross(perp_a, perp_b), axis).atan2(dot(perp_a, perp_b)))
+    wrap_angle(libm::atan2(
+        dot(cross(perp_a, perp_b), axis),
+        dot(perp_a, perp_b),
+    ))
 }
 
 /// Linear effective-mass operator for a point impulse: maps an impulse `p`

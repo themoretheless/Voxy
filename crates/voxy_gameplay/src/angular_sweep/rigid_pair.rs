@@ -33,11 +33,12 @@ impl RigidBoxMotion {
         Ok(())
     }
     fn rotation(self, time: f64) -> DQuat {
-        let angle = self.angular.x.hypot(self.angular.y).hypot(self.angular.z);
+        let angle = libm::hypot(libm::hypot(self.angular.x, self.angular.y), self.angular.z);
         if angle == 0. {
             return self.orientation.normalize();
         }
-        (DQuat::from_axis_angle(self.angular / angle, angle * time) * self.orientation).normalize()
+        (crate::axis_rotation::dquat(self.angular / angle, angle * time) * self.orientation)
+            .normalize()
     }
     pub(super) fn sample(self, time: f64) -> AffineBox {
         let q = self.rotation(time);
@@ -53,7 +54,7 @@ impl RigidBoxMotion {
                     + (0..3)
                         .map(|k| self.shape.edges[k] * if bits & (1 << k) == 0 { -1. } else { 1. })
                         .sum::<DVec3>();
-                vertex.x.hypot(vertex.y).hypot(vertex.z)
+                libm::hypot(libm::hypot(vertex.x, vertex.y), vertex.z)
             })
             .fold(0., f64::max)
     }
@@ -89,7 +90,7 @@ pub(crate) fn sweep_rigid_pair(
     }
     let relative = first.origin - second.origin;
     let displacement = first.displacement - second.displacement;
-    let length = |v: DVec3| v.x.hypot(v.y).hypot(v.z);
+    let length = |v: DVec3| libm::hypot(libm::hypot(v.x, v.y), v.z);
     let radius = first.radius();
     let separation_bound = length(relative) + length(displacement) + radius;
     let speed = (length(displacement)
@@ -762,7 +763,8 @@ fn sweep_rigid_motions_impl(
                     return fraction;
                 }
                 let closing = (derivative_guard - derivative).max(0.);
-                let denominator = closing + closing.hypot((2. * curvature * available).sqrt());
+                let denominator =
+                    closing + libm::hypot(closing, (2. * curvature * available).sqrt());
                 if !denominator.is_finite() || denominator <= 0. {
                     return fraction;
                 }
@@ -1186,7 +1188,7 @@ fn separating_prefix(
             }
             let slack = (slack - 64. * f64::EPSILON * radius).max(0.);
             let rate = rate - guard;
-            let root = rate.hypot((2. * bound * slack).sqrt());
+            let root = libm::hypot(rate, (2. * bound * slack).sqrt());
             // Allow an opening corner to reach its initial gap again. Other
             // corners may use their initial slack to the supporting plane.
             let span = if rate > 0. {
