@@ -114,6 +114,8 @@ def exercise(args):
         require(args.ticks == expected["ticks"], "different reference duration")
         changed = sorted(k for k in report.keys() | expected["cases"].keys()
                          if report.get(k) != expected["cases"].get(k))
+        for name in changed:
+            print(f"{name}: expected {expected['cases'].get(name)}, got {report.get(name)}", flush=True)
         require(not changed, f"portable checkpoint reference differs for {changed}")
     write_json(out / "summary.json", dict(player_sha256=digest(player), ticks=args.ticks,
                                            peer_verified=bool(peer), cases=report))
