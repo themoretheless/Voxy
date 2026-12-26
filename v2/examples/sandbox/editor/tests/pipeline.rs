@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use v2_assets::{AudioClip, encode_wav_pcm16};
 use v2_editor::{EditorState, McpServer};
 use v2_math::IVec3;
+use v2_physics::{Joint, JointKind, RigidBody};
 use v2_runtime::{
     EngineContext, EngineRuntime, GameSource, InputKey, SceneDocument, capture_frame, load_game,
 };
@@ -122,6 +123,22 @@ fn edited_project_plays_identically_from_its_pak() {
             "entity.spawn",
             r#"{"components":{"core.name":{"value":"AuthoredOnly"}}}"#,
         );
+        // Hang the gold sphere on a spring through the tool interface.
+        let index = |name: &str| {
+            let names = editor.edit_runtime.world.iter::<v2_ecs::Name>();
+            let mut named = names.filter(|(_, n)| n.value == name);
+            named.next().unwrap().0.index
+        };
+        let (ball, cube) = (index("GoldSphere"), index("CeramicCube"));
+        let args = format!(
+            r#"{{"entity":{ball},"target":{cube},"kind":"Spring","x":-2.8,"y":9,"z":-2.5}}"#
+        );
+        call_ok(&mut editor, "entity.join", &args);
+        let args = format!(r#"{{"entity":{ball},"component":"physics.rigid_body"}}"#);
+        call_ok(&mut editor, "component.remove", &args);
+        let args =
+            format!(r#"{{"entity":{ball},"component":"physics.rigid_body","value":{{"mass":3}}}}"#);
+        call_ok(&mut editor, "component.add", &args);
         for (p, block) in [(tower, 6), (far_block, 5), (removed, 0)] {
             let args = format!(r#"{{"x":{},"y":{},"z":{},"block":{block}}}"#, p.x, p.y, p.z);
             call_ok(&mut editor, "voxel.set", &args);
@@ -135,6 +152,14 @@ fn edited_project_plays_identically_from_its_pak() {
     assert_eq!(voxels.get_block(tower), BlockId::GLOW_AMBER);
     assert_eq!(voxels.get_block(far_block), BlockId::BRICK);
     assert_eq!(voxels.get_block(removed), BlockId::AIR);
+    let world = &editor.edit_runtime.world;
+    let spring = world
+        .iter::<Joint>()
+        .find(|(_, j)| j.kind == JointKind::Spring);
+    let (ball, spring) = spring.unwrap();
+    let target = world.get::<v2_ecs::Name>(spring.target).unwrap();
+    assert_eq!(target.value, "CeramicCube", "references survive saving");
+    assert_eq!(world.get::<RigidBody>(ball).unwrap().mass, 3.0);
     call_ok(&mut editor, "project.pack", "{}");
     editor.enter_play(&mut SandboxGame).unwrap();
     let mut in_editor = editor.play_runtime.take().unwrap();
@@ -206,4 +231,89 @@ fn unreadable_scene_stops_the_editor_from_opening() {
     fs::write(tmp.0.join("scene.v2.json"), "{ truncated").unwrap();
     let ctx = EngineContext::new_headless().unwrap();
     assert!(EditorState::open(ctx, &mut SandboxGame, &tmp.0).is_err());
+}
+
+#[test]
+fn tools_never_touch_an_object_that_was_not_named() {
+    let tmp = TempDir::new("tools");
+    let mut editor = open_editor(&tmp.0);
+    let scene = |e: &EditorState| {
+        let edit = &e.edit_runtime;
+        let scene = SceneDocument::capture(&edit.world, &edit.voxels, &e.ctx.types);
+        scene.to_json().unwrap()
+    };
+    let refused = |editor: &mut EditorState, tool: &str, args: &str, why: &str| {
+        let before = scene(editor);
+        let reply = call(editor, tool, args);
+        assert!(reply.contains(why), "{tool} {args}: {reply}");
+        assert_eq!(scene(editor), before, "{tool} {args}");
+    };
+
+    // Reuse a slot, so that the live object there has a later generation.
+    let last = editor.edit_runtime.world.entities().pop().unwrap();
+    let despawn = format!(r#"{{"entity":{}}}"#, last.index);
+    call_ok(&mut editor, "entity.despawn", &despawn);
+    call_ok(&mut editor, "entity.spawn", "{}");
+    let world = &editor.edit_runtime.world;
+    let reused = *world
+        .entities()
+        .iter()
+        .max_by_key(|e| e.generation)
+        .unwrap();
+    assert_ne!(reused.generation, 1);
+    let lantern = world.iter::<Joint>().last().unwrap().0;
+    let target = |value: &str| {
+        let e = lantern.index;
+        format!(r#"{{"entity":{e},"component":"physics.joint","field":"target","value":{value}}}"#)
+    };
+    let good = target(&format!(r#"{{"entity":{}}}"#, reused.index));
+    call_ok(&mut editor, "entity.patch", &good);
+    let joint = editor.edit_runtime.world.get::<Joint>(lantern).unwrap();
+    assert_eq!(joint.target, reused);
+    let field = "refers to an object";
+    refused(&mut editor, "entity.patch", &target("19"), field);
+    for index in ["999", "-1", "0.5"] {
+        let missing = target(&format!(r#"{{"entity":{index}}}"#));
+        refused(&mut editor, "entity.patch", &missing, "not found");
+        let args = format!(r#"{{"entity":{index},"component":"core.name"}}"#);
+        refused(&mut editor, "component.remove", &args, "not found");
+    }
+    let whole = r#"{"entity":1,"component":"physics.joint","value":{"target":2}}"#;
+    refused(&mut editor, "component.add", whole, field);
+    let typo = r#"{"entity":1,"component":"physics.joint","value":{"traget":null}}"#;
+    refused(&mut editor, "component.add", typo, "no field `traget`");
+    let enum_type = r#"{"entity":1,"component":"audio.bus","value":"Music"}"#;
+    refused(&mut editor, "component.add", enum_type, "field type");
+    let absent = r#"{"entity":1,"component":"physics.joint"}"#;
+    refused(
+        &mut editor,
+        "component.remove",
+        absent,
+        "has no `physics.joint`",
+    );
+
+    // The object goes and another one takes its slot: the joint must not seem to hold it.
+    let gone = format!(r#"{{"entity":{}}}"#, reused.index);
+    call_ok(&mut editor, "entity.despawn", &gone);
+    call_ok(&mut editor, "entity.spawn", "{}");
+    let of_lantern = format!(r#"{{"entity":{}}}"#, lantern.index);
+    let seen = call(&mut editor, "entity.inspect", &of_lantern);
+    assert!(seen.contains(r#"\"target\":null"#), "{seen}");
+
+    let e = lantern.index;
+    let to_world =
+        format!(r#"{{"entity":{e},"target":null,"kind":"Point","x":0,"y":9,"z":0,"axis":null}}"#);
+    call_ok(&mut editor, "entity.join", &to_world);
+    let joint = editor.edit_runtime.world.get::<Joint>(lantern).unwrap();
+    assert!(joint.to_world);
+
+    call_ok(&mut editor, "entity.patch", &target("null"));
+    let joint = editor.edit_runtime.world.get::<Joint>(lantern).unwrap();
+    assert!(!joint.target.is_valid());
+
+    call_ok(&mut editor, "editor.play", "{}");
+    let args = r#"{"entity":1,"component":"core.name"}"#;
+    refused(&mut editor, "component.remove", args, "editor.stop");
+    call_ok(&mut editor, "editor.stop", "{}");
+    call_ok(&mut editor, "component.remove", args);
 }

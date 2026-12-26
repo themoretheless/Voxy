@@ -1,90 +1,11 @@
 //! Behaviour of rigid bodies that games rely on, checked over whole simulations.
-use v2_ecs::{Entity, TransformComponent, World};
+mod common;
+
+use common::*;
+use v2_ecs::TransformComponent;
 use v2_math::{DVec3, IVec3, Quat, Vec3};
-use v2_physics::{BoxCollider, CharacterController, Physics, RigidBody, SphereCollider};
-use v2_world::{BlockId, VoxelWorld};
-
-const DT: f32 = 1.0 / 60.0;
-
-#[derive(Default)]
-struct Sim {
-    world: World,
-    voxels: VoxelWorld,
-    physics: Physics,
-}
-
-impl Sim {
-    /// Voxel floor with its surface at `y = 1`.
-    fn with_floor(radius: i32) -> Self {
-        let mut sim = Self::default();
-        for x in -radius..radius {
-            for z in -radius..radius {
-                sim.voxels.set_block(IVec3::new(x, 0, z), BlockId::STONE);
-            }
-        }
-        sim
-    }
-
-    fn run(&mut self, steps: usize) {
-        for _ in 0..steps {
-            self.physics.step(&mut self.world, &self.voxels, DT);
-        }
-    }
-
-    fn cube(&mut self, pos: DVec3, half: Vec3, rb: RigidBody) -> Entity {
-        self.collider(pos, half, false, Some(rb))
-    }
-
-    fn wall(&mut self, pos: DVec3, half: Vec3) -> Entity {
-        self.collider(pos, half, true, None)
-    }
-
-    fn collider(
-        &mut self,
-        pos: DVec3,
-        half_extents: Vec3,
-        is_static: bool,
-        rb: Option<RigidBody>,
-    ) -> Entity {
-        let e = self.world.spawn();
-        self.world.insert(e, TransformComponent::from_position(pos));
-        let collider = BoxCollider {
-            half_extents,
-            is_static,
-        };
-        self.world.insert(e, collider);
-        if let Some(rb) = rb {
-            self.world.insert(e, rb);
-        }
-        e
-    }
-
-    fn ball(&mut self, pos: DVec3, radius: f32, rb: RigidBody) -> Entity {
-        let e = self.world.spawn();
-        self.world.insert(e, TransformComponent::from_position(pos));
-        let collider = SphereCollider {
-            radius,
-            is_static: false,
-        };
-        self.world.insert(e, collider);
-        self.world.insert(e, rb);
-        e
-    }
-
-    fn at(&self, e: Entity) -> TransformComponent {
-        *self.world.get::<TransformComponent>(e).unwrap()
-    }
-
-    fn rb(&self, e: Entity) -> RigidBody {
-        *self.world.get::<RigidBody>(e).unwrap()
-    }
-}
-
-fn v(x: f64, y: f64, z: f64) -> DVec3 {
-    DVec3::new(x, y, z)
-}
-
-const HALF: Vec3 = Vec3::new(0.5, 0.5, 0.5);
+use v2_physics::{BoxCollider, CharacterController, Physics, RigidBody};
+use v2_world::BlockId;
 
 #[test]
 fn tower_stands_and_falls_asleep() {
@@ -436,5 +357,75 @@ fn body_knocked_by_a_fast_one_stays_behind_a_wall() {
         sim.run(30);
         let p = sim.at(target).position;
         assert!(p.x < 0.0, "gap {gap}: {p:?}");
+    }
+}
+
+#[test]
+fn thin_bodies_do_not_hang_on_a_block_edge() {
+    use v2_math::IVec3;
+    use v2_world::BlockId;
+    for half in [Vec3::new(0.5, 0.1, 0.1), Vec3::new(0.3, 0.02, 0.3)] {
+        for i in 0..48 {
+            let mut sim = Sim::default();
+            for y in 0..3 {
+                sim.voxels.set_block(IVec3::new(0, y, 0), BlockId::STONE);
+            }
+            let start = v(-0.4 + 0.15 * (i % 12) as f64, 4.0 + (i / 12) as f64, 0.29);
+            let body = sim.cube(start, half, RigidBody::default());
+            let mut hanging = 0;
+            for step in 0..300 {
+                let before = sim.at(body).position;
+                sim.run(1);
+                let still = sim.at(body).position == before;
+                let falling = sim.rb(body).velocity.length() > 1.0;
+                hanging = if still && falling { hanging + 1 } else { 0 };
+                assert!(hanging < 3, "{half:?} {start:?} {step}");
+            }
+        }
+    }
+}
+
+#[test]
+fn heavy_heap_does_not_press_plates_through_the_floor() {
+    for seed in [13.0, 26.0] {
+        let mut sim = Sim::with_floor(6);
+        let half = Vec3::new(0.3, 0.05, 0.3);
+        let plates: Vec<_> = (0..60)
+            .map(|i| {
+                let a = i as f64 * 7.0 + seed;
+                let (x, z) = (0.3 * (a * 1.7).sin(), 0.3 * (a * 2.3).cos());
+                let start = v(x, 2.0 + 0.4 * i as f64, z);
+                sim.cube(start, half, RigidBody::default())
+            })
+            .collect();
+        sim.run(600);
+        let lost = plates.iter().filter(|&&e| sim.at(e).position.y < 0.95);
+        assert_eq!(lost.count(), 0, "{seed}");
+    }
+}
+
+#[test]
+fn fast_body_slides_along_a_turned_wall_it_hits() {
+    let mut sim = Sim::default();
+    let turn = Quat::from_axis_angle(Vec3::Z, 0.5);
+    let wall = sim.wall(v(5.0, 0.0, 0.0), Vec3::new(0.05, 30.0, 3.0));
+    let tr = sim.world.get_mut::<TransformComponent>(wall).unwrap();
+    tr.rotation = turn;
+    let fast = RigidBody {
+        velocity: turn.rotate_vec3(Vec3::new(90.0, 60.0, 0.0)),
+        gravity_scale: 0.0,
+        friction: 0.0,
+        restitution: 0.0,
+        ..RigidBody::default()
+    };
+    let ball = sim.ball(v(0.0, 0.0, 0.0), 0.1, fast);
+    for step in 1..=24 {
+        sim.run(1);
+        // In the frame of the wall.
+        let at = (sim.at(ball).position - v(5.0, 0.0, 0.0)).as_vec3();
+        let at = turn.conjugate().rotate_vec3(at);
+        let along = at.y - turn.conjugate().rotate_vec3(Vec3::X * -5.0).y;
+        assert!(at.x < 0.0, "{step}: {at:?}");
+        assert!((along - step as f32).abs() < 0.1, "{step}: {along}");
     }
 }

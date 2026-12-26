@@ -1,5 +1,6 @@
 use crate::edit::Stroke;
 use crate::pack::build_pak;
+use crate::panels::Menu;
 use crate::{EditorCamera, Tool, run_mcp_stdio};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -59,9 +60,12 @@ pub struct EditorState {
     pub(crate) last_stroke_id: u64,
     pub(crate) shift: bool,
     pub(crate) command: bool,
-    pub(crate) add_menu_open: bool,
+    pub(crate) menu: Option<Menu>,
     pub(crate) scene_rect: Rect,
     pub(crate) scene_scroll: f32,
+    pub(crate) inspector_rect: Rect,
+    /// Pixels hidden above the top of the inspector.
+    pub(crate) inspector_scroll: f32,
     /// Selection the object list has already scrolled to.
     pub(crate) revealed: Option<Entity>,
     /// Inspector edits made during Play; kept apart so Undo never replays them on the scene.
@@ -125,9 +129,11 @@ impl EditorState {
             last_stroke_id: 0,
             shift: false,
             command: false,
-            add_menu_open: false,
+            menu: None,
             scene_rect: Rect::default(),
             scene_scroll: 0.0,
+            inspector_rect: Rect::default(),
+            inspector_scroll: 0.0,
             revealed: None,
             play_bus: CommandBus::new(),
             edit_selection: None,
@@ -349,7 +355,7 @@ impl EditorState {
         let (_, vp_view, vp_w, vp_h, _) = self.offscreen_viewport.as_ref().unwrap();
 
         // Compute selection highlight AABB in Edit mode.
-        let sel_aabb = if self.mode == EditorMode::Edit && self.tool != Tool::Select {
+        let sel_aabb = if self.mode == EditorMode::Edit && matches!(self.tool, Tool::Brush(_)) {
             vp_rect
                 .contains(self.ui_mouse_pos)
                 .then(|| self.brush_preview(self.pointer_ray(vp_rect)))
@@ -497,13 +503,20 @@ impl EditorState {
         // Center 3D Viewport
         ui.viewport_slot(vp_rect);
         let vp_hovered = ui.viewport_hovered;
-        self.draw_brush_hint(&mut ui, vp_rect);
+        self.draw_joint(&mut ui, vp_rect);
+        self.draw_tool_hint(&mut ui, vp_rect);
 
         // Right auto-generated Reflect Inspector
-        ui.begin_panel(
-            Rect::new(fw - right_w, top_h, right_w, fh - top_h - bot_h),
-            "Inspector",
-        );
+        let panel = Rect::new(fw - right_w, top_h, right_w, fh - top_h - bot_h);
+        self.inspector_rect = panel;
+        ui.begin_panel(panel, "Inspector");
+        let top = ui.cursor_y();
+        ui.space(-self.inspector_scroll);
+        // Rows scrolled out of sight must not react to the pointer.
+        let pointer = ui.input.mouse_pos;
+        if pointer.y < top || pointer.y > panel.y + panel.h {
+            ui.input.mouse_pos = Vec2::new(-1.0, -1.0);
+        }
         if let Some(sel) = self.selected {
             if let Some(play) = self.play_runtime.as_mut() {
                 draw_entity_inspector(
@@ -527,6 +540,9 @@ impl EditorState {
         } else {
             ui.label("Click an entity to inspect", Color::hex(0x8B949E));
         }
+        ui.input.mouse_pos = pointer;
+        let hidden = ui.cursor_y() + self.inspector_scroll - (panel.y + panel.h - 8.0);
+        self.inspector_scroll = self.inspector_scroll.min(hidden.max(0.0));
         ui.end_panel();
 
         // Bottom Status & Frame Perf Bar
@@ -598,7 +614,12 @@ impl EditorState {
         if self.mode == EditorMode::Edit {
             let pressed = vp_hovered && self.ui_mouse_pressed;
             let ray = self.pointer_ray(vp_rect);
-            if self.tool != Tool::Select || self.stroke.is_some() {
+            if let Tool::Join(kind) = self.tool {
+                if pressed {
+                    let result = self.join_under(ray, kind);
+                    self.report(result);
+                }
+            } else if self.tool != Tool::Select || self.stroke.is_some() {
                 let result = self.update_brush(ray, pressed, self.ui_mouse_down);
                 self.report(result);
             } else if pressed

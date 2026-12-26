@@ -69,11 +69,13 @@ pub enum CommandError {
     EntityNotFound(Entity),
     Reflect(ReflectError),
     NoTerrain,
+    NoComponent(Entity, String),
 }
 
 impl fmt::Display for CommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NoComponent(e, id) => write!(f, "entity #{} has no `{id}`", e.index),
             Self::EntityNotFound(e) => write!(f, "entity {:?} is not alive", e),
             Self::Reflect(r) => write!(f, "{r}"),
             Self::NoTerrain => write!(f, "this world has no terrain to edit"),
@@ -344,9 +346,13 @@ fn exec_entity_command(
             if !world.is_alive(*entity) {
                 return Err(CommandError::EntityNotFound(*entity));
             }
+            let known = types.info(component_id).is_some();
             let old = world
                 .remove_reflected(types, *entity, component_id)
-                .ok_or_else(|| ReflectError::UnknownType(component_id.clone()))?;
+                .ok_or_else(|| match known {
+                    true => CommandError::NoComponent(*entity, component_id.clone()),
+                    false => ReflectError::UnknownType(component_id.clone()).into(),
+                })?;
             Ok((
                 EditorCommand::InsertComponent {
                     entity: *entity,

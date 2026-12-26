@@ -1,15 +1,19 @@
 //! Sequential impulses with substeps and soft contacts, warm started from the previous step.
+use crate::joint::{Link, across};
 use crate::narrow::Manifold;
 use v2_math::{Quat, Vec3};
 
 const SUBSTEPS: usize = 4;
 const CONTACT_HERTZ: f32 = 30.0;
 const DAMPING_RATIO: f32 = 10.0;
+const JOINT_HERTZ: f32 = 60.0;
+const JOINT_DAMPING_RATIO: f32 = 2.0;
 /// Overlap left in place so that resting contacts do not flicker.
 pub const SLOP: f32 = 0.005;
 const MAX_PUSH_SPEED: f32 = 4.0;
 const RESTITUTION_SPEED: f32 = 0.5;
 const MAX_SPEED: f32 = 200.0;
+const FIRM_PASSES: usize = 4;
 
 /// Motion state of a body. Statics, sleeping bodies and characters have zero inverse mass.
 #[derive(Clone, Copy, Debug, Default)]
@@ -27,25 +31,25 @@ pub struct Body {
 }
 
 #[inline]
-fn mul(m: &[Vec3; 3], v: Vec3) -> Vec3 {
+pub fn mul(m: &[Vec3; 3], v: Vec3) -> Vec3 {
     m[0] * v.x + m[1] * v.y + m[2] * v.z
 }
 
 /// One scalar velocity constraint with its Jacobian.
 #[derive(Clone, Copy, Debug, Default)]
-struct Row {
+pub struct Row {
     dir: Vec3,
     ang_a: Vec3,
     ang_b: Vec3,
     /// Angular Jacobians multiplied by the inverse inertia.
     resp_a: Vec3,
     resp_b: Vec3,
-    mass: f32,
+    pub mass: f32,
     impulse: f32,
 }
 
 impl Row {
-    fn new(dir: Vec3, ra: Vec3, rb: Vec3, a: &Body, b: &Body) -> Self {
+    pub fn new(dir: Vec3, ra: Vec3, rb: Vec3, a: &Body, b: &Body) -> Self {
         let (ang_a, ang_b) = (ra.cross(dir), rb.cross(dir));
         let (resp_a, resp_b) = (mul(&a.inv_inertia, ang_a), mul(&b.inv_inertia, ang_b));
         let k = a.inv_mass + b.inv_mass + ang_a.dot(resp_a) + ang_b.dot(resp_b);
@@ -61,12 +65,12 @@ impl Row {
     }
 
     #[inline]
-    fn speed(&self, a: &Body, b: &Body) -> f32 {
+    pub fn speed(&self, a: &Body, b: &Body) -> f32 {
         self.dir.dot(b.v - a.v) + self.ang_b.dot(b.w) - self.ang_a.dot(a.w)
     }
 
     #[inline]
-    fn apply(&self, a: &mut Body, b: &mut Body, impulse: f32) {
+    pub fn apply(&self, a: &mut Body, b: &mut Body, impulse: f32) {
         a.v -= self.dir * (a.inv_mass * impulse);
         a.w -= self.resp_a * impulse;
         b.v += self.dir * (b.inv_mass * impulse);
@@ -93,6 +97,8 @@ pub struct Contact {
     pub key: (u64, u64),
     pub normal: Vec3,
     pub touching: bool,
+    /// One side is immovable and does not yield, however hard the other is pressed into it.
+    pub firm: bool,
     friction: f32,
     restitution: f32,
     points: [Point; 4],
@@ -135,8 +141,7 @@ impl Contact {
         cache: &mut [Cached],
     ) -> Self {
         let n = m.normal;
-        let t = if n.x.abs() < 0.6 { Vec3::X } else { Vec3::Y };
-        let t1 = n.cross(t).normalize();
+        let t1 = across(n);
         let t2 = n.cross(t1);
         let start = cache.partition_point(|c| c.key < key);
         let len = cache[start..].partition_point(|c| c.key == key);
@@ -148,6 +153,7 @@ impl Contact {
             key,
             normal: n,
             touching: false,
+            firm: ba.inv_mass == 0.0 || bb.inv_mass == 0.0,
             friction: material.friction,
             restitution: material.restitution,
             points: [Point::default(); 4],
@@ -205,8 +211,10 @@ impl Contact {
                 bias = s * inv_h;
             } else if let Some(soft) = soft {
                 bias = (soft.bias_rate * (s + SLOP).min(0.0)).max(-MAX_PUSH_SPEED);
-                mass_scale = soft.mass_scale;
-                impulse_scale = soft.impulse_scale;
+                if !self.firm {
+                    mass_scale = soft.mass_scale;
+                    impulse_scale = soft.impulse_scale;
+                }
             }
             let row = &mut p.normal;
             let wanted =
@@ -265,24 +273,39 @@ impl Contact {
     }
 }
 
+/// Lets a constraint correct its error like a damped spring instead of all at once.
 #[derive(Clone, Copy)]
-struct Soft {
-    bias_rate: f32,
-    mass_scale: f32,
-    impulse_scale: f32,
+pub struct Soft {
+    pub bias_rate: f32,
+    pub mass_scale: f32,
+    pub impulse_scale: f32,
 }
 
-/// Advances velocities, `moved` and `rot` of every body with mass by `dt`.
-pub fn solve(bodies: &mut [Body], contacts: &mut [Contact], dt: f32) {
-    let h = dt / SUBSTEPS as f32;
-    let omega = 2.0 * std::f32::consts::PI * CONTACT_HERTZ.min(0.25 / h);
-    let a1 = 2.0 * DAMPING_RATIO + h * omega;
-    let a2 = h * omega * a1;
-    let soft = Soft {
-        bias_rate: omega / a1,
-        mass_scale: a2 / (1.0 + a2),
-        impulse_scale: 1.0 / (1.0 + a2),
+impl Soft {
+    /// Acts on velocity only.
+    pub const RIGID: Self = Self {
+        bias_rate: 0.0,
+        mass_scale: 1.0,
+        impulse_scale: 0.0,
     };
+
+    fn new(hertz: f32, damping_ratio: f32, h: f32) -> Self {
+        let omega = 2.0 * std::f32::consts::PI * hertz.min(0.25 / h);
+        let a1 = 2.0 * damping_ratio + h * omega;
+        let a2 = h * omega * a1;
+        Self {
+            bias_rate: omega / a1,
+            mass_scale: a2 / (1.0 + a2),
+            impulse_scale: 1.0 / (1.0 + a2),
+        }
+    }
+}
+
+/// Advances velocities, `moved` and `rot` of every body by `dt`.
+pub fn solve(bodies: &mut [Body], contacts: &mut [Contact], links: &mut [Link], dt: f32) {
+    let h = dt / SUBSTEPS as f32;
+    let soft = Soft::new(CONTACT_HERTZ, DAMPING_RATIO, h);
+    let joint_soft = Soft::new(JOINT_HERTZ, JOINT_DAMPING_RATIO, h);
     for _ in 0..SUBSTEPS {
         for b in bodies.iter_mut().filter(|b| b.inv_mass > 0.0) {
             b.v += b.gravity * h;
@@ -292,20 +315,37 @@ pub fn solve(bodies: &mut [Body], contacts: &mut [Contact], dt: f32) {
                 b.v *= MAX_SPEED / speed;
             }
         }
+        for l in links.iter().filter(|l| l.active) {
+            l.warm_start(bodies);
+        }
         for c in contacts.iter() {
             c.warm_start(bodies);
+        }
+        // Contacts go last: a joint may give in a little, but nothing may end up inside a wall.
+        for l in links.iter_mut().filter(|l| l.active) {
+            l.solve(bodies, Some(joint_soft), h);
         }
         for c in contacts.iter_mut() {
             c.solve(bodies, Some(soft), 1.0 / h);
         }
+        // One pass over the points is not enough for a flat body under a heap or pulled by a joint
+        // off its centre.
+        for _ in 0..FIRM_PASSES {
+            for c in contacts.iter_mut().filter(|c| c.firm) {
+                c.solve(bodies, Some(soft), 1.0 / h);
+            }
+        }
         for b in bodies.iter_mut() {
             b.moved += b.v * h;
             b.turned += b.w * h;
-            if b.inv_mass > 0.0 {
+            if b.w != Vec3::ZERO {
                 let (w, q) = (b.w * (0.5 * h), b.rot);
                 let dq = Quat::new(w.x, w.y, w.z, 0.0) * q;
                 b.rot = Quat::new(q.x + dq.x, q.y + dq.y, q.z + dq.z, q.w + dq.w).normalize();
             }
+        }
+        for l in links.iter_mut().filter(|l| l.active) {
+            l.solve(bodies, None, h);
         }
         for c in contacts.iter_mut() {
             c.solve(bodies, None, 1.0 / h);

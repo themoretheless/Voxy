@@ -3,6 +3,7 @@
 use v2_ecs::{Entity, Name, TransformComponent, World};
 use v2_editor::{EditorMode, EditorState, KeyCode, Tool};
 use v2_math::{IVec3, Vec2, Vec3};
+use v2_physics::{Joint, JointKind, RigidBody};
 use v2_runtime::{EngineContext, GamePlugin, InputState, MouseBtn};
 use v2_world::{BlockId, VoxelWorld};
 
@@ -12,7 +13,9 @@ const VIEWPORT: [f32; 4] = [220.0, 40.0, 720.0, 656.0];
 
 const ADD: Vec2 = Vec2::new(39.0, 88.0);
 const ADD_CUBE: Vec2 = Vec2::new(59.0, 118.0);
-const COPY: Vec2 = Vec2::new(102.0, 88.0);
+const COPY: Vec2 = Vec2::new(73.0, 88.0);
+const JOIN: Vec2 = Vec2::new(121.0, 88.0);
+const INSPECTOR: Vec2 = Vec2::new(1000.0, 400.0);
 const DELETE: Vec2 = Vec2::new(173.0, 88.0);
 
 /// A flat stone floor with its top at y = 1 and a single object high above it.
@@ -127,6 +130,10 @@ impl User {
         let mut names: Vec<_> = world.iter::<Name>().map(|(_, n)| n.value.clone()).collect();
         names.sort();
         names
+    }
+
+    fn joint(&self, e: Entity) -> Option<&Joint> {
+        self.editor.edit_runtime.world.get::<Joint>(e)
     }
 
     fn position(&self, e: Entity) -> Vec3 {
@@ -286,4 +293,95 @@ fn editing_keys_do_not_leak_into_text_fields_or_play() {
     assert_eq!(name(&user), "Marker");
     assert_eq!(user.editor.bus.undo_len(), history);
     assert_eq!(user.editor.selected, Some(marker));
+}
+
+#[test]
+fn a_body_is_made_and_joined_by_hand() {
+    let mut user = User::new();
+    user.click(ADD);
+    user.click(ADD_CUBE);
+    let cube = user.editor.selected.unwrap();
+
+    // Nothing can move yet, so a joint is refused and says why.
+    let ground = user.floor(-2, -10);
+    let hinge = Vec2::new(58.0, 145.0);
+    user.click(JOIN);
+    user.click(hinge);
+    user.click(ground);
+    assert!(user.editor.last_status.contains("RigidBody"));
+    user.press(KeyCode::Escape);
+
+    user.click(Vec2::new(957.0, 640.0)); // is_static
+    user.click(Vec2::new(1110.0, 669.0)); // Add component
+    let types = &user.editor.ctx.types;
+    let world = &user.editor.edit_runtime.world;
+    let present = world.component_ids_for(types, cube);
+    let offered: Vec<_> = types
+        .all_infos()
+        .filter(|i| i.kind == v2_ecs::ValueKind::Struct)
+        .map(|i| i.id)
+        .filter(|id| !present.contains(id))
+        .collect();
+    let from_end = offered
+        .iter()
+        .rev()
+        .position(|&id| id == "physics.rigid_body")
+        .unwrap();
+    assert!(!offered.contains(&"audio.bus"), "a field type");
+    user.move_to(INSPECTOR);
+    user.editor.scroll(-100.0);
+    user.frame();
+    user.click(Vec2::new(1110.0, 672.0 - 28.0 * from_end as f32));
+    let world = &user.editor.edit_runtime.world;
+    assert!(world.has::<RigidBody>(cube));
+
+    user.click(JOIN);
+    user.click(hinge);
+    user.click(ground);
+    let joint = *user.joint(cube).unwrap();
+    assert_eq!((joint.kind, joint.to_world), (JointKind::Hinge, true));
+    let pivot = joint.target_anchor.as_vec3();
+    assert!((pivot - Vec3::new(-1.5, 1.0, -9.5)).length() < 0.05);
+    assert_eq!(user.editor.tool, Tool::Select);
+    // Scrolled so that the joint starts at the top.
+    let to_joint = -614.0 / 24.0;
+    user.move_to(INSPECTOR);
+    user.editor.scroll(200.0);
+    user.editor.scroll(to_joint);
+    user.frame();
+    user.click(Vec2::new(1260.0, 78.0)); // next kind
+    assert_eq!(user.joint(cube).unwrap().kind, JointKind::Distance);
+    user.press(KeyCode::KeyZ);
+    assert_eq!(user.joint(cube), Some(&joint));
+
+    // A copy keeps its place instead of being pulled to the original.
+    user.click(COPY);
+    let copy = user.editor.selected.unwrap();
+    let moved = user.joint(copy).unwrap().target_anchor - joint.target_anchor;
+    assert_eq!(moved.as_vec3(), Vec3::X);
+    user.press(KeyCode::KeyZ);
+
+    user.editor.select(Some(cube));
+    user.move_to(INSPECTOR);
+    user.editor.scroll(to_joint);
+    user.frame();
+    user.click(Vec2::new(1258.0, 537.0)); // cross of RigidBody
+    assert!(!user.editor.edit_runtime.world.has::<RigidBody>(cube));
+    user.press(KeyCode::KeyZ);
+    assert!(user.editor.edit_runtime.world.has::<RigidBody>(cube));
+
+    // Play swings it around the pivot when it is pushed.
+    let world = &mut user.editor.edit_runtime.world;
+    world.get_mut::<RigidBody>(cube).unwrap().velocity = Vec3::new(4.0, 0.0, -3.0);
+    user.press(KeyCode::F6);
+    for _ in 0..20 {
+        user.editor.step_once(&mut Flat);
+    }
+    let played = &user.editor.active_runtime().world;
+    let (e, _) = played.iter::<Joint>().next().unwrap();
+    let at = played.get::<TransformComponent>(e).unwrap().position;
+    let arm = |p: Vec3| ((p.x - pivot.x).powi(2) + (p.z - pivot.z).powi(2)).sqrt();
+    let start = user.position(cube);
+    assert!((at.as_vec3() - start).length() > 0.3, "{at:?}");
+    assert!((arm(at.as_vec3()) - arm(start)).abs() < 0.03, "{at:?}");
 }

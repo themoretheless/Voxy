@@ -4,11 +4,14 @@
 use crate::{EditorMode, EditorState};
 use std::collections::HashSet;
 use v2_ecs::{
-    BlockEdit, EditorCommand, Entity, MeshRenderer, Name, TransformComponent, TypeRegistry, World,
-    capture_entity,
+    BlockEdit, EditorCommand, Entity, MeshRenderer, Name, Reflect, TransformComponent,
+    TypeRegistry, World, capture_entity,
 };
 use v2_math::{Aabb, DVec3, IVec3, Ray, Vec2, Vec3};
-use v2_physics::{BoxCollider, PickHit, SphereCollider, collider_bounds, pick_entity_or_voxel};
+use v2_physics::{
+    BoxCollider, Joint, JointKind, PickHit, RigidBody, SphereCollider, collider_bounds,
+    pick_entity_or_voxel,
+};
 use v2_ui::UiTextState;
 use v2_world::{BlockId, raycast_blocks};
 
@@ -25,6 +28,8 @@ pub enum Tool {
     Select,
     /// Paints this block; `BlockId::AIR` erases.
     Brush(BlockId),
+    /// Ties the selected object to whatever is clicked next.
+    Join(JointKind),
 }
 
 /// One press-drag-release of the brush. The whole drag stays in the block layer it started on,
@@ -144,6 +149,7 @@ impl EditorState {
         if self.selected != entity {
             self.selected = entity;
             self.text_state = UiTextState::default();
+            self.inspector_scroll = 0.0;
         }
     }
 
@@ -201,6 +207,10 @@ impl EditorState {
         let name = world
             .get::<Name>(source)
             .map(|n| unique_name(world, &n.value));
+        let width = collider_bounds(world, source).map_or(1.0, |b| b.max.x - b.min.x);
+        let step = DVec3::new(width.max(1.0) as f64, 0.0, 0.0);
+        let joint = world.get::<Joint>(source);
+        let joint = joint.map(|j| j.shifted(world, step));
         self.spawn_built(|types, world, e| {
             for (id, value) in &snapshot.components {
                 world
@@ -210,9 +220,11 @@ impl EditorState {
             if let Some(name) = name {
                 world.insert(e, Name::new(name));
             }
-            let width = collider_bounds(world, e).map_or(1.0, |b| b.max.x - b.min.x);
             if let Some(tr) = world.get_mut::<TransformComponent>(e) {
-                tr.position.x += width.max(1.0) as f64;
+                tr.position += step;
+            }
+            if let Some(joint) = joint {
+                world.insert(e, joint);
             }
             Ok(())
         })
@@ -285,8 +297,51 @@ impl EditorState {
         match self.tool {
             Tool::Brush(_) if self.shift => Some(BlockId::AIR),
             Tool::Brush(block) => Some(block),
-            Tool::Select => None,
+            Tool::Select | Tool::Join(_) => None,
         }
+    }
+
+    /// Ties `owner` to `target`, or to the world, at `pivot` and keeps both where they are.
+    pub fn join(
+        &mut self,
+        owner: Entity,
+        target: Option<Entity>,
+        kind: JointKind,
+        pivot: DVec3,
+        axis: Vec3,
+    ) -> Result<(), String> {
+        let world = &self.edit_runtime.world;
+        let movable = |e: Entity| world.has::<RigidBody>(e);
+        if !movable(owner) && !target.is_some_and(movable) {
+            return Err("one of the joined objects needs a RigidBody".into());
+        }
+        let joint = Joint::connect(world, owner, target, kind, pivot, axis)
+            .ok_or("an object can only be joined to another object with a transform")?;
+        self.apply(EditorCommand::InsertComponent {
+            entity: owner,
+            component_id: Joint::type_info().id.into(),
+            value: joint.to_dynamic(),
+        })?;
+        self.last_status = format!("{kind:?} joint added");
+        Ok(())
+    }
+
+    /// Joins the selection to the object or block under the pointer.
+    pub(crate) fn join_under(&mut self, ray: Ray, kind: JointKind) -> Result<(), String> {
+        let (world, voxels) = (&self.edit_runtime.world, &self.edit_runtime.voxels);
+        let Some(owner) = self.editable_selection() else {
+            self.tool = Tool::Select;
+            return Ok(());
+        };
+        let (target, distance) = match pick_entity_or_voxel(world, voxels, ray, REACH) {
+            Some(PickHit::Entity { entity, distance }) => (Some(entity), distance),
+            Some(PickHit::Voxel(hit)) => (None, hit.distance),
+            None => return Ok(()),
+        };
+        let pivot = ray.origin + (ray.dir * distance).as_dvec3();
+        self.join(owner, target, kind, pivot, Vec3::Y)?;
+        self.tool = Tool::Select;
+        Ok(())
     }
 
     /// Cell the brush would change under the pointer, for the highlight box.

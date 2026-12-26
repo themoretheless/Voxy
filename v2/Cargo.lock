@@ -2153,6 +2153,7 @@ dependencies = [
  "v2_ecs",
  "v2_editor",
  "v2_math",
+ "v2_physics",
  "v2_runtime",
  "v2_sandbox_game",
  "v2_world",

@@ -63,6 +63,8 @@ pub struct FieldMeta {
 pub struct FieldInfo {
     pub name: &'static str,
     pub kind: ValueKind,
+    /// Allowed values of an enum field, otherwise empty.
+    pub variants: &'static [&'static str],
     pub meta: FieldMeta,
 }
 
@@ -664,6 +666,11 @@ struct RegisteredType {
     ops: ComponentOps,
 }
 
+fn string_list(items: &[&str]) -> JsonValue {
+    let items = items.iter().map(|v| JsonValue::String((*v).into()));
+    JsonValue::Array(items.collect())
+}
+
 /// Central registry of reflected component types for Inspector, Save/Load, Undo/Redo, and MCP.
 #[derive(Default)]
 pub struct TypeRegistry {
@@ -754,15 +761,7 @@ impl TypeRegistry {
         match info.kind {
             ValueKind::Enum => {
                 root.insert("type".into(), JsonValue::String("string".into()));
-                root.insert(
-                    "enum".into(),
-                    JsonValue::Array(
-                        info.variants
-                            .iter()
-                            .map(|v| JsonValue::String((*v).into()))
-                            .collect(),
-                    ),
-                );
+                root.insert("enum".into(), string_list(info.variants));
             }
             _ => {
                 root.insert("type".into(), JsonValue::String("object".into()));
@@ -784,6 +783,17 @@ impl TypeRegistry {
                         _ => "object",
                     };
                     fp.insert("type".into(), JsonValue::String(ty.into()));
+                    if f.kind == ValueKind::Entity {
+                        let index = JsonValue::Object(BTreeMap::from([(
+                            "type".into(),
+                            JsonValue::String("integer".into()),
+                        )]));
+                        let shape = BTreeMap::from([("entity".into(), index)]);
+                        fp.insert("properties".into(), JsonValue::Object(shape));
+                    }
+                    if !f.variants.is_empty() {
+                        fp.insert("enum".into(), string_list(f.variants));
+                    }
                     if let Some(min) = f.meta.min {
                         fp.insert("minimum".into(), JsonValue::Number(min as f64));
                     }

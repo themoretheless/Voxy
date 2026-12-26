@@ -3,11 +3,11 @@
 
 use v2_audio::{AudioListener, AudioSource, spawn_sfx};
 use v2_ecs::{
-    Camera3D, DirectionalLight, MeshRenderer, Name, Reflect, TransformComponent, TypeRegistry,
-    World,
+    Camera3D, DirectionalLight, Entity, MeshRenderer, Name, Reflect, TransformComponent,
+    TypeRegistry, World,
 };
 use v2_math::{Color, DVec3, Quat, Ray, Vec3};
-use v2_physics::{BoxCollider, CharacterController, RigidBody, SphereCollider};
+use v2_physics::{BoxCollider, CharacterController, Joint, JointKind, RigidBody, SphereCollider};
 use v2_runtime::{FrameStats, GamePlugin, InputKey, InputState, MouseBtn};
 use v2_ui::UiDrawList;
 use v2_world::{BlockId, VoxelWorld, raycast_voxels};
@@ -41,6 +41,98 @@ impl Default for BuilderState {
         Self {
             selected_block: BlockId::BRICK.0 as u32,
         }
+    }
+}
+
+fn spawn_box(world: &mut World, name: &str, position: DVec3, scale: Vec3, color: u32) -> Entity {
+    let e = world.spawn();
+    world.insert(e, Name::new(name));
+    let transform = TransformComponent {
+        scale,
+        ..TransformComponent::from_position(position)
+    };
+    world.insert(e, transform);
+    let look = MeshRenderer {
+        base_color: Color::hex(color),
+        roughness: 0.6,
+        ..MeshRenderer::default()
+    };
+    world.insert(e, look);
+    world.insert(e, BoxCollider::default());
+    e
+}
+
+fn make_dynamic(world: &mut World, e: Entity, body: RigidBody) {
+    let collider = BoxCollider {
+        is_static: false,
+        ..BoxCollider::default()
+    };
+    world.insert(e, collider);
+    world.insert(e, body);
+}
+
+/// Motor-driven vane on top of the steel pillar. A crate or the player can hold it back.
+fn spawn_vane(world: &mut World) {
+    let pillar = world
+        .iter::<Name>()
+        .find(|(_, n)| n.value == "SteelPillar")
+        .map(|(e, _)| e);
+    let at = DVec3::new(4.2, 8.75, 1.8);
+    let vane = spawn_box(world, "Vane", at, Vec3::new(2.4, 0.16, 0.3), 0x3FB9B0);
+    make_dynamic(world, vane, RigidBody::default());
+    let joint = Joint::connect(world, vane, pillar, JointKind::Hinge, at, Vec3::Y);
+    if let Some(joint) = joint {
+        let motor = Joint {
+            motor_speed: 90.0,
+            motor_torque: 10.0,
+            ..joint
+        };
+        world.insert(vane, motor);
+    }
+}
+
+/// Lantern on a chain that swings when touched.
+fn spawn_lantern(world: &mut World) {
+    let post = DVec3::new(-2.6, 7.6, 3.6);
+    spawn_box(
+        world,
+        "LanternPost",
+        post,
+        Vec3::new(0.2, 3.2, 0.2),
+        0x6B4A2E,
+    );
+    let arm = DVec3::new(-2.0, 9.1, 3.6);
+    let mut above = spawn_box(
+        world,
+        "LanternArm",
+        arm,
+        Vec3::new(1.4, 0.16, 0.16),
+        0x6B4A2E,
+    );
+    let (x, mut y, z) = (-1.45, 9.02, 3.6);
+    let links = [("ChainLink", 0.35), ("ChainLink", 0.35), ("Lantern", 0.4)];
+    for (i, (name, height)) in links.into_iter().enumerate() {
+        let last = i + 1 == links.len();
+        let width = if last { 0.34 } else { 0.08 };
+        let position = DVec3::new(x, y - height as f64 * 0.5, z);
+        let scale = Vec3::new(width, height, width);
+        let link = spawn_box(world, name, position, scale, 0xF6C453);
+        let body = RigidBody {
+            mass: if last { 2.0 } else { 0.5 },
+            angular_damping: 0.8,
+            ..RigidBody::default()
+        };
+        make_dynamic(world, link, body);
+        if last && let Some(look) = world.get_mut::<MeshRenderer>(link) {
+            look.emissive = Vec3::new(1.6, 1.0, 0.35);
+        }
+        let pivot = DVec3::new(x, y, z);
+        let joint = Joint::connect(world, link, Some(above), JointKind::Point, pivot, Vec3::Y);
+        if let Some(joint) = joint {
+            world.insert(link, joint);
+        }
+        above = link;
+        y -= height as f64;
     }
 }
 
@@ -249,6 +341,9 @@ impl GamePlugin for SandboxGame {
                 world.insert(e, RigidBody::default());
             }
         }
+
+        spawn_vane(world);
+        spawn_lantern(world);
 
         // A pile of crates to walk into.
         for (row, count) in [(0, 3), (1, 2), (2, 1)] {

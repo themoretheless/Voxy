@@ -24,8 +24,8 @@ pub use reflect::{
 };
 pub use scene::{
     EntitySnapshot, WorldSnapshot, capture_entity, capture_persist_snapshot,
-    capture_scene_snapshot, restore_snapshot, snapshot_from_json, snapshot_from_value,
-    snapshot_to_json, snapshot_to_value,
+    capture_scene_snapshot, clear_dead_refs, restore_snapshot, snapshot_from_json,
+    snapshot_from_value, snapshot_to_json, snapshot_to_value,
 };
 pub use v2_reflect_derive::Reflect;
 pub use world::World;

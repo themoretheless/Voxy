@@ -52,6 +52,18 @@ impl EditorCamera {
         }
     }
 
+    /// Viewport-local pixel of a world point, or `None` when it is behind the camera.
+    pub fn project(&self, p: DVec3, viewport_size: Vec2) -> Option<Vec2> {
+        let to = (p - self.position()).as_vec3();
+        let v = self.rotation().conjugate().rotate_vec3(to);
+        if v.z > -0.05 {
+            return None;
+        }
+        let half = viewport_size * 0.5;
+        let scale = half.y / (self.fov_deg.to_radians() * 0.5).tan() / -v.z;
+        Some(Vec2::new(half.x + v.x * scale, half.y - v.y * scale))
+    }
+
     /// Generates a world-space pick ray from viewport-local pixel coordinates.
     pub fn screen_ray(&self, local_pos: Vec2, viewport_size: Vec2) -> Ray {
         let w = viewport_size.x.max(1.0);

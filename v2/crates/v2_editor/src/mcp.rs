@@ -1,15 +1,16 @@
 //! Thin MCP JSON-RPC 2.0 server backed directly by `TypeRegistry` and `CommandBus`.
 //! Zero manual component schemas — every schema is generated from `#[derive(Reflect)]`.
 
-use crate::EditorState;
+use crate::{EditorMode, EditorState};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use v2_ecs::{
-    BlockEdit, DynamicValue, EditorCommand, Entity, EntitySnapshot, JsonValue, dynamic_from_json,
-    dynamic_to_json, parse_json, to_json_string,
+    BlockEdit, DynamicValue, EditorCommand, Entity, EntitySnapshot, JsonValue, Reflect, ValueKind,
+    clear_dead_refs, dynamic_from_json, dynamic_to_json, parse_json, to_json_string,
 };
-use v2_math::IVec3;
+use v2_math::{DVec3, IVec3, Vec3};
+use v2_physics::JointKind;
 use v2_runtime::{EngineContext, GamePlugin};
 use v2_world::BlockId;
 
@@ -83,6 +84,20 @@ impl McpServer {
         name: &str,
         args: Option<&JsonValue>,
     ) -> Result<JsonValue, String> {
+        // Reads show the running copy while it plays, where the same index can be another object.
+        let edits = matches!(
+            name,
+            "entity.patch"
+                | "entity.spawn"
+                | "entity.despawn"
+                | "entity.join"
+                | "component.add"
+                | "component.remove"
+                | "voxel.set"
+        );
+        if edits && state.mode != EditorMode::Edit {
+            return Err(format!("`{name}` edits the scene: call editor.stop first"));
+        }
         match name {
             "schema.list" => {
                 let ids: Vec<JsonValue> = state
@@ -130,43 +145,42 @@ impl McpServer {
                 Ok(json_obj([("entities", JsonValue::Array(ents))]))
             }
             "entity.inspect" => {
-                let idx = req_num(args, "entity")? as u32;
-                let e = find_entity(&state.active_runtime().world, idx)
-                    .ok_or_else(|| format!("entity #{idx} not found"))?;
+                let e = req_entity(&state.active_runtime().world, args, "entity")?;
                 let mut comps = BTreeMap::new();
                 for cid in state
                     .active_runtime()
                     .world
                     .component_ids_for(&state.ctx.types, e)
                 {
-                    if let Some(v) =
-                        state
-                            .active_runtime()
-                            .world
-                            .get_reflected(&state.ctx.types, e, cid)
-                    {
+                    let world = &state.active_runtime().world;
+                    if let Some(mut v) = world.get_reflected(&state.ctx.types, e, cid) {
+                        clear_dead_refs(world, &mut v);
                         comps.insert(cid.to_string(), dynamic_to_json(&v));
                     }
                 }
                 Ok(json_obj([
-                    ("entity", JsonValue::Number(idx as f64)),
+                    ("entity", JsonValue::Number(e.index as f64)),
                     ("components", JsonValue::Object(comps)),
                 ]))
             }
             "entity.patch" => {
-                let idx = req_num(args, "entity")? as u32;
+                let e = req_entity(&state.edit_runtime.world, args, "entity")?;
                 let comp = req_str(args, "component")?.to_string();
                 let field = req_str(args, "field")?.to_string();
                 let val_json = args
                     .and_then(|a| a.get("value"))
                     .ok_or_else(|| "missing `value`".to_string())?;
-                let e = find_entity(&state.edit_runtime.world, idx)
-                    .ok_or_else(|| format!("entity #{idx} not found"))?;
+                let info = state.ctx.types.info(&comp);
+                let kind = info.and_then(|i| i.fields.iter().find(|f| f.name == field));
+                let mut new_value = value_from_json(&state.edit_runtime.world, val_json)?;
+                if kind.is_some_and(|f| f.kind == ValueKind::Entity) {
+                    check_reference(&field, &mut new_value)?;
+                }
                 state.apply(EditorCommand::SetField {
                     entity: e,
                     component_id: comp,
                     field,
-                    new_value: dynamic_from_json(val_json),
+                    new_value,
                     merge_key: None,
                 })?;
                 Ok(json_obj([("status", JsonValue::String("ok".into()))]))
@@ -178,7 +192,8 @@ impl McpServer {
                     .and_then(JsonValue::as_object)
                 {
                     for (k, v) in obj {
-                        components.insert(k.clone(), dynamic_from_json(v));
+                        let value = component_from_json(state, k, v)?;
+                        components.insert(k.clone(), value);
                     }
                 }
                 let spawned = state.apply(EditorCommand::Spawn {
@@ -193,10 +208,55 @@ impl McpServer {
                 )]))
             }
             "entity.despawn" => {
-                let idx = req_num(args, "entity")? as u32;
-                let e = find_entity(&state.edit_runtime.world, idx)
-                    .ok_or_else(|| format!("entity #{idx} not found"))?;
+                let e = req_entity(&state.edit_runtime.world, args, "entity")?;
                 state.apply(EditorCommand::Despawn { entity: e })?;
+                Ok(json_obj([("status", JsonValue::String("ok".into()))]))
+            }
+            "entity.join" => {
+                let world = &state.edit_runtime.world;
+                let find = |key: &str| req_entity(world, args, key);
+                let given = |key: &str| {
+                    let value = args.and_then(|a| a.get(key));
+                    value.filter(|v| !matches!(v, JsonValue::Null))
+                };
+                let target = given("target").map(|_| find("target")).transpose()?;
+                let owner = find("entity")?;
+                let mut kind = JointKind::default();
+                let name = JsonValue::String(req_str(args, "kind")?.into());
+                kind.apply_dynamic(&dynamic_from_json(&name))
+                    .map_err(|e| e.to_string())?;
+                let pivot = DVec3::new(
+                    req_num(args, "x")?,
+                    req_num(args, "y")?,
+                    req_num(args, "z")?,
+                );
+                let mut axis = Vec3::Y;
+                if let Some(v) = given("axis") {
+                    axis.apply_dynamic(&dynamic_from_json(v))
+                        .map_err(|e| format!("`axis`: {e}"))?;
+                }
+                state.join(owner, target, kind, pivot, axis)?;
+                Ok(json_obj([("status", JsonValue::String("ok".into()))]))
+            }
+            "component.add" | "component.remove" => {
+                let entity = req_entity(&state.edit_runtime.world, args, "entity")?;
+                let component_id = req_str(args, "component")?.to_string();
+                state.apply(if name == "component.remove" {
+                    EditorCommand::RemoveComponent {
+                        entity,
+                        component_id,
+                    }
+                } else {
+                    let value = args.and_then(|a| a.get("value"));
+                    let default = JsonValue::Object(BTreeMap::new());
+                    let value =
+                        component_from_json(state, &component_id, value.unwrap_or(&default))?;
+                    EditorCommand::InsertComponent {
+                        entity,
+                        component_id,
+                        value,
+                    }
+                })?;
                 Ok(json_obj([("status", JsonValue::String("ok".into()))]))
             }
             "voxel.get" => {
@@ -309,8 +369,76 @@ pub fn run_mcp_stdio<G: GamePlugin>(mut plugin: G, project_dir: &Path) -> Result
     Ok(())
 }
 
-fn find_entity(world: &v2_ecs::World, index: u32) -> Option<Entity> {
-    world.entities().into_iter().find(|e| e.index == index)
+/// The live entity in slot `index`.
+fn find_entity(world: &v2_ecs::World, index: f64) -> Result<Entity, String> {
+    let mut all = world.entities().into_iter();
+    all.find(|e| e.index as f64 == index)
+        .ok_or_else(|| format!("entity #{index} not found"))
+}
+
+fn req_entity(
+    world: &v2_ecs::World,
+    args: Option<&JsonValue>,
+    key: &str,
+) -> Result<Entity, String> {
+    find_entity(world, req_num(args, key)?)
+}
+
+/// `{"entity": index}` anywhere in the value means the live entity in that slot.
+fn value_from_json(world: &v2_ecs::World, json: &JsonValue) -> Result<DynamicValue, String> {
+    Ok(match json {
+        JsonValue::Array(items) => {
+            let items = items.iter().map(|v| value_from_json(world, v));
+            DynamicValue::List(items.collect::<Result<_, _>>()?)
+        }
+        JsonValue::Object(map) => {
+            if let (1, Some(JsonValue::Number(index))) = (map.len(), map.get("entity")) {
+                return Ok(DynamicValue::Entity(Some(find_entity(world, *index)?)));
+            }
+            let fields = map
+                .iter()
+                .map(|(k, v)| Ok((k.clone(), value_from_json(world, v)?)));
+            DynamicValue::Map(fields.collect::<Result<_, String>>()?)
+        }
+        _ => dynamic_from_json(json),
+    })
+}
+
+/// A bare number would be stored without checking what it points to.
+fn check_reference(field: &str, value: &mut DynamicValue) -> Result<(), String> {
+    match value {
+        DynamicValue::Entity(_) => Ok(()),
+        DynamicValue::Null => {
+            *value = DynamicValue::Entity(None);
+            Ok(())
+        }
+        _ => Err(format!(
+            "`{field}` refers to an object: use {{\"entity\": index}} or null"
+        )),
+    }
+}
+
+fn component_from_json(
+    state: &EditorState,
+    id: &str,
+    json: &JsonValue,
+) -> Result<DynamicValue, String> {
+    let info = state.ctx.types.info(id);
+    let info = info.ok_or_else(|| format!("unknown component `{id}`"))?;
+    if info.kind != ValueKind::Struct {
+        return Err(format!("`{id}` is a field type, not a component"));
+    }
+    let mut value = value_from_json(&state.edit_runtime.world, json)?;
+    if let DynamicValue::Map(map) = &mut value {
+        for (name, v) in map {
+            let field = info.fields.iter().find(|f| f.name == name.as_str());
+            let field = field.ok_or_else(|| format!("`{id}` has no field `{name}`"))?;
+            if field.kind == ValueKind::Entity {
+                check_reference(name, v)?;
+            }
+        }
+    }
+    Ok(value)
 }
 
 fn req_str<'a>(args: Option<&'a JsonValue>, key: &str) -> Result<&'a str, String> {
@@ -352,7 +480,7 @@ fn error_reply(id: JsonValue, code: i32, msg: &str) -> String {
 }
 
 fn tool_defs() -> Vec<JsonValue> {
-    const TOOLS: [(&str, &str); 17] = [
+    const TOOLS: [(&str, &str); 20] = [
         ("schema.list", "List all reflected component IDs."),
         (
             "schema.describe",
@@ -375,6 +503,15 @@ fn tool_defs() -> Vec<JsonValue> {
             "entity.despawn",
             "Despawn an entity via CommandBus (undoable).",
         ),
+        (
+            "entity.join",
+            "Join `entity` to `target` (or to the world) at x, y, z as a Weld, Point, Hinge, Distance or Spring; optional hinge `axis` (undoable).",
+        ),
+        (
+            "component.add",
+            "Add or replace a component; omitted fields take defaults (undoable).",
+        ),
+        ("component.remove", "Remove a component (undoable)."),
         ("voxel.get", "Read block ID at integer voxel coordinate."),
         (
             "voxel.set",

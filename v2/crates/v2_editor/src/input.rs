@@ -34,10 +34,12 @@ impl EditorState {
         }
     }
 
-    /// Scrolls the object list when the pointer is over it, otherwise zooms the camera.
+    /// Scrolls the panel under the pointer, otherwise zooms the camera.
     pub fn scroll(&mut self, amount: f32) {
         if self.scene_rect.contains(self.ui_mouse_pos) {
             self.scene_scroll = (self.scene_scroll - amount).max(0.0);
+        } else if self.inspector_rect.contains(self.ui_mouse_pos) {
+            self.inspector_scroll = (self.inspector_scroll - amount * 24.0).max(0.0);
         } else {
             self.camera.zoom(amount);
         }
@@ -116,7 +118,7 @@ impl EditorState {
             }
             KeyCode::Escape => {
                 self.tool = Tool::Select;
-                self.add_menu_open = false;
+                self.menu = None;
             }
             _ => {}
         }

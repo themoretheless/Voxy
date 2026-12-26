@@ -82,6 +82,17 @@ impl Shape {
     }
 }
 
+/// Outward direction of the surface nearest to `offset` from the centre of a shape.
+pub(crate) fn surface_normal(shape: Shape, axes: &[Vec3; 3], offset: Vec3) -> Vec3 {
+    let Shape::Box(half) = shape else {
+        return offset.normalize_or_zero();
+    };
+    let half = half.to_array();
+    let depth = |i: usize| axes[i].dot(offset).abs() - half[i];
+    let i = (1..3).fold(0, |b, i| if depth(i) > depth(b) { i } else { b });
+    axes[i] * axes[i].dot(offset).signum()
+}
+
 /// Axis-aligned world bounds of an entity's collider, for tools and coarse queries.
 pub fn collider_bounds(world: &World, entity: Entity) -> Option<Aabb> {
     let tr = world.get::<TransformComponent>(entity)?;
@@ -92,4 +103,24 @@ pub fn collider_bounds(world: &World, entity: Entity) -> Option<Aabb> {
 
 pub(crate) fn axes_of(q: Quat) -> [Vec3; 3] {
     [Vec3::X, Vec3::Y, Vec3::Z].map(|a| q.rotate_vec3(a))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normal_of_a_flat_box_points_out_of_its_nearest_face() {
+        let turn = Quat::from_axis_angle(Vec3::Z, 0.5);
+        let axes = axes_of(turn);
+        let slab = Shape::Box(Vec3::new(3.0, 0.1, 3.0));
+        for (at, normal) in [
+            (Vec3::new(2.0, 0.1, 1.0), Vec3::Y),
+            (Vec3::new(2.0, -0.1, 1.0), -Vec3::Y),
+            (Vec3::new(-3.0, 0.05, 1.0), -Vec3::X),
+        ] {
+            let got = surface_normal(slab, &axes, turn.rotate_vec3(at));
+            assert!((got - turn.rotate_vec3(normal)).length() < 1e-4, "{got:?}");
+        }
+    }
 }

@@ -1,5 +1,8 @@
 use crate::{UiContext, UiTextState};
-use v2_ecs::{CommandBus, DynamicValue, EditorCommand, Entity, TypeRegistry, World};
+use v2_ecs::{
+    CommandBus, DynamicValue, EditorCommand, Entity, TypeRegistry, ValueKind, World,
+    clear_dead_refs,
+};
 use v2_math::{DVec3, Vec3};
 
 fn short_name(name: &str) -> &str {
@@ -49,12 +52,19 @@ pub fn draw_entity_inspector(
         let Some(info) = types.info(comp_id) else {
             continue;
         };
-        let Some(DynamicValue::Map(map)) = world.get_reflected(types, entity, comp_id) else {
+        let mut value = world.get_reflected(types, entity, comp_id);
+        value.iter_mut().for_each(|v| clear_dead_refs(world, v));
+        let Some(DynamicValue::Map(map)) = value else {
             continue;
         };
 
         let tag = if info.persist { " [P]" } else { "" };
-        ui.section_header(&format!("{}{}", short_name(info.name), tag));
+        if ui.removable_header(&format!("{}{}", short_name(info.name), tag)) {
+            pending.push(EditorCommand::RemoveComponent {
+                entity,
+                component_id: comp_id.to_string(),
+            });
+        }
 
         for field in &info.fields {
             let Some(val) = map.get(field.name) else {
@@ -158,6 +168,19 @@ pub fn draw_entity_inspector(
                             field: field.name.to_string(),
                             new_value: DynamicValue::U64(nv.round().max(0.0) as u64),
                             merge_key: Some(id),
+                        });
+                    }
+                }
+                DynamicValue::String(s) if !field.variants.is_empty() => {
+                    if let Some(choice) = ui.choice_row(field.name, s, field.variants)
+                        && !ro
+                    {
+                        pending.push(EditorCommand::SetField {
+                            entity,
+                            component_id: comp_id.to_string(),
+                            field: field.name.to_string(),
+                            new_value: DynamicValue::String(choice.to_string()),
+                            merge_key: None,
                         });
                     }
                 }
@@ -304,6 +327,28 @@ pub fn draw_entity_inspector(
             }
         }
         ui.space(4.0);
+    }
+
+    let green = v2_math::Color::hex(0x1F4B43);
+    if ui.button("Add component", green) {
+        text_state.adding_component = !text_state.adding_component;
+    } else if text_state.adding_component {
+        // Registered enums are field types, not components of their own.
+        let structs = types.all_infos().filter(|i| i.kind == ValueKind::Struct);
+        for info in structs {
+            let present = world.get_reflected(types, entity, info.id).is_some();
+            if present || !ui.button(short_name(info.name), v2_math::Color::hex(0x212832)) {
+                continue;
+            }
+            if let Some(ops) = types.ops(info.id) {
+                text_state.adding_component = false;
+                pending.push(EditorCommand::InsertComponent {
+                    entity,
+                    component_id: info.id.to_string(),
+                    value: (ops.default_dynamic)(),
+                });
+            }
+        }
     }
 
     if ui.input.mouse_pressed && !ui.clicked_text_field {

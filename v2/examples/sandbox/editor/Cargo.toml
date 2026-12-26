@@ -13,6 +13,7 @@ v2_assets = { path = "../../../crates/v2_assets" }
 v2_audio = { path = "../../../crates/v2_audio" }
 v2_ecs = { path = "../../../crates/v2_ecs" }
 v2_math = { path = "../../../crates/v2_math" }
+v2_physics = { path = "../../../crates/v2_physics" }
 v2_runtime = { path = "../../../crates/v2_runtime" }
 v2_world = { path = "../../../crates/v2_world" }
 

@@ -2,13 +2,29 @@
 
 use crate::edit::OBJECT_KINDS;
 use crate::{EditorMode, EditorState, Tool};
-use v2_ecs::Name;
-use v2_math::Color;
+use v2_ecs::{Name, TransformComponent};
+use v2_math::{Color, Vec2};
+use v2_physics::{Joint, JointKind};
 use v2_ui::{Rect, UiContext};
 use v2_world::BlockId;
 
 const PANEL_TOP: f32 = 36.0;
 const ROW: f32 = 23.0;
+
+const JOINT_KINDS: [JointKind; 5] = [
+    JointKind::Weld,
+    JointKind::Point,
+    JointKind::Hinge,
+    JointKind::Distance,
+    JointKind::Spring,
+];
+
+/// List unfolded under the object buttons.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Menu {
+    Add,
+    Join,
+}
 
 impl EditorState {
     pub(crate) fn draw_left_column(&mut self, ui: &mut UiContext, column: Rect) {
@@ -38,11 +54,14 @@ impl EditorState {
             let button = |ui: &mut UiContext, x, w, label| {
                 ui.button_at(Rect::new(x, y, w, 24.0), label, grey)
             };
-            let add = button(ui, rect.x + 10.0, 58.0, "Add");
-            let copy = has_selection && button(ui, rect.x + 73.0, 58.0, "Copy");
-            let delete = has_selection && button(ui, rect.x + 136.0, 74.0, "Delete");
-            if add {
-                self.add_menu_open = !self.add_menu_open;
+            let add = button(ui, rect.x + 10.0, 38.0, "Add");
+            let copy = has_selection && button(ui, rect.x + 50.0, 46.0, "Copy");
+            let join = has_selection && button(ui, rect.x + 98.0, 46.0, "Join");
+            let delete = has_selection && button(ui, rect.x + 146.0, 64.0, "Delete");
+            for (clicked, menu) in [(add, Menu::Add), (join, Menu::Join)] {
+                if clicked {
+                    self.menu = (self.menu != Some(menu)).then_some(menu);
+                }
             }
             if copy {
                 let result = self.duplicate_selected();
@@ -53,8 +72,8 @@ impl EditorState {
                 self.report(result);
             }
             used += 30.0;
-            if self.add_menu_open {
-                used += self.draw_add_menu(ui, rect.x + 10.0, y + used, add);
+            if let Some(menu) = self.menu {
+                used += self.draw_menu(ui, menu, rect.x + 10.0, y + used, add || join);
             }
         }
         ui.space(used);
@@ -62,18 +81,34 @@ impl EditorState {
         ui.end_panel();
     }
 
-    /// Two columns of object kinds; returns the height used.
-    fn draw_add_menu(&mut self, ui: &mut UiContext, x: f32, y: f32, just_opened: bool) -> f32 {
-        for (i, kind) in OBJECT_KINDS.into_iter().enumerate() {
+    /// Two columns of choices; returns the height used.
+    fn draw_menu(
+        &mut self,
+        ui: &mut UiContext,
+        menu: Menu,
+        x: f32,
+        y: f32,
+        just_opened: bool,
+    ) -> f32 {
+        let labels: Vec<String> = match menu {
+            Menu::Add => OBJECT_KINDS.iter().map(|k| k.to_string()).collect(),
+            Menu::Join => JOINT_KINDS.iter().map(|k| format!("{k:?}")).collect(),
+        };
+        for (i, label) in labels.iter().enumerate() {
             let (column, row) = ((i % 2) as f32, (i / 2) as f32);
             let button = Rect::new(x + column * 102.0, y + row * 27.0, 98.0, 24.0);
-            if ui.button_at(button, kind, Color::hex(0x1F4B43)) && !just_opened {
-                self.add_menu_open = false;
-                let result = self.add_object(kind);
-                self.report(result);
+            if ui.button_at(button, label, Color::hex(0x1F4B43)) && !just_opened {
+                self.menu = None;
+                match menu {
+                    Menu::Add => {
+                        let result = self.add_object(label);
+                        self.report(result);
+                    }
+                    Menu::Join => self.tool = Tool::Join(JOINT_KINDS[i]),
+                }
             }
         }
-        OBJECT_KINDS.len().div_ceil(2) as f32 * 27.0 + 4.0
+        labels.len().div_ceil(2) as f32 * 27.0 + 4.0
     }
 
     fn draw_object_rows(&mut self, ui: &mut UiContext, height: f32) {
@@ -131,16 +166,47 @@ impl EditorState {
         ui.end_panel();
     }
 
-    /// One-line reminder of the controls while the brush is active.
-    pub(crate) fn draw_brush_hint(&self, ui: &mut UiContext, viewport: Rect) {
-        let Tool::Brush(block) = self.tool else {
+    /// Dotted line from the selected object to where its joint holds it.
+    pub(crate) fn draw_joint(&self, ui: &mut UiContext, viewport: Rect) {
+        let world = &self.edit_runtime.world;
+        let selected = self.selected.filter(|_| self.mode == EditorMode::Edit);
+        let ends = selected.and_then(|e| {
+            let pivot = world.get::<Joint>(e)?.pivot(world)?;
+            Some((pivot, world.get::<TransformComponent>(e)?.position))
+        });
+        let Some((from, to)) = ends else {
             return;
         };
-        let text = if block == BlockId::AIR || self.shift {
-            "Erase: drag to remove blocks   Esc: select tool".to_string()
-        } else {
-            let name = self.block_label(block);
-            format!("{name}: drag to place   Shift: erase   Esc: select tool")
+        let size = Vec2::new(viewport.w, viewport.h);
+        let dots = 16;
+        for i in 0..=dots {
+            let p = from + (to - from) * (i as f64 / dots as f64);
+            let Some(p) = self.camera.project(p, size) else {
+                continue;
+            };
+            let (x, y) = (viewport.x + p.x, viewport.y + p.y);
+            if viewport.contains(Vec2::new(x, y)) {
+                let r = if i == 0 { 4.0 } else { 1.5 };
+                let color = Color::hex(0xF6C453);
+                ui.draw.rect(x - r, y - r, r * 2.0, r * 2.0, color);
+            }
+        }
+    }
+
+    /// One-line reminder of the controls while a tool is active.
+    pub(crate) fn draw_tool_hint(&self, ui: &mut UiContext, viewport: Rect) {
+        let text = match self.tool {
+            Tool::Select => return,
+            Tool::Join(kind) => {
+                format!("{kind:?}: click the object or block to join to   Esc: cancel")
+            }
+            Tool::Brush(block) if block == BlockId::AIR || self.shift => {
+                "Erase: drag to remove blocks   Esc: select tool".to_string()
+            }
+            Tool::Brush(block) => {
+                let name = self.block_label(block);
+                format!("{name}: drag to place   Shift: erase   Esc: select tool")
+            }
         };
         let width = v2_ui::UiDrawList::text_width(&text, 1.15) + 20.0;
         let (x, y) = (viewport.x + 10.0, viewport.y + 10.0);

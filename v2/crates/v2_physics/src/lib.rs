@@ -1,16 +1,18 @@
-//! Self-written game physics: rotating rigid bodies with stacking, friction and sleep, swept
+//! Self-written game physics: rotating rigid bodies with stacking, friction, joints and sleep, swept
 //! AABB characters, both against ECS colliders and `VoxelWorld`, plus unified raycast picking.
 
 mod character;
 mod components;
 mod contact;
 mod dynamics;
+mod joint;
 mod narrow;
 mod shape;
 
 pub use character::{PickHit, pick_entity_or_voxel, resolve_aabb_move};
 pub use components::{
-    BoxCollider, CharacterController, RigidBody, SphereCollider, register_physics_types,
+    BoxCollider, CharacterController, Joint, JointKind, RigidBody, SphereCollider,
+    register_physics_types,
 };
 pub use dynamics::Physics;
 pub use shape::{Shape, collider_bounds};

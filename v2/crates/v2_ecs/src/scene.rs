@@ -43,8 +43,8 @@ fn capture_components(
 }
 
 /// References are remapped by slot index, so one to a deleted entity must not be written:
-/// it would attach to whatever took over the slot.
-fn clear_dead_refs(world: &World, value: &mut DynamicValue) {
+/// it would attach to whatever took over the slot. The same goes for showing it.
+pub fn clear_dead_refs(world: &World, value: &mut DynamicValue) {
     match value {
         DynamicValue::Entity(Some(e)) if !world.is_alive(*e) => *value = DynamicValue::Entity(None),
         DynamicValue::List(items) => items.iter_mut().for_each(|v| clear_dead_refs(world, v)),

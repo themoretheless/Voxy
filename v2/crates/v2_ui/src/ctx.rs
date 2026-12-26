@@ -23,6 +23,8 @@ impl Rect {
 pub struct UiTextState {
     pub focused_id: Option<u64>,
     pub buffer: String,
+    /// The inspector shows the list of components that can be added.
+    pub adding_component: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -138,6 +140,48 @@ impl UiContext {
         self.cursor_y += 26.0;
     }
 
+    /// Section title with a cross at the right; true when the cross was clicked.
+    pub fn removable_header(&mut self, title: &str) -> bool {
+        let cross = Rect::new(
+            self.cursor_x + self.content_w - 20.0,
+            self.cursor_y + 2.0,
+            18.0,
+            18.0,
+        );
+        self.section_header(title);
+        self.button_at(cross, "x", Color::hex(0x222C3A))
+    }
+
+    /// Row that steps through `options`.
+    pub fn choice_row<'a>(
+        &mut self,
+        label: &str,
+        value: &str,
+        options: &[&'a str],
+    ) -> Option<&'a str> {
+        let y = self.cursor_y;
+        let label_w = (self.content_w * 0.46).clamp(80.0, 148.0);
+        self.kv_row(label, "");
+        let (x, w) = (self.cursor_x + label_w, self.content_w - label_w);
+        let color = Color::hex(0x212832);
+        let back = self.button_at(Rect::new(x, y, 20.0, 18.0), "<", color);
+        let next = self.button_at(Rect::new(x + w - 20.0, y, 20.0, 18.0), ">", color);
+        let middle = self.button_at(Rect::new(x + 22.0, y, w - 44.0, 18.0), value, color);
+        self.cursor_y += 2.0;
+        let n = options.len();
+        let at = options.iter().position(|o| *o == value)?;
+        match (back, next || middle) {
+            (true, _) => Some(options[(at + n - 1) % n]),
+            (_, true) => Some(options[(at + 1) % n]),
+            _ => None,
+        }
+    }
+
+    /// Where the next row goes, to measure how much a panel holds.
+    pub fn cursor_y(&self) -> f32 {
+        self.cursor_y
+    }
+
     pub fn button_at(&mut self, rect: Rect, label: &str, bg: Color) -> bool {
         let hovered = rect.contains(self.input.mouse_pos);
         if hovered {
@@ -238,11 +282,7 @@ impl UiContext {
     ) -> Option<f32> {
         let y = self.cursor_y;
         let label_w = (self.content_w * 0.46).clamp(80.0, 148.0);
-        let short = if label.len() > 14 {
-            &label[..14]
-        } else {
-            label
-        };
+        let short = &short_label(label);
         self.draw
             .text(self.cursor_x, y + 5.0, short, 1.15, Color::hex(0xA6B2C2));
 
@@ -344,11 +384,7 @@ impl UiContext {
     ) -> Option<String> {
         let y = self.cursor_y;
         let label_w = (self.content_w * 0.46).clamp(80.0, 148.0);
-        let short = if label.len() > 14 {
-            &label[..14]
-        } else {
-            label
-        };
+        let short = &short_label(label);
         self.draw
             .text(self.cursor_x, y + 5.0, short, 1.15, Color::hex(0xA6B2C2));
 
@@ -435,11 +471,7 @@ impl UiContext {
     ) -> Option<f32> {
         let y = self.cursor_y;
         let label_w = (self.content_w * 0.46).clamp(80.0, 148.0);
-        let short = if label.len() > 14 {
-            &label[..14]
-        } else {
-            label
-        };
+        let short = &short_label(label);
         self.draw
             .text(self.cursor_x, y + 5.0, short, 1.15, Color::hex(0xA6B2C2));
 
@@ -542,11 +574,7 @@ impl UiContext {
     pub fn kv_row(&mut self, label: &str, value: &str) {
         let y = self.cursor_y;
         let label_w = (self.content_w * 0.46).clamp(80.0, 148.0);
-        let short = if label.len() > 14 {
-            &label[..14]
-        } else {
-            label
-        };
+        let short = &short_label(label);
         self.draw
             .text(self.cursor_x, y + 4.0, short, 1.15, Color::hex(0xA6B2C2));
         let max_chars = ((self.content_w - label_w) / 9.2).max(4.0) as usize;
@@ -592,4 +620,14 @@ impl UiContext {
         self.draw
             .rect_outline(rect.x, rect.y, rect.w, rect.h, 1.0, Color::hex(0x303A48));
     }
+}
+
+/// Fits a field name into its column but keeps the ending, which tells x, y and z apart.
+fn short_label(label: &str) -> String {
+    let chars: Vec<char> = label.chars().collect();
+    if chars.len() <= 14 {
+        return label.to_string();
+    }
+    let (head, tail) = (&chars[..12], &chars[chars.len() - 2..]);
+    head.iter().chain(tail).collect()
 }
