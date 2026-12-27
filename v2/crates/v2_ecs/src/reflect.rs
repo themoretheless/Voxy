@@ -1,4 +1,4 @@
-use crate::{Entity, JsonValue, World};
+use crate::{ComponentStorage, Entity, JsonValue, World};
 use std::collections::BTreeMap;
 use std::fmt;
 use v2_math::{Color, DVec3, Quat, Vec2, Vec3, Vec4};
@@ -63,6 +63,8 @@ pub struct FieldMeta {
 pub struct FieldInfo {
     pub name: &'static str,
     pub kind: ValueKind,
+    /// Allowed values of an enum field, otherwise empty.
+    pub variants: &'static [&'static str],
     pub meta: FieldMeta,
 }
 
@@ -254,7 +256,8 @@ impl Reflect for u32 {
     fn apply_dynamic(&mut self, value: &DynamicValue) -> Result<(), ReflectError> {
         let mut tmp = *self as u64;
         tmp.apply_dynamic(value)?;
-        *self = tmp as u32;
+        let small = u32::try_from(tmp);
+        *self = small.map_err(|_| ReflectError::TypeMismatch("expected at most 4294967295"))?;
         Ok(())
     }
 }
@@ -426,7 +429,8 @@ impl Reflect for Quat {
     }
     fn apply_dynamic(&mut self, value: &DynamicValue) -> Result<(), ReflectError> {
         match value {
-            DynamicValue::Quat(q) => *self = q.normalize(),
+            // A copy of another one, which has to stay the same to the last bit.
+            DynamicValue::Quat(q) => *self = *q,
             DynamicValue::Vec4(v) => *self = Quat::new(v.x, v.y, v.z, v.w).normalize(),
             DynamicValue::List(a) if a.len() == 4 => {
                 *self = Quat::new(
@@ -560,8 +564,8 @@ pub fn dynamic_to_json(val: &DynamicValue) -> JsonValue {
     match val {
         DynamicValue::Null | DynamicValue::Entity(None) => JsonValue::Null,
         DynamicValue::Bool(b) => JsonValue::Bool(*b),
-        DynamicValue::I64(v) => JsonValue::Number(*v as f64),
-        DynamicValue::U64(v) => JsonValue::Number(*v as f64),
+        DynamicValue::I64(v) => JsonValue::whole(*v as i128),
+        DynamicValue::U64(v) => JsonValue::whole(*v as i128),
         DynamicValue::F32(v) => JsonValue::Number(*v as f64),
         DynamicValue::F64(v) => JsonValue::Number(*v),
         DynamicValue::String(s) => JsonValue::String(s.clone()),
@@ -618,6 +622,11 @@ pub fn dynamic_from_json(json: &JsonValue) -> DynamicValue {
         JsonValue::Null => DynamicValue::Null,
         JsonValue::Bool(b) => DynamicValue::Bool(*b),
         JsonValue::Number(n) => DynamicValue::F64(*n),
+        JsonValue::Integer(n) => match (i64::try_from(*n), u64::try_from(*n)) {
+            (Ok(n), _) => DynamicValue::I64(n),
+            (_, Ok(n)) => DynamicValue::U64(n),
+            _ => DynamicValue::F64(*n as f64),
+        },
         JsonValue::String(s) => DynamicValue::String(s.clone()),
         JsonValue::Array(a) => DynamicValue::List(a.iter().map(dynamic_from_json).collect()),
         JsonValue::Object(m) => {
@@ -640,6 +649,10 @@ pub fn dynamic_from_json(json: &JsonValue) -> DynamicValue {
 
 // --- TypeRegistry & ComponentOps ---
 
+/// The entity slot of a component, when it was added and changed, and its value.
+pub(crate) type Stored = (u32, [u64; 2], DynamicValue);
+
+type LoadFn = fn(&mut World, Entity, &DynamicValue, [u64; 2]) -> Result<(), ReflectError>;
 type VisitEntitiesFn = fn(&mut World, Entity, &mut dyn FnMut(&mut Entity));
 
 pub struct ComponentOps {
@@ -651,6 +664,10 @@ pub struct ComponentOps {
         fn(&mut World, Entity, &str, &DynamicValue) -> Result<DynamicValue, ReflectError>,
     pub visit_entities: VisitEntitiesFn,
     pub default_dynamic: fn() -> DynamicValue,
+    /// All components of the type in their order.
+    pub(crate) column: fn(&World) -> Vec<Stored>,
+    /// Puts back one of `column`. The game may have made it something that the editor refuses.
+    pub(crate) load: LoadFn,
 }
 
 impl std::fmt::Debug for ComponentOps {
@@ -662,6 +679,11 @@ impl std::fmt::Debug for ComponentOps {
 struct RegisteredType {
     info: TypeInfo,
     ops: ComponentOps,
+}
+
+fn string_list(items: &[&str]) -> JsonValue {
+    let items = items.iter().map(|v| JsonValue::String((*v).into()));
+    JsonValue::Array(items.collect())
 }
 
 /// Central registry of reflected component types for Inspector, Save/Load, Undo/Redo, and MCP.
@@ -716,6 +738,33 @@ impl TypeRegistry {
                 }
             },
             default_dynamic: || T::default().to_dynamic(),
+            column: |world| {
+                let column = world.column::<T>().into_iter();
+                let column = column.flat_map(ComponentStorage::iter_ticks);
+                // Files do without some fields, but the next step may need them.
+                let fields = T::type_info().fields.into_iter();
+                let left_out: Vec<_> = fields.filter(|f| f.meta.skip_serialize).collect();
+                let whole = |value: &T| {
+                    let mut all = value.to_dynamic();
+                    if let DynamicValue::Map(map) = &mut all {
+                        let more = left_out.iter().map(|f| f.name);
+                        map.extend(more.filter_map(|n| Some((n.into(), value.get_field(n)?))));
+                    }
+                    all
+                };
+                column
+                    .map(|(e, ticks, value)| (e.index, ticks, whole(value)))
+                    .collect()
+            },
+            load: |world, entity, value, ticks| {
+                if world.has::<T>(entity) {
+                    return Err(ReflectError::Validation("it is there twice".into()));
+                }
+                let mut val = T::default();
+                val.apply_dynamic(value)?;
+                world.put(entity, val, ticks);
+                Ok(())
+            },
         };
         self.types.insert(id, RegisteredType { info, ops });
     }
@@ -754,15 +803,7 @@ impl TypeRegistry {
         match info.kind {
             ValueKind::Enum => {
                 root.insert("type".into(), JsonValue::String("string".into()));
-                root.insert(
-                    "enum".into(),
-                    JsonValue::Array(
-                        info.variants
-                            .iter()
-                            .map(|v| JsonValue::String((*v).into()))
-                            .collect(),
-                    ),
-                );
+                root.insert("enum".into(), string_list(info.variants));
             }
             _ => {
                 root.insert("type".into(), JsonValue::String("object".into()));
@@ -784,6 +825,17 @@ impl TypeRegistry {
                         _ => "object",
                     };
                     fp.insert("type".into(), JsonValue::String(ty.into()));
+                    if f.kind == ValueKind::Entity {
+                        let index = JsonValue::Object(BTreeMap::from([(
+                            "type".into(),
+                            JsonValue::String("integer".into()),
+                        )]));
+                        let shape = BTreeMap::from([("entity".into(), index)]);
+                        fp.insert("properties".into(), JsonValue::Object(shape));
+                    }
+                    if !f.variants.is_empty() {
+                        fp.insert("enum".into(), string_list(f.variants));
+                    }
                     if let Some(min) = f.meta.min {
                         fp.insert("minimum".into(), JsonValue::Number(min as f64));
                     }

@@ -1,13 +1,15 @@
 //! Self-written math primitives, camera-relative transforms, geometry, and safe GPU byte encoding.
 
+mod affine;
 mod bytes;
 mod geom;
 mod mat;
 mod quat;
 mod vec;
 
+pub use affine::Affine;
 pub use bytes::ByteBuf;
-pub use geom::{Aabb, Color, Ray, Transform};
+pub use geom::{Aabb, Color, Frustum, Ray, Transform};
 pub use mat::{Mat3, Mat4};
 pub use quat::Quat;
 pub use vec::{DVec3, IVec3, Vec2, Vec3, Vec4};
@@ -95,5 +97,68 @@ mod tests {
         assert_eq!(buf.len(), 16);
         buf.push_vec3(Vec3::new(2.0, 3.0, 4.0));
         assert_eq!(buf.len(), 28);
+    }
+
+    #[test]
+    fn a_frustum_sees_what_reaches_into_it() {
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let proj = Mat4::perspective_rh_z01(quarter, 1.0, 0.1, 100.0);
+        let turned = Mat4::from_quat(Quat::from_rotation_y(-quarter));
+        let (ahead, to_the_left) = (Frustum::new(&proj), Frustum::new(&(proj * turned)));
+        let unit = Aabb::from_center_half(Vec3::ZERO, Vec3::splat(0.5));
+        let at = |x, y, z| Mat4::from_translation(Vec3::new(x, y, z));
+        assert!(ahead.sees(&at(0.0, 0.0, -5.0), unit));
+        assert!(!ahead.sees(&at(0.0, 0.0, 5.0), unit));
+        assert!(to_the_left.sees(&at(-5.0, 0.0, 0.0), unit));
+        assert!(!to_the_left.sees(&at(5.0, 0.0, 0.0), unit));
+        assert!(
+            !ahead.sees(&at(0.0, 0.0, -101.0), unit),
+            "behind the far plane"
+        );
+        // At 5 m the edge is 5 m to the side, and a corner of the box half a metre behind counts.
+        assert!(ahead.sees(&at(5.9, 0.0, -5.0), unit));
+        assert!(!ahead.sees(&at(6.1, 0.0, -5.0), unit));
+        for y in [-6.1, 6.1] {
+            assert!(!ahead.sees(&at(0.0, y, -5.0), unit), "{y}");
+        }
+        // A long box counts as it lies.
+        let long = Aabb::from_center_half(Vec3::ZERO, Vec3::new(4.0, 0.1, 0.1));
+        let place = |yaw| Mat4::from_trs(Vec3::new(8.0, 0.0, -5.0), yaw, Vec3::ONE);
+        assert!(ahead.sees(&place(Quat::IDENTITY), long));
+        assert!(!ahead.sees(&place(Quat::from_rotation_z(quarter)), long));
+        assert!(ahead.sees_ball(Vec3::new(7.0, 0.0, -5.0), 1.5));
+        assert!(!ahead.sees_ball(Vec3::new(7.0, 0.0, -5.0), 1.4));
+        assert!(ahead.sees_ball(Vec3::ZERO, 0.2), "around the camera");
+    }
+
+    #[test]
+    fn affine_composes_and_inverts_like_a_matrix() {
+        let (t, r) = (
+            Vec3::new(3.0, -4.0, 5.0),
+            Quat::from_euler_yxz(0.7, -1.1, 0.4),
+        );
+        let s = Vec3::new(2.0, 0.5, -1.5);
+        let (a, m) = (Affine::from_trs(t, r, s), Mat4::from_trs(t, r, s));
+        let p = Vec3::new(0.3, 0.9, -2.0);
+        assert!((a.point(p) - m.transform_point(p)).length() < EPS);
+        assert!((Affine::from(&(m * m)).point(p) - (a * a).point(p)).length() < 1e-3);
+        assert!(((a.inverse() * a).point(p) - p).length() < EPS);
+        assert!(approx(a.determinant(), -1.5));
+    }
+
+    #[test]
+    fn quat_between_turns_one_direction_into_the_other() {
+        let dirs = [
+            Vec3::X,
+            Vec3::NEG_X,
+            Vec3::Y,
+            Vec3::new(1.0, 2.0, -3.0).normalize(),
+        ];
+        for from in dirs {
+            for to in dirs {
+                let turned = Quat::between(from, to).rotate_vec3(from);
+                assert!((turned - to).length() < EPS, "{from:?} {to:?} {turned:?}");
+            }
+        }
     }
 }

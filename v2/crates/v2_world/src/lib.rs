@@ -1,16 +1,23 @@
-//! Voxel world chunks, greedy mesher with baked vertex AO, and 3D DDA raycasting.
+//! Voxel world chunks, generated terrain around a viewer with its light and coarse rings, greedy
+//! mesher with baked vertex AO, and 3D DDA raycasting.
 
 mod block;
 mod chunk;
+mod generate;
+mod light;
+mod lod;
 mod mesher;
 mod raycast;
 mod world;
 
 pub use block::{BlockDef, BlockId, BlockRegistry};
 pub use chunk::{CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkPos};
+pub use generate::{Biome, Column, Generator, SEA_LEVEL};
+pub use light::DAYLIGHT;
+pub use lod::FAR_DROP;
 pub use mesher::{ChunkMesh, VoxelVertex, mesh_chunk};
-pub use raycast::{VoxelHit, raycast_voxels};
-pub use world::VoxelWorld;
+pub use raycast::{VoxelHit, blocks_between, loaded_way, raycast_blocks, raycast_voxels};
+pub use world::{FarChunk, SavedChunk, VoxelState, VoxelWorld, Window};
 
 #[cfg(test)]
 mod tests {
@@ -83,6 +90,47 @@ mod tests {
         assert_eq!(hit.block, IVec3::new(5, 2, 0));
         assert_eq!(hit.normal, IVec3::new(-1, 0, 0));
         assert_eq!(hit.block_id, BlockId::BRICK);
+    }
+
+    #[test]
+    fn rays_along_block_faces_and_from_far_away_hit() {
+        let mut world = VoxelWorld::new();
+        world.set_block(IVec3::new(5, 2, 0), BlockId::BRICK);
+        let hit = |from: DVec3, dir: Vec3, max: f32| {
+            raycast_voxels(&world, from, dir, max).map(|h| h.block.x)
+        };
+        for dir in [
+            Vec3::X,
+            Vec3::new(1.0, 1e-9, 0.0),
+            Vec3::new(1.0, -0.0, 0.0),
+        ] {
+            assert_eq!(hit(DVec3::new(0.0, 2.0, 0.0), dir, 20.0), Some(5));
+        }
+        let far = DVec3::new(-1200.0, 2.5, 0.5);
+        assert_eq!(hit(far, Vec3::X, 2000.0), Some(5));
+        assert_eq!(hit(far, Vec3::X, 1200.0), None);
+    }
+
+    #[test]
+    fn chunks_between_two_blocks() {
+        let mut world = VoxelWorld::new();
+        for x in [-20, -1, 0, 40] {
+            world.set_block(IVec3::new(x, 0, x), BlockId::BRICK);
+        }
+        let found = |lo: i32, hi: i32| {
+            let chunks = world.chunks_between(IVec3::splat(lo), IVec3::splat(hi));
+            chunks.map(|(at, _)| at.x).collect::<Vec<_>>()
+        };
+        assert_eq!(found(-1, 0), [-1, 0]);
+        assert_eq!(found(-17, 15), [-2, -1, 0]);
+        assert_eq!(found(1, 31), [0]);
+        assert_eq!(found(16, 31), []);
+        assert_eq!(found(-1000, 1000), [-2, -1, 0, 2]);
+        // As quickly for something without an end.
+        assert_eq!(found(i32::MIN, i32::MAX), [-2, -1, 0, 2]);
+        let (lo, hi) = (IVec3::new(i32::MIN, 0, 0), IVec3::new(i32::MAX, 9, 47));
+        let row: Vec<_> = world.chunks_between(lo, hi).map(|(at, _)| at.x).collect();
+        assert_eq!(row, [0, 2]);
     }
 
     #[test]

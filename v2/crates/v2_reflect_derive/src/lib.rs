@@ -596,6 +596,7 @@ fn generate_struct_impl(
             "                ::v2_ecs::FieldInfo {{\n\
              \x20                   name: \"{fname}\",\n\
              \x20                   kind: <{ty} as ::v2_ecs::Reflect>::value_kind(),\n\
+             \x20                   variants: <{ty} as ::v2_ecs::Reflect>::type_info().variants,\n\
              \x20                   meta: ::v2_ecs::FieldMeta {{\n\
              \x20                       min: {min_expr},\n\
              \x20                       max: {max_expr},\n\

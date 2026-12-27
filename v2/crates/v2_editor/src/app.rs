@@ -1,23 +1,25 @@
-use crate::{EditorCamera, run_mcp_stdio};
-use std::path::Path;
+use crate::edit::Stroke;
+use crate::pack::build_pak;
+use crate::panels::Menu;
+use crate::ui::UiDrag;
+use crate::{EditorCamera, Tool, run_mcp_stdio};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
-use v2_assets::PakWriter;
-use v2_ecs::{
-    CommandBus, Entity, Name, TransformComponent, capture_scene_snapshot, restore_snapshot,
-    snapshot_from_json, snapshot_to_json,
-};
-use v2_math::{Aabb, Color, Vec2, Vec3};
-use v2_physics::{BoxCollider, PickHit, pick_entity_or_voxel};
+use v2_assets::{FilesystemSource, replace_file};
+use v2_ecs::{CommandBus, Entity, Name, World, capture_scene_snapshot, restore_snapshot};
+use v2_math::{Color, Ray, Vec2};
 use v2_render::{GpuContext, read_texture_rgba, write_png_rgba};
+use v2_runtime::prefab::Library;
 use v2_runtime::{
-    EngineContext, EngineRuntime, GamePlugin, InputKey, MouseBtn, map_keycode, map_mouse_btn,
+    ASSET_DIR, EngineContext, EngineRuntime, GamePlugin, MAIN_SCENE, Overrides, PAK_FILE,
+    SCENE_FILE, SceneDocument, SlotStore, check_actions, map_mouse_btn,
 };
-use v2_ui::{Rect, UiContext, UiInput, UiTextState, draw_entity_inspector};
+use v2_ui::{Rect, UiContext, UiDrawList, UiInput, UiTextState, draw_entity_inspector};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowAttributes, WindowId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,19 +40,62 @@ pub struct EditorState {
     pub eject_camera: bool,
     pub selected: Option<Entity>,
     pub last_status: String,
-    offscreen_viewport: Option<(wgpu::Texture, wgpu::TextureView, u32, u32, usize)>,
-    viewport_gen: usize,
-    ui_mouse_pos: Vec2,
-    ui_mouse_down: bool,
-    ui_mouse_pressed: bool,
-    ui_mouse_released: bool,
-    text_state: UiTextState,
-    typed_chars: Vec<char>,
-    key_backspace: bool,
-    key_enter: bool,
-    key_escape: bool,
-    orbiting: bool,
-    last_orbit_pos: Vec2,
+    /// Folder holding the scene, `assets/` and the packed game.
+    pub project_dir: PathBuf,
+    pub(crate) last_asset_poll: Instant,
+    pub(crate) offscreen_viewport: Option<(wgpu::Texture, wgpu::TextureView, u32, u32, usize)>,
+    pub(crate) viewport_gen: usize,
+    pub(crate) ui_mouse_pos: Vec2,
+    pub(crate) ui_mouse_down: bool,
+    pub(crate) ui_mouse_pressed: bool,
+    pub(crate) ui_mouse_released: bool,
+    pub(crate) text_state: UiTextState,
+    pub(crate) typed_chars: Vec<char>,
+    pub(crate) key_backspace: bool,
+    pub(crate) key_enter: bool,
+    pub(crate) key_escape: bool,
+    pub(crate) orbiting: bool,
+    pub(crate) last_orbit_pos: Vec2,
+    pub tool: Tool,
+    pub(crate) stroke: Option<Stroke>,
+    pub(crate) last_stroke_id: u64,
+    pub(crate) shift: bool,
+    pub(crate) command: bool,
+    pub(crate) menu: Option<Menu>,
+    /// Model files that the open "Add" menu offers.
+    pub(crate) models: Vec<String>,
+    pub(crate) scene_rect: Rect,
+    /// Where the scene or the running game is drawn.
+    pub(crate) viewport_rect: Rect,
+    pub(crate) scene_scroll: f32,
+    pub(crate) inspector_rect: Rect,
+    /// Pixels hidden above the top of the inspector.
+    pub(crate) inspector_scroll: f32,
+    /// Selection the object list has already scrolled to.
+    pub(crate) revealed: Option<Entity>,
+    /// Inspector edits made during Play; kept apart so Undo never replays them on the scene.
+    pub(crate) play_bus: CommandBus,
+    /// Selection in the edited scene, restored on Stop.
+    pub(crate) edit_selection: Option<Entity>,
+    /// Name of the scene that is edited.
+    pub scene: String,
+    /// The prefabs that it was built with.
+    pub(crate) library: Library,
+    /// It differs from its file.
+    pub(crate) dirty: bool,
+    pub(crate) scene_menu: bool,
+    /// Opening another scene has been refused once because of `dirty`.
+    pub(crate) discard: bool,
+    pub(crate) seen_transitions: u64,
+    /// Prefabs offered by the "Add" menu, read when it opens.
+    pub(crate) prefabs: Vec<String>,
+    /// Keys changed during Play. They last until the editor closes and never get into the scene.
+    pub(crate) controls: Overrides,
+    /// The user interface of the game is drawn over the edited scene and can be changed there.
+    pub show_ui: bool,
+    pub(crate) ui_drag: Option<UiDrag>,
+    /// The running game is being recorded.
+    pub(crate) recording: bool,
 }
 
 impl std::fmt::Debug for EditorState {
@@ -64,7 +109,7 @@ impl std::fmt::Debug for EditorState {
 
 impl EditorState {
     pub fn new(mut ctx: EngineContext, plugin: &mut dyn GamePlugin) -> Result<Self, String> {
-        plugin.register_types(&mut ctx.types);
+        ctx.register_game(plugin);
         let mut edit_runtime = EngineRuntime::new(&ctx)?;
         plugin.setup_world(&mut edit_runtime.world, &mut edit_runtime.voxels);
         let selected = edit_runtime
@@ -88,6 +133,8 @@ impl EditorState {
             eject_camera: false,
             selected,
             last_status: "Ready".into(),
+            project_dir: PathBuf::from("."),
+            last_asset_poll: Instant::now(),
             offscreen_viewport: None,
             viewport_gen: 1,
             ui_mouse_pos: Vec2::ZERO,
@@ -101,7 +148,55 @@ impl EditorState {
             key_escape: false,
             orbiting: false,
             last_orbit_pos: Vec2::ZERO,
+            tool: Tool::default(),
+            stroke: None,
+            last_stroke_id: 0,
+            shift: false,
+            command: false,
+            menu: None,
+            models: Vec::new(),
+            scene_rect: Rect::default(),
+            viewport_rect: Rect::default(),
+            scene_scroll: 0.0,
+            inspector_rect: Rect::default(),
+            inspector_scroll: 0.0,
+            revealed: None,
+            play_bus: CommandBus::new(),
+            edit_selection: None,
+            scene: MAIN_SCENE.into(),
+            library: Library::default(),
+            dirty: false,
+            scene_menu: false,
+            discard: false,
+            seen_transitions: 0,
+            prefabs: Vec::new(),
+            controls: Overrides::default(),
+            show_ui: true,
+            ui_drag: None,
+            recording: false,
         })
+    }
+
+    /// Opens a project folder: its assets, and its saved scene if there is one.
+    /// A scene that cannot be read is an error, so saving can never overwrite it by accident.
+    pub fn open(
+        ctx: EngineContext,
+        plugin: &mut dyn GamePlugin,
+        project_dir: &Path,
+    ) -> Result<Self, String> {
+        let mut state = Self::new(ctx, plugin)?;
+        state.project_dir = project_dir.to_path_buf();
+        state.ctx.slots = Some(SlotStore::new(project_dir.join("saves")));
+        state.ctx.game.version = "editor".into();
+        state
+            .ctx
+            .set_asset_source(Box::new(FilesystemSource::new(project_dir.join(ASSET_DIR))));
+        let scene = state.scene_path();
+        if scene.is_file() {
+            state.load_scene(&scene)?;
+        }
+        state.edit_runtime.sync_derived(&mut state.ctx);
+        Ok(state)
     }
 
     pub fn active_runtime(&self) -> &EngineRuntime {
@@ -110,10 +205,28 @@ impl EditorState {
 
     /// Starts Play-in-Editor by cloning the authored `World` + `VoxelWorld` into an isolated runtime.
     pub fn enter_play(&mut self, _plugin: &mut dyn GamePlugin) -> Result<(), String> {
+        self.offer_scenes()?;
         let snap = capture_scene_snapshot(&self.edit_runtime.world, &self.ctx.types);
-        let mut play = EngineRuntime::new(&self.ctx)?;
-        restore_snapshot(&snap, &mut play.world, &self.ctx.types).map_err(|e| e.to_string())?;
-        play.voxels = self.edit_runtime.voxels.clone();
+        let mut play =
+            EngineRuntime::from_scene(&mut self.ctx, &snap, self.edit_runtime.voxels.clone())?;
+        play.scene = self.scene.clone();
+        play.choose_language(&mut self.ctx, "");
+        self.seen_transitions = 0;
+        // Play gets fresh entity handles in the same order, so carry the selection over by row.
+        self.edit_selection = self.selected;
+        let row = self
+            .edit_runtime
+            .world
+            .entities()
+            .iter()
+            .position(|&e| Some(e) == self.selected);
+        let selected = row.and_then(|i| play.world.entities().get(i).copied());
+        self.select(selected);
+        self.play_bus.clear();
+        self.stroke = None;
+        play.input.set_overrides(self.controls.clone());
+        play.input.viewport_size = Vec2::new(self.viewport_rect.w, self.viewport_rect.h);
+        play.input.on_pointer(self.pointer_in_viewport());
         self.play_runtime = Some(play);
         self.mode = EditorMode::Play;
         self.eject_camera = false;
@@ -123,54 +236,108 @@ impl EditorState {
 
     /// Drops the isolated Play runtime — authored `edit_runtime` is untouched down to the last bit!
     pub fn stop_play(&mut self) {
-        self.play_runtime = None;
+        let kept = self.stop_recording();
+        if let Some(play) = self.play_runtime.take() {
+            self.controls = play.input.overrides().clone();
+            let world = &self.edit_runtime.world;
+            self.select(self.edit_selection.filter(|&e| world.is_alive(e)));
+            self.ctx.scenes.clear();
+        }
         self.mode = EditorMode::Edit;
         self.eject_camera = false;
-        self.last_status = "Stopped — Edit world restored".into();
+        self.last_status = kept.unwrap_or("Stopped — Edit world restored".into());
     }
 
-    pub fn step_once(&mut self, plugin: &mut dyn GamePlugin) {
-        if let Some(play) = self.play_runtime.as_mut() {
-            play.step(plugin, play.clock.fixed_dt);
-            self.last_status = format!("Tick {}", play.clock.ticks);
+    /// Loads terrain around the middle of the edited view, or around the viewer of a running game.
+    /// Terrain that is waited for does not depend on how fast the machine is.
+    pub(crate) fn stream_terrain(&mut self, wait: bool) {
+        self.edit_runtime.viewer = Some(self.camera.target);
+        let runtime = self.play_runtime.as_mut();
+        let runtime = runtime.unwrap_or(&mut self.edit_runtime);
+        if wait {
+            runtime.finish_streaming(&self.ctx);
+        } else if self.mode != EditorMode::Play {
+            // A running game does it in every step.
+            runtime.stream(&self.ctx, false);
         }
     }
 
+    pub fn step_once(&mut self, plugin: &mut dyn GamePlugin) {
+        self.stream_terrain(true);
+        if let Some(play) = self.play_runtime.as_mut() {
+            play.step(&mut self.ctx, plugin, play.clock.fixed_dt);
+            play.input.end_step();
+            self.last_status = format!("Tick {}", play.clock.ticks);
+        }
+        self.follow_scene();
+    }
+
     pub fn save_scene(&mut self, path: &Path) -> Result<(), String> {
-        let snap = capture_scene_snapshot(&self.edit_runtime.world, &self.ctx.types);
-        let text = snapshot_to_json(&snap);
-        std::fs::write(path, text).map_err(|e| e.to_string())?;
+        let linked = self.links()?;
+        let EngineRuntime { world, voxels, .. } = &self.edit_runtime;
+        let text = SceneDocument::capture(world, voxels, &self.ctx.types).save_linked(linked)?;
+        // Game code can put anything into a world, so make sure that it opens again.
+        let (ctx, mut library) = (&self.ctx, self.library.clone());
+        let again = SceneDocument::open(&text, &mut library, &ctx.types, &|k| ctx.read_text(k))?;
+        restore_snapshot(&again.entities, &mut World::new(), &ctx.types)
+            .map_err(|e| format!("the scene could not be opened again: {e}"))?;
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        }
+        replace_file(path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.dirty &= path != self.scene_path();
         self.last_status = format!("Saved {}", path.display());
         Ok(())
     }
 
+    /// Loads a file into the edited scene.
     pub fn load_scene(&mut self, path: &Path) -> Result<(), String> {
-        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let snap = snapshot_from_json(&text).map_err(|e| e.to_string())?;
-        let mut fresh = EngineRuntime::new(&self.ctx)?;
-        fresh.voxels = self.edit_runtime.voxels.clone();
-        restore_snapshot(&snap, &mut fresh.world, &self.ctx.types).map_err(|e| e.to_string())?;
-        self.edit_runtime = fresh;
-        self.bus.clear();
-        self.selected = self.edit_runtime.world.entities().into_iter().next();
-        self.last_status = format!("Loaded {}", path.display());
+        let fail = |e: String| format!("{}: {e}", path.display());
+        let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
+        let (ctx, mut library) = (&self.ctx, Library::default());
+        let scene = SceneDocument::open(&text, &mut library, &ctx.types, &|k| ctx.read_text(k));
+        let scene = scene.map_err(fail)?;
+        let note = if scene.voxels.is_none() {
+            " (old format: terrain kept, save to upgrade)"
+        } else {
+            ""
+        };
+        let voxels = scene
+            .voxels
+            .unwrap_or_else(|| self.edit_runtime.voxels.clone());
+        let runtime =
+            EngineRuntime::from_scene(&mut self.ctx, &scene.entities, voxels).map_err(fail)?;
+        self.show(runtime, library);
+        self.dirty = path != self.scene_path();
+        self.last_status = format!("Loaded {}{note}", path.display());
         Ok(())
     }
 
+    /// Writes a self-contained game archive and returns its number of entries.
     pub fn export_pak(&mut self, path: &Path) -> Result<usize, String> {
-        let snap = capture_scene_snapshot(&self.edit_runtime.world, &self.ctx.types);
-        let scene_json = snapshot_to_json(&snap);
-        let manifest = format!(
-            "{{\"format\":\"V2PK\",\"version\":1,\"entities\":{},\"chunks\":{}}}",
-            snap.entities.len(),
-            self.edit_runtime.voxels.chunk_count()
-        );
-        let mut writer = PakWriter::new();
-        writer.add_bytes("scene.v2.json", scene_json.into_bytes());
-        writer.add_bytes("manifest.json", manifest.into_bytes());
-        writer.write_to_file(path)?;
+        let writer = build_pak(&self.ctx, self.scenes_to_pack()?)?;
+        writer
+            .write_to_file(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         self.last_status = format!("Packed {}", path.display());
-        Ok(2)
+        Ok(writer.len())
+    }
+
+    /// File of the scene that is edited.
+    pub fn scene_path(&self) -> PathBuf {
+        let file = self.scene_file(&self.scene);
+        file.unwrap_or_else(|_| self.project_dir.join(SCENE_FILE))
+    }
+
+    pub fn pak_path(&self) -> PathBuf {
+        self.project_dir.join(PAK_FILE)
+    }
+
+    /// Shows a failed UI action in the status bar instead of dropping the error.
+    pub(crate) fn report<T>(&mut self, result: Result<T, String>) {
+        if let Err(e) = result {
+            self.last_status = format!("ERROR: {e}");
+        }
     }
 
     fn ensure_viewport_tex(&mut self, width: u32, height: u32, format: wgpu::TextureFormat) {
@@ -206,6 +373,54 @@ impl EditorState {
         }
     }
 
+    pub(crate) fn pointer_in_viewport(&self) -> Vec2 {
+        self.ui_mouse_pos - Vec2::new(self.viewport_rect.x, self.viewport_rect.y)
+    }
+
+    fn pointer_ray(&self, viewport: Rect) -> Ray {
+        let size = Vec2::new(viewport.w, viewport.h);
+        self.camera.screen_ray(self.pointer_in_viewport(), size)
+    }
+
+    /// What is wrong with the input actions of the scene or of the running game.
+    pub fn input_problem(&self) -> Option<String> {
+        match &self.play_runtime {
+            Some(play) => play.input.problem(),
+            None => check_actions(&self.edit_runtime.world).err(),
+        }
+    }
+
+    /// Renders one editor frame off screen and returns its RGBA8 pixels.
+    pub fn capture(
+        &mut self,
+        plugin: &mut dyn GamePlugin,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, String> {
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let target = self
+            .ctx
+            .gpu
+            .device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("editor_capture"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        self.render_editor_frame(&view, width, height, format, plugin);
+        read_texture_rgba(&self.ctx.gpu, &target, width, height)
+    }
+
     pub fn render_editor_frame(
         &mut self,
         target_view: &wgpu::TextureView,
@@ -214,6 +429,8 @@ impl EditorState {
         format: wgpu::TextureFormat,
         plugin: &mut dyn GamePlugin,
     ) {
+        self.follow_scene();
+        self.stream_terrain(false);
         let fw = width as f32;
         let fh = height as f32;
         let top_h = 40.0;
@@ -227,24 +444,25 @@ impl EditorState {
             (fh - top_h - bot_h).max(64.0),
         );
 
+        self.viewport_rect = vp_rect;
+        if let Some(play) = self.play_runtime.as_mut() {
+            play.input.viewport_size = Vec2::new(vp_rect.w, vp_rect.h);
+        }
+
         self.ensure_viewport_tex(vp_rect.w as u32, vp_rect.h as u32, format);
         let (_, vp_view, vp_w, vp_h, _) = self.offscreen_viewport.as_ref().unwrap();
 
-        // Compute selection highlight AABB in Edit mode.
-        let sel_aabb = if self.mode == EditorMode::Edit {
-            self.selected.and_then(|e| {
-                let tr = self.edit_runtime.world.get::<TransformComponent>(e)?;
-                let half = self
-                    .edit_runtime
-                    .world
-                    .get::<BoxCollider>(e)
-                    .map(|c| c.half_extents * tr.scale)
-                    .unwrap_or(Vec3::splat(0.6) * tr.scale);
-                Some(Aabb::from_center_half(tr.position.as_vec3(), half))
-            })
+        let outlines = if self.mode == EditorMode::Edit {
+            let pointer = vp_rect.contains(self.ui_mouse_pos);
+            self.outlines(pointer.then(|| self.pointer_ray(vp_rect)))
         } else {
-            None
+            Vec::new()
         };
+
+        if self.last_asset_poll.elapsed().as_millis() >= 500 {
+            self.ctx.poll_assets();
+            self.last_asset_poll = Instant::now();
+        }
 
         // Render the exact same EngineRuntime into the offscreen viewport texture!
         let cam_override = match self.mode {
@@ -254,19 +472,28 @@ impl EditorState {
             }
             EditorMode::Play | EditorMode::Paused => None,
         };
-        let stats = if let Some(play) = self.play_runtime.as_mut() {
-            play.render_to_target(&self.ctx, vp_view, *vp_w, *vp_h, format, cam_override, None)
-        } else {
-            self.edit_runtime.render_to_target(
-                &self.ctx,
-                vp_view,
-                *vp_w,
-                *vp_h,
-                format,
-                cam_override,
-                sel_aabb,
-            )
+        let (is_play, runtime) = match self.play_runtime.as_mut() {
+            Some(play) => (true, play),
+            None => (false, &mut self.edit_runtime),
         };
+        runtime.renderer.options.templates = self.mode == EditorMode::Edit;
+        let stats = runtime.render_to_target(
+            &mut self.ctx,
+            vp_view,
+            *vp_w,
+            *vp_h,
+            format,
+            cam_override,
+            &outlines,
+        );
+        if is_play || self.show_ui {
+            let (w, h) = (*vp_w, *vp_h);
+            let game = is_play.then_some(&mut *plugin as &mut dyn GamePlugin);
+            let list = runtime.draw_ui(&mut self.ctx, game, w, h);
+            runtime
+                .renderer
+                .render_ui(&self.ctx.gpu, vp_view, w, h, format, &list, None, None);
+        }
 
         // Build immediate-mode editor chrome around the viewport.
         let mut ui = UiContext::new(UiInput {
@@ -294,6 +521,11 @@ impl EditorState {
         );
 
         let mid = fw * 0.5;
+        let record_clicked = ui.button_at(
+            Rect::new(mid - 224.0, 7.0, 68.0, 26.0),
+            "Record",
+            Color::hex(if self.recording { 0xB62324 } else { 0x212832 }),
+        );
         let play_label = if self.mode == EditorMode::Edit {
             "Play (F6)"
         } else {
@@ -332,6 +564,11 @@ impl EditorState {
             },
             Color::hex(0x212832),
         );
+        let scene_clicked = ui.button_at(
+            Rect::new(fw - 444.0, 7.0, 60.0, 26.0),
+            "Scene",
+            Color::hex(0x212832),
+        );
         let undo_clicked = ui.button_at(
             Rect::new(fw - 378.0, 7.0, 60.0, 26.0),
             "Undo",
@@ -358,86 +595,137 @@ impl EditorState {
             Color::hex(0x1F6FEB),
         );
 
-        // Left Hierarchy panel
-        ui.begin_panel(Rect::new(0.0, top_h, left_w, fh - top_h - bot_h), "Scene");
-        let entities = self.active_runtime().world.entities();
-        let mut clicked_ent = None;
-        for e in entities {
-            let label = self
-                .active_runtime()
-                .world
-                .get::<Name>(e)
-                .map(|n| n.value.clone())
-                .unwrap_or_else(|| format!("Entity #{}", e.index));
-            if ui.selectable_row(&label, self.selected == Some(e)) {
-                clicked_ent = Some(e);
-            }
-        }
-        ui.end_panel();
+        self.draw_left_column(&mut ui, Rect::new(0.0, top_h, left_w, fh - top_h - bot_h));
 
         // Center 3D Viewport
         ui.viewport_slot(vp_rect);
-        let vp_hovered = ui.viewport_hovered;
+        let mut vp_hovered = ui.viewport_hovered;
+        self.draw_joint(&mut ui, vp_rect);
+        vp_hovered &= !self.draw_ui_marks(&mut ui, vp_rect);
+        self.draw_tool_hint(&mut ui, vp_rect);
+        if let Some(play) = &self.play_runtime {
+            play.input.draw_panel(&mut ui.draw, vp_rect);
+        }
+        if scene_clicked {
+            self.scene_menu = !self.scene_menu;
+            self.discard = false;
+        }
+        if self.scene_menu {
+            // Inside the viewport, because the inspector is drawn later.
+            let area = self.draw_scene_menu(
+                &mut ui,
+                plugin,
+                (fw - right_w - 2.0, top_h + 2.0),
+                scene_clicked,
+            );
+            vp_hovered &= !area.contains(self.ui_mouse_pos);
+        }
 
         // Right auto-generated Reflect Inspector
-        ui.begin_panel(
-            Rect::new(fw - right_w, top_h, right_w, fh - top_h - bot_h),
-            "Inspector",
-        );
+        let panel = Rect::new(fw - right_w, top_h, right_w, fh - top_h - bot_h);
+        self.inspector_rect = panel;
+        ui.begin_panel(panel, "Inspector");
+        let top = ui.cursor_y();
+        ui.space(-self.inspector_scroll);
+        // Rows scrolled out of sight must not react to the pointer.
+        let pointer = ui.input.mouse_pos;
+        if pointer.y < top || pointer.y > panel.y + panel.h {
+            ui.input.mouse_pos = Vec2::new(-1.0, -1.0);
+        }
         if let Some(sel) = self.selected {
+            self.text_state.changed = match self.mode {
+                EditorMode::Edit => self.own_changes(sel),
+                _ => Vec::new(),
+            };
+            let (text, types) = (&mut self.text_state, &self.ctx.types);
             if let Some(play) = self.play_runtime.as_mut() {
-                draw_entity_inspector(
-                    &mut ui,
-                    &mut self.text_state,
-                    &mut play.world,
-                    &self.ctx.types,
-                    &mut self.bus,
-                    sel,
-                );
+                for cmd in draw_entity_inspector(&mut ui, text, &play.world, types, sel) {
+                    if let Some(recorder) = &mut play.recorder {
+                        recorder.stop("the inspector changed the game");
+                    }
+                    let _ = self.play_bus.apply(&mut play.world, types, cmd);
+                }
+                self.draw_animation(&mut ui, sel);
             } else {
-                draw_entity_inspector(
-                    &mut ui,
-                    &mut self.text_state,
-                    &mut self.edit_runtime.world,
-                    &self.ctx.types,
-                    &mut self.bus,
-                    sel,
-                );
+                let world = &self.edit_runtime.world;
+                for cmd in draw_entity_inspector(&mut ui, text, world, types, sel) {
+                    let result = self.apply(cmd);
+                    self.report(result);
+                }
+                self.draw_animation(&mut ui, sel);
+                self.draw_prefab_buttons(&mut ui, sel);
             }
         } else {
             ui.label("Click an entity to inspect", Color::hex(0x8B949E));
         }
+        ui.input.mouse_pos = pointer;
+        let hidden = ui.cursor_y() + self.inspector_scroll - (panel.y + panel.h - 8.0);
+        self.inspector_scroll = self.inspector_scroll.min(hidden.max(0.0));
         ui.end_panel();
 
         // Bottom Status & Frame Perf Bar
         let by = fh - bot_h;
         ui.draw.rect(0.0, by, fw, bot_h, Color::hex(0x12161D));
         ui.draw.rect(0.0, by, fw, 1.0, Color::hex(0x2E3846));
+        // The end of a long line is cut off, so what matters most comes first.
+        let mut x = 10.0;
+        let asset_error = self.ctx.asset_error().map(str::to_string);
+        for e in asset_error.into_iter().chain(self.input_problem()) {
+            ui.draw.text(x, by + 7.0, &e, 1.15, Color::hex(0xFF7B72));
+            x += UiDrawList::text_width(&e, 1.15) + 20.0;
+        }
+        let missing = self.play_runtime.as_ref();
+        let missing = missing.map_or(0, |play| play.audio.missing_frames());
+        if missing > 0 {
+            let note = format!("sound: {missing} frames too late");
+            ui.draw.text(x, by + 7.0, &note, 1.15, Color::hex(0xD29922));
+            x += UiDrawList::text_width(&note, 1.15) + 20.0;
+        }
+        if let Some(e) = self.play_runtime.as_ref().and_then(|p| p.problem()) {
+            ui.draw.text(x, by + 7.0, e, 1.15, Color::hex(0xFF7B72));
+            x += UiDrawList::text_width(e, 1.15) + 20.0;
+        }
         let status = format!(
-            "{:?} | {:.2} ms | chunks {} | quads {} | draws {} | undo {} | {}",
+            "{:?} | {}{} | {} | {:.2} ms | chunks {} | quads {} | draws {} | triangles {} | culled {} | lights {}{} | decals {} | undo {}",
             self.mode,
+            self.shown_scene(),
+            if self.dirty { "*" } else { "" },
+            self.last_status,
             stats.cpu_render_ms,
             stats.voxel_chunks,
             stats.voxel_quads,
             stats.mesh_draws,
-            self.bus.undo_len(),
-            self.last_status
+            stats.triangles,
+            stats.culled,
+            stats.lights,
+            match stats.lights_dropped {
+                0 => String::new(),
+                more => format!(" and {more} too many"),
+            },
+            stats.decals,
+            self.bus.undo_len()
         );
         ui.draw
-            .text(10.0, by + 7.0, &status, 1.15, Color::hex(0x9FB1C6));
+            .text(x, by + 7.0, &status, 1.15, Color::hex(0x9FB1C6));
 
         let draw_list = ui.finish();
 
         // Handle UI actions after finishing the draw list borrow.
-        if let Some(e) = clicked_ent {
-            self.selected = Some(e);
-        }
         if toggle_play {
             if self.mode == EditorMode::Edit {
-                let _ = self.enter_play(plugin);
+                let result = self.enter_play(plugin);
+                self.report(result);
             } else {
                 self.stop_play();
             }
+        }
+        if record_clicked && self.recording {
+            if let Some(done) = self.stop_recording() {
+                self.last_status = done;
+            }
+        } else if record_clicked {
+            let result = self.start_recording(plugin);
+            self.report(result);
         }
         if pause_clicked && self.mode != EditorMode::Edit {
             self.mode = if self.mode == EditorMode::Play {
@@ -452,35 +740,50 @@ impl EditorState {
         if eject_clicked && self.mode != EditorMode::Edit {
             self.eject_camera = !self.eject_camera;
         }
-        if undo_clicked {
-            let _ = self.bus.undo(&mut self.edit_runtime.world, &self.ctx.types);
+        if undo_clicked && self.mode == EditorMode::Edit {
+            let result = self.undo();
+            self.report(result);
         }
-        if redo_clicked {
-            let _ = self.bus.redo(&mut self.edit_runtime.world, &self.ctx.types);
+        if redo_clicked && self.mode == EditorMode::Edit {
+            let result = self.redo();
+            self.report(result);
         }
         if save_clicked {
-            let _ = self.save_scene(Path::new("scene.v2.json"));
+            let result = self.save_scene(&self.scene_path());
+            self.report(result);
         }
         if load_clicked && self.mode == EditorMode::Edit {
-            let _ = self.load_scene(Path::new("scene.v2.json"));
+            let result = self.load_scene(&self.scene_path());
+            self.report(result);
         }
         if pack_clicked {
-            let _ = self.export_pak(Path::new("game.v2.pak"));
+            let result = self.export_pak(&self.pak_path());
+            self.report(result);
         }
 
-        // Viewport click-to-pick in Edit mode.
-        if self.mode == EditorMode::Edit && vp_hovered && self.ui_mouse_pressed {
-            let local = self.ui_mouse_pos - Vec2::new(vp_rect.x, vp_rect.y);
-            let ray = self
-                .camera
-                .screen_ray(local, Vec2::new(vp_rect.w, vp_rect.h));
-            if let Some(PickHit::Entity { entity, .. }) = pick_entity_or_voxel(
-                &self.edit_runtime.world,
-                &self.edit_runtime.voxels,
-                ray,
-                120.0,
-            ) {
-                self.selected = Some(entity);
+        if self.mode == EditorMode::Edit {
+            let pressed = vp_hovered && self.ui_mouse_pressed;
+            let ray = self.pointer_ray(vp_rect);
+            if let Tool::Join(kind) = self.tool {
+                if pressed {
+                    let result = self.join_under(ray, kind);
+                    self.report(result);
+                }
+            } else if self.tool == Tool::Attach {
+                if pressed {
+                    let result = self.attach_under(ray);
+                    self.report(result);
+                }
+            } else if self.tool != Tool::Select || self.stroke.is_some() {
+                let result = self.update_brush(ray, pressed, self.ui_mouse_down);
+                self.report(result);
+            } else {
+                let used = self.edits_ui().then(|| self.drag_ui(pressed));
+                let used = used.unwrap_or(Ok(false));
+                if pressed && used == Ok(false) {
+                    self.select_under(ray);
+                }
+                self.report(used);
             }
         }
 
@@ -510,51 +813,47 @@ impl EditorState {
 /// Renders the entire Editor UI + live 3D PBR/Voxel Viewport headlessly to a PNG.
 pub fn run_editor_screenshot<G: GamePlugin>(
     mut plugin: G,
+    project_dir: &Path,
     width: u32,
     height: u32,
     out_path: impl AsRef<Path>,
 ) -> Result<(), String> {
     let ctx = EngineContext::new_headless()?;
-    let mut state = EditorState::new(ctx, &mut plugin)?;
-    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    let target = state
-        .ctx
-        .gpu
-        .device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: Some("editor_screenshot_target"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    state.render_editor_frame(&view, width, height, format, &mut plugin);
-    let rgba = read_texture_rgba(&state.ctx.gpu, &target, width, height)?;
+    let mut state = EditorState::open(ctx, &mut plugin, project_dir)?;
+    let rgba = state.capture(&mut plugin, width, height)?;
     write_png_rgba(out_path, width, height, &rgba)
 }
 
-/// Entrypoint for editor binaries supporting native window, `--mcp`, and `--screenshot <path>`.
+/// Entrypoint for editor binaries: `[--project DIR] [--mcp | --screenshot FILE]`.
+/// The project folder defaults to the current directory.
 pub fn run_editor<G: GamePlugin + 'static>(mut plugin: G) -> Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("--mcp") {
-        return run_mcp_stdio(plugin);
+    let mut project_dir = PathBuf::from(".");
+    let mut mcp = false;
+    let mut screenshot = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--project" => project_dir = PathBuf::from(value()?),
+            "--screenshot" => screenshot = Some(value()?),
+            "--mcp" => mcp = true,
+            _ => return Err(format!("unknown argument `{arg}`")),
+        }
     }
-    if args.first().map(String::as_str) == Some("--screenshot") {
-        let out = args.get(1).map(String::as_str).unwrap_or("editor.png");
-        return run_editor_screenshot(plugin, 1280, 720, out);
+    if !project_dir.is_dir() {
+        return Err(format!("no project folder `{}`", project_dir.display()));
+    }
+    if mcp {
+        return run_mcp_stdio(plugin, &project_dir);
+    }
+    if let Some(out) = screenshot {
+        return run_editor_screenshot(plugin, &project_dir, 1280, 720, out);
     }
 
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     let mut app = EditorWindowApp {
         plugin: &mut plugin,
+        project_dir,
         window: None,
         surface: None,
         config: None,
@@ -571,6 +870,7 @@ pub fn run_editor<G: GamePlugin + 'static>(mut plugin: G) -> Result<(), String> 
 
 struct EditorWindowApp<'a> {
     plugin: &'a mut dyn GamePlugin,
+    project_dir: PathBuf,
     window: Option<Arc<Window>>,
     surface: Option<wgpu::Surface<'static>>,
     config: Option<wgpu::SurfaceConfiguration>,
@@ -595,17 +895,8 @@ impl ApplicationHandler for EditorWindowApp<'_> {
                 return;
             }
         };
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let surface = match instance.create_surface(window.clone()) {
-            Ok(s) => s,
-            Err(e) => {
-                self.error = Some(e.to_string());
-                event_loop.exit();
-                return;
-            }
-        };
-        let gpu = match GpuContext::new_with_surface(&surface) {
-            Ok(g) => g,
+        let (surface, gpu) = match GpuContext::for_window(window.clone()) {
+            Ok(pair) => pair,
             Err(e) => {
                 self.error = Some(e);
                 event_loop.exit();
@@ -633,8 +924,9 @@ impl ApplicationHandler for EditorWindowApp<'_> {
         };
         surface.configure(&gpu.device, &config);
 
-        let ctx = EngineContext::with_gpu(gpu);
-        let state = match EditorState::new(ctx, self.plugin) {
+        let mut ctx = EngineContext::with_gpu(gpu);
+        ctx.use_system_language();
+        let state = match EditorState::open(ctx, self.plugin, &self.project_dir) {
             Ok(s) => s,
             Err(e) => {
                 self.error = Some(e);
@@ -667,38 +959,19 @@ impl ApplicationHandler for EditorWindowApp<'_> {
                 surface.configure(&state.ctx.gpu.device, config);
             }
             WindowEvent::CursorMoved { position, .. } => {
-                let p = Vec2::new(position.x as f32, position.y as f32);
-                if state.orbiting {
-                    let delta = p - state.last_orbit_pos;
-                    state.camera.orbit(delta);
-                }
-                state.last_orbit_pos = p;
-                state.ui_mouse_pos = p;
-                if let Some(play) = state.play_runtime.as_mut() {
-                    play.input.mouse_delta += p - play.input.mouse_pos;
-                    play.input.mouse_pos = p;
-                }
+                state.pointer_moved(Vec2::new(position.x as f32, position.y as f32));
+            }
+            WindowEvent::ModifiersChanged(m) => {
+                let m = m.state();
+                state.modifiers(m.shift_key(), m.super_key() || m.control_key());
             }
             WindowEvent::MouseInput {
                 state: btn_state,
                 button,
                 ..
             } => {
-                let pressed = btn_state == ElementState::Pressed;
                 if let Some(b) = map_mouse_btn(button) {
-                    if b == MouseBtn::Left {
-                        state.ui_mouse_down = pressed;
-                        if pressed {
-                            state.ui_mouse_pressed = true;
-                        } else {
-                            state.ui_mouse_released = true;
-                        }
-                    } else if b == MouseBtn::Right {
-                        state.orbiting = pressed;
-                    }
-                    if let Some(play) = state.play_runtime.as_mut() {
-                        play.input.on_button(b, pressed);
-                    }
+                    state.pointer_button(b, btn_state == ElementState::Pressed);
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -706,64 +979,43 @@ impl ApplicationHandler for EditorWindowApp<'_> {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => (p.y / 32.0) as f32,
                 };
-                state.camera.zoom(s);
+                state.scroll(s);
+            }
+            WindowEvent::Focused(focused) => {
+                if let Some(play) = state.play_runtime.as_mut() {
+                    play.input.set_focused(focused);
+                }
             }
             WindowEvent::KeyboardInput { event: kev, .. } => {
                 if let PhysicalKey::Code(code) = kev.physical_key {
                     let pressed = kev.state == ElementState::Pressed;
-                    if pressed && state.text_state.focused_id.is_some() {
-                        match code {
-                            KeyCode::Backspace => state.key_backspace = true,
-                            KeyCode::Enter | KeyCode::NumpadEnter => state.key_enter = true,
-                            KeyCode::Escape => state.key_escape = true,
-                            _ => {
-                                if let Some(txt) = &kev.text {
-                                    for ch in txt.chars() {
-                                        if ch.is_ascii_graphic() || ch == ' ' {
-                                            state.typed_chars.push(ch);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else if let Some(k) = map_keycode(code) {
-                        if pressed && k == InputKey::F6 {
-                            if state.mode == EditorMode::Edit {
-                                let _ = state.enter_play(self.plugin);
-                            } else {
-                                state.stop_play();
-                            }
-                        } else if pressed && k == InputKey::F5 {
-                            let _ = state.save_scene(Path::new("scene.v2.json"));
-                        } else if pressed && code == KeyCode::KeyZ && state.mode == EditorMode::Edit
-                        {
-                            let _ = state
-                                .bus
-                                .undo(&mut state.edit_runtime.world, &state.ctx.types);
-                        } else if pressed && code == KeyCode::KeyY && state.mode == EditorMode::Edit
-                        {
-                            let _ = state
-                                .bus
-                                .redo(&mut state.edit_runtime.world, &state.ctx.types);
-                        }
-                        if let Some(play) = state.play_runtime.as_mut() {
-                            play.input.on_key(k, pressed);
-                        }
+                    // Only text and Undo go on while a key is held.
+                    let is_typed = state.text_state.focused_id.is_some();
+                    if kev.repeat && !is_typed && state.mode != EditorMode::Edit {
+                        return;
                     }
+                    state.key(code, pressed, kev.text.as_deref(), self.plugin);
                 }
             }
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
                 let dt = now.duration_since(self.last_frame).as_secs_f32();
                 self.last_frame = now;
+                if let Some(play) = state.play_runtime.as_mut() {
+                    // Only a window makes sounds; tools and tests start the game in silence.
+                    if !play.audio.is_live() {
+                        let result = play.audio.try_start_output();
+                        state.last_status = match result {
+                            Ok(()) => std::mem::take(&mut state.last_status),
+                            Err(e) => format!("No sound: {e}"),
+                        };
+                    }
+                    play.audio.set_paused(state.mode == EditorMode::Paused);
+                }
                 if state.mode == EditorMode::Play
                     && let Some(play) = state.play_runtime.as_mut()
                 {
-                    let steps = play.clock.accumulate(dt);
-                    for _ in 0..steps {
-                        play.step(self.plugin, play.clock.fixed_dt);
-                    }
-                    play.input.end_frame();
+                    play.advance(&mut state.ctx, self.plugin, dt);
                 }
 
                 let frame = match surface.get_current_texture() {

@@ -25,6 +25,36 @@ pub(crate) struct EntityAllocator {
 }
 
 impl EntityAllocator {
+    pub(crate) fn slots(&self) -> usize {
+        self.generations.len()
+    }
+
+    /// Generations of all slots and the free ones, the next one to be taken last.
+    pub(crate) fn parts(&self) -> (&[u32], &[u32]) {
+        (&self.generations, &self.free)
+    }
+
+    pub(crate) fn from_parts(generations: Vec<u32>, free: Vec<u32>) -> Option<Self> {
+        let mut alive = vec![true; generations.len()];
+        for &index in &free {
+            let slot = alive.get_mut(index as usize)?;
+            if !std::mem::take(slot) {
+                return None;
+            }
+        }
+        (!generations.contains(&0)).then_some(Self {
+            generations,
+            alive,
+            free,
+        })
+    }
+
+    /// Who lives in a slot.
+    pub(crate) fn living(&self, index: u32) -> Option<Entity> {
+        let generation = *self.generations.get(index as usize)?;
+        Some(Entity { index, generation }).filter(|&e| self.is_alive(e))
+    }
+
     pub(crate) fn spawn(&mut self) -> Entity {
         if let Some(index) = self.free.pop() {
             self.alive[index as usize] = true;
@@ -51,6 +81,18 @@ impl EntityAllocator {
         self.alive[i] = false;
         self.generations[i] = self.generations[i].wrapping_add(1).max(1);
         self.free.push(entity.index);
+        true
+    }
+
+    /// Brings a despawned handle back, so references to it become valid again.
+    pub(crate) fn revive(&mut self, entity: Entity) -> bool {
+        let i = entity.index as usize;
+        if i >= self.alive.len() || self.alive[i] {
+            return false;
+        }
+        self.free.retain(|&f| f != entity.index);
+        self.alive[i] = true;
+        self.generations[i] = entity.generation;
         true
     }
 

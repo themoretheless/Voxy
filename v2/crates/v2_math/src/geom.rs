@@ -205,3 +205,42 @@ impl Aabb {
         }
     }
 }
+
+/// What a camera or a light sees: six planes that look inwards.
+#[derive(Clone, Copy, Debug)]
+pub struct Frustum {
+    planes: [Vec4; 6],
+}
+
+impl Frustum {
+    /// Of a projection with depths from 0 to 1.
+    pub fn new(view_proj: &Mat4) -> Self {
+        let row = |r: usize| {
+            let [x, y, z, w] = view_proj.cols.map(|c| c[r]);
+            Vec4::new(x, y, z, w)
+        };
+        let (x, y, z, w) = (row(0), row(1), row(2), row(3));
+        let planes = [w + x, w - x, w + y, w - y, z, w - z];
+        Self {
+            planes: planes.map(|p| p * (1.0 / p.truncate().length().max(1e-20))),
+        }
+    }
+
+    /// Whether some of a box may be seen that `place` turns, stretches and moves. Now and then it
+    /// says so of one just outside of a corner, never the other way round.
+    pub fn sees(&self, place: &Mat4, bounds: Aabb) -> bool {
+        let center = place.transform_point(bounds.center());
+        let half = bounds.half_extents().to_array();
+        self.planes.iter().all(|plane| {
+            let axes = place.cols.iter().zip(half);
+            let along = axes.map(|(&[x, y, z, _], h)| plane.truncate().dot(Vec3::new(x, y, z)) * h);
+            let reach: f32 = along.map(f32::abs).sum();
+            plane.dot(center.extend(1.0)) >= -reach
+        })
+    }
+
+    pub fn sees_ball(&self, center: Vec3, radius: f32) -> bool {
+        let mut planes = self.planes.iter();
+        planes.all(|plane| plane.dot(center.extend(1.0)) >= -radius)
+    }
+}

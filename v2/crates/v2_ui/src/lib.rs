@@ -1,10 +1,13 @@
 //! Self-written immediate-mode UI with a persistent glyph atlas and
-//! automatic Reflect-driven entity Inspector backed by CommandBus.
+//! automatic Reflect-driven entity Inspector, and the user interface of games made of components.
 
 mod ctx;
 mod draw;
 mod font8x8;
+pub mod game;
 mod inspector;
+pub mod locale;
+pub mod text;
 
 pub use ctx::{Rect, UiContext, UiInput, UiTextState};
 pub use draw::{UiDrawBatch, UiDrawList, UiTexture, UiVertex};
@@ -14,7 +17,9 @@ pub use inspector::draw_entity_inspector;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use v2_ecs::{CommandBus, Name, TransformComponent, TypeRegistry, World, register_core_types};
+    use v2_ecs::{
+        CommandBus, Name, Reflect, TransformComponent, TypeRegistry, World, register_core_types,
+    };
     use v2_math::{Color, DVec3, Vec2};
 
     #[test]
@@ -54,7 +59,9 @@ mod tests {
         ));
 
         ui.begin_panel(Rect::new(900.0, 40.0, 360.0, 640.0), "Inspector");
-        draw_entity_inspector(&mut ui, &mut text_state, &mut world, &types, &mut bus, e);
+        for cmd in draw_entity_inspector(&mut ui, &mut text_state, &world, &types, e) {
+            bus.apply(&mut world, &types, cmd).unwrap();
+        }
         ui.end_panel();
 
         let list = ui.finish();
@@ -81,7 +88,9 @@ mod tests {
             ..UiInput::default()
         });
         ui.begin_panel(Rect::new(900.0, 40.0, 360.0, 640.0), "Inspector");
-        draw_entity_inspector(&mut ui, &mut text_state, &mut world, &types, &mut bus, e);
+        for cmd in draw_entity_inspector(&mut ui, &mut text_state, &world, &types, e) {
+            bus.apply(&mut world, &types, cmd).unwrap();
+        }
         ui.end_panel();
         assert!(text_state.focused_id.is_some());
 
@@ -94,7 +103,9 @@ mod tests {
         });
         text_state.buffer.clear();
         ui.begin_panel(Rect::new(900.0, 40.0, 360.0, 640.0), "Inspector");
-        draw_entity_inspector(&mut ui, &mut text_state, &mut world, &types, &mut bus, e);
+        for cmd in draw_entity_inspector(&mut ui, &mut text_state, &world, &types, e) {
+            bus.apply(&mut world, &types, cmd).unwrap();
+        }
         ui.end_panel();
         assert_eq!(world.get::<Name>(e).unwrap().value, "NewName");
         assert!(text_state.focused_id.is_none());
@@ -187,5 +198,55 @@ mod tests {
         );
         ui.end_panel();
         assert_eq!(ok, Some(10.0));
+    }
+
+    #[test]
+    fn a_large_whole_number_keeps_all_its_digits() {
+        #[derive(Reflect, Clone, Copy, Default)]
+        #[reflect(id = "test.bits", category = "Test")]
+        struct Bits {
+            bits: u32,
+        }
+        let mut types = TypeRegistry::new();
+        types.register::<Bits>();
+        let mut world = World::new();
+        let e = world.spawn();
+        world.insert(e, Bits { bits: u32::MAX });
+        let (mut bus, mut text_state) = (CommandBus::new(), UiTextState::default());
+        let mut frame = |world: &mut World, text_state: &mut UiTextState, input: UiInput| {
+            let screen_size = Vec2::new(1280.0, 720.0);
+            let mut ui = UiContext::new(UiInput {
+                screen_size,
+                ..input
+            });
+            ui.begin_panel(Rect::new(900.0, 40.0, 360.0, 640.0), "Inspector");
+            for cmd in draw_entity_inspector(&mut ui, text_state, world, &types, e) {
+                bus.apply(world, &types, cmd).unwrap();
+            }
+        };
+        // Any click on the value starts with what is there.
+        for y in 60..300 {
+            let input = UiInput {
+                mouse_pos: Vec2::new(1150.0, y as f32),
+                mouse_pressed: true,
+                ..UiInput::default()
+            };
+            frame(&mut world, &mut text_state, input);
+            if text_state.focused_id.is_some() {
+                break;
+            }
+        }
+        assert_eq!(text_state.buffer, "4294967295");
+        for (text, bits) in [("4294967293", 4294967293), ("many", 4294967293), ("6", 6)] {
+            let id = text_state.focused_id;
+            text_state.buffer = text.into();
+            let input = UiInput {
+                key_enter: true,
+                ..UiInput::default()
+            };
+            frame(&mut world, &mut text_state, input);
+            assert_eq!(world.get::<Bits>(e).unwrap().bits, bits);
+            text_state.focused_id = id;
+        }
     }
 }

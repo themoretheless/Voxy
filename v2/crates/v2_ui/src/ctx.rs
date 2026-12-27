@@ -23,6 +23,12 @@ impl Rect {
 pub struct UiTextState {
     pub focused_id: Option<u64>,
     pub buffer: String,
+    /// The inspector shows the list of components that can be added.
+    pub adding_component: bool,
+    /// Values that get a mark in the inspector: component and field, or no field for all of it.
+    pub changed: Vec<(String, Option<String>)>,
+    /// The one of `changed` whose mark was clicked.
+    pub revert: Option<(String, Option<String>)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -138,6 +144,48 @@ impl UiContext {
         self.cursor_y += 26.0;
     }
 
+    /// Section title with a cross at the right; true when the cross was clicked.
+    pub fn removable_header(&mut self, title: &str) -> bool {
+        let cross = Rect::new(
+            self.cursor_x + self.content_w - 20.0,
+            self.cursor_y + 2.0,
+            18.0,
+            18.0,
+        );
+        self.section_header(title);
+        self.button_at(cross, "x", Color::hex(0x222C3A))
+    }
+
+    /// Row that steps through `options`.
+    pub fn choice_row<'a>(
+        &mut self,
+        label: &str,
+        value: &str,
+        options: &[&'a str],
+    ) -> Option<&'a str> {
+        let y = self.cursor_y;
+        let label_w = (self.content_w * 0.46).clamp(80.0, 148.0);
+        self.kv_row(label, "");
+        let (x, w) = (self.cursor_x + label_w, self.content_w - label_w);
+        let color = Color::hex(0x212832);
+        let back = self.button_at(Rect::new(x, y, 20.0, 18.0), "<", color);
+        let next = self.button_at(Rect::new(x + w - 20.0, y, 20.0, 18.0), ">", color);
+        let middle = self.button_at(Rect::new(x + 22.0, y, w - 44.0, 18.0), value, color);
+        self.cursor_y += 2.0;
+        let n = options.len();
+        let at = options.iter().position(|o| *o == value)?;
+        match (back, next || middle) {
+            (true, _) => Some(options[(at + n - 1) % n]),
+            (_, true) => Some(options[(at + 1) % n]),
+            _ => None,
+        }
+    }
+
+    /// Where the next row goes, to measure how much a panel holds.
+    pub fn cursor_y(&self) -> f32 {
+        self.cursor_y
+    }
+
     pub fn button_at(&mut self, rect: Rect, label: &str, bg: Color) -> bool {
         let hovered = rect.contains(self.input.mouse_pos);
         if hovered {
@@ -170,6 +218,11 @@ impl UiContext {
     }
 
     pub fn selectable_row(&mut self, label: &str, selected: bool) -> bool {
+        self.tinted_row(label, selected, Color::hex(0xC9D1D9))
+    }
+
+    /// A row whose text has a colour of its own until it is selected.
+    pub fn tinted_row(&mut self, label: &str, selected: bool, color: Color) -> bool {
         let r = Rect::new(
             self.cursor_x - 2.0,
             self.cursor_y,
@@ -189,10 +242,20 @@ impl UiContext {
         let fg = if selected {
             Color::hex(0xFFFFFF)
         } else {
-            Color::hex(0xC9D1D9)
+            color
         };
         self.draw.text(r.x + 8.0, r.y + 6.0, label, 1.25, fg);
         self.cursor_y += 23.0;
+        hovered && self.input.mouse_pressed
+    }
+
+    /// Bar to the left of everything drawn since `top`. Returns whether it was clicked.
+    pub fn change_mark(&mut self, top: f32) -> bool {
+        let r = Rect::new(self.cursor_x - 9.0, top, 6.0, self.cursor_y - top - 2.0);
+        let hovered = r.contains(self.input.mouse_pos);
+        self.any_widget_hovered |= hovered;
+        let color = if hovered { 0xF6C453 } else { 0x58A6FF };
+        self.draw.rect(r.x, r.y, r.w, r.h, Color::hex(color));
         hovered && self.input.mouse_pressed
     }
 
@@ -238,11 +301,7 @@ impl UiContext {
     ) -> Option<f32> {
         let y = self.cursor_y;
         let label_w = (self.content_w * 0.46).clamp(80.0, 148.0);
-        let short = if label.len() > 14 {
-            &label[..14]
-        } else {
-            label
-        };
+        let short = &short_label(label);
         self.draw
             .text(self.cursor_x, y + 5.0, short, 1.15, Color::hex(0xA6B2C2));
 
@@ -321,7 +380,7 @@ impl UiContext {
             text_state.buffer.pop();
         }
         for &ch in &self.input.typed_chars {
-            if ch.is_ascii_graphic() || ch == ' ' {
+            if !ch.is_control() {
                 text_state.buffer.push(ch);
             }
         }
@@ -344,11 +403,7 @@ impl UiContext {
     ) -> Option<String> {
         let y = self.cursor_y;
         let label_w = (self.content_w * 0.46).clamp(80.0, 148.0);
-        let short = if label.len() > 14 {
-            &label[..14]
-        } else {
-            label
-        };
+        let short = &short_label(label);
         self.draw
             .text(self.cursor_x, y + 5.0, short, 1.15, Color::hex(0xA6B2C2));
 
@@ -400,11 +455,8 @@ impl UiContext {
             current.to_string()
         };
         let max_chars = ((val_rect.w - 8.0) / 9.2).max(3.0) as usize;
-        let disp: String = if shown.len() > max_chars {
-            shown.chars().skip(shown.len() - max_chars).collect()
-        } else {
-            shown
-        };
+        let hidden = shown.chars().count().saturating_sub(max_chars);
+        let disp: String = shown.chars().skip(hidden).collect();
         self.draw.text(
             val_rect.x + 5.0,
             val_rect.y + 5.0,
@@ -435,11 +487,7 @@ impl UiContext {
     ) -> Option<f32> {
         let y = self.cursor_y;
         let label_w = (self.content_w * 0.46).clamp(80.0, 148.0);
-        let short = if label.len() > 14 {
-            &label[..14]
-        } else {
-            label
-        };
+        let short = &short_label(label);
         self.draw
             .text(self.cursor_x, y + 5.0, short, 1.15, Color::hex(0xA6B2C2));
 
@@ -539,22 +587,38 @@ impl UiContext {
         next
     }
 
+    /// Bar for a share from 0 to 1 that is pulled with the mouse.
+    pub fn slider_row(&mut self, label: &str, value: f32) -> Option<f32> {
+        let y = self.cursor_y;
+        let label_w = (self.content_w * 0.46).clamp(80.0, 148.0);
+        let text = format!("{} {value:.2}", short_label(label));
+        self.draw
+            .text(self.cursor_x, y + 5.0, &text, 1.15, Color::hex(0xA6B2C2));
+        let bar = Rect::new(
+            self.cursor_x + label_w,
+            y + 2.0,
+            (self.content_w - label_w).max(40.0),
+            15.0,
+        );
+        let filled = bar.w * value.clamp(0.0, 1.0);
+        self.draw
+            .rect(bar.x, bar.y, bar.w, bar.h, Color::hex(0x0D1117));
+        self.draw
+            .rect(bar.x, bar.y, filled, bar.h, Color::hex(0x3FB9B0));
+        self.cursor_y += 22.0;
+        let at = self.input.mouse_pos;
+        let is_pulled = self.input.mouse_down && bar.contains(at);
+        is_pulled.then(|| ((at.x - bar.x) / bar.w).clamp(0.0, 1.0))
+    }
+
     pub fn kv_row(&mut self, label: &str, value: &str) {
         let y = self.cursor_y;
         let label_w = (self.content_w * 0.46).clamp(80.0, 148.0);
-        let short = if label.len() > 14 {
-            &label[..14]
-        } else {
-            label
-        };
+        let short = &short_label(label);
         self.draw
             .text(self.cursor_x, y + 4.0, short, 1.15, Color::hex(0xA6B2C2));
         let max_chars = ((self.content_w - label_w) / 9.2).max(4.0) as usize;
-        let disp: String = if value.len() > max_chars {
-            value.chars().take(max_chars).collect()
-        } else {
-            value.to_string()
-        };
+        let disp: String = value.chars().take(max_chars).collect();
         self.draw.text(
             self.cursor_x + label_w,
             y + 4.0,
@@ -592,4 +656,14 @@ impl UiContext {
         self.draw
             .rect_outline(rect.x, rect.y, rect.w, rect.h, 1.0, Color::hex(0x303A48));
     }
+}
+
+/// Fits a field name into its column but keeps the ending, which tells x, y and z apart.
+fn short_label(label: &str) -> String {
+    let chars: Vec<char> = label.chars().collect();
+    if chars.len() <= 14 {
+        return label.to_string();
+    }
+    let (head, tail) = (&chars[..12], &chars[chars.len() - 2..]);
+    head.iter().chain(tail).collect()
 }

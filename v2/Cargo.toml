@@ -8,6 +8,7 @@ members = [
     "crates/v2_audio",
     "crates/v2_world",
     "crates/v2_physics",
+    "crates/v2_animation",
     "crates/v2_ui",
     "crates/v2_render",
     "crates/v2_runtime",

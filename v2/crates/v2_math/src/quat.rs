@@ -61,6 +61,17 @@ impl Quat {
         Self::from_axis_angle(Vec3::Z, angle)
     }
 
+    /// The shortest turn of one unit vector into another. Opposite ones turn about some axis.
+    pub fn between(from: Vec3, to: Vec3) -> Self {
+        let (axis, w) = (from.cross(to), 1.0 + from.dot(to));
+        if w > 1e-6 {
+            return Self::new(axis.x, axis.y, axis.z, w).normalize();
+        }
+        let side = if from.x.abs() < 0.6 { Vec3::X } else { Vec3::Y };
+        let axis = from.cross(side).normalize();
+        Self::new(axis.x, axis.y, axis.z, 0.0)
+    }
+
     #[inline]
     pub fn dot(self, other: Self) -> f32 {
         self.x * other.x + self.y * other.y + self.z * other.z + self.w * other.w

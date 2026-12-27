@@ -17,7 +17,7 @@ fn vs_fullscreen(@builtin(vertex_index) idx: u32) -> FullscreenOut {
 }
 
 fn tonemap_aces(hdr: vec3<f32>) -> vec3<f32> {
-    let x = max(hdr, vec3<f32>(0.0));
+    let x = clamp(hdr, vec3<f32>(0.0), vec3<f32>(60000.0));
     let a = 2.51;
     let b = 0.03;
     let c = 2.43;

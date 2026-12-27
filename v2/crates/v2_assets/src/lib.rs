@@ -1,17 +1,33 @@
 //! Self-written asset pipeline: generational `Handle<T>`, `.pak` archives with CRC-32,
-//! `.obj` and `.wav` parsers, and `AssetServer` with mtime hot-reload.
+//! readers for `.obj`, `.gltf`, `.png`, `.jpg` and `.wav` (long sounds are read while they play),
+//! and `AssetServer` with mtime hot-reload.
 
+mod bones;
+mod gltf;
 mod handle;
+mod image;
+mod import;
+mod inflate;
+mod jpeg;
+mod model;
 mod obj;
 mod pak;
+mod png;
+mod reader;
 mod server;
 mod wav;
 
+pub use bones::{Bone, BoundModel, BoundVertex, MAX_BONES};
+pub use gltf::{parse_gltf, resolve_uri};
 pub use handle::{AssetStorage, Handle};
-pub use obj::{MeshData, parse_obj};
-pub use pak::{PakReader, PakWriter, crc32};
-pub use server::{AssetServer, AssetSource, FilesystemSource, PakSource};
-pub use wav::{AudioClip, encode_wav_pcm16, parse_wav};
+pub use image::{ImageData, decode_image};
+pub use import::{ImportSettings, import_key};
+pub use model::*;
+pub use obj::parse_obj;
+pub use pak::{PakReader, PakWriter, crc32, replace_file};
+pub use reader::AssetReader;
+pub use server::*;
+pub use wav::{AudioClip, WavHeader, encode_wav_adpcm, encode_wav_pcm16, parse_wav};
 
 #[cfg(test)]
 mod tests {
@@ -79,9 +95,10 @@ mod tests {
         writer.add_bytes("tri.obj", b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n".to_vec());
         let reader = PakReader::from_bytes(writer.write_to_vec()).unwrap();
         let mut server = AssetServer::new(Box::new(PakSource::from_reader(reader)));
-        let h = server.load_obj("tri.obj").unwrap();
-        assert_eq!(server.meshes.get(h).unwrap().indices.len(), 3);
-        assert!(server.meshes.remove(h).is_some());
-        assert!(server.meshes.get(h).is_none());
+        let h = server.load_model("tri.obj").unwrap();
+        let model = server.models.get(h).unwrap();
+        assert_eq!(model.parts[0].mesh.indices.len(), 3);
+        assert!(server.models.remove(h).is_some());
+        assert!(server.models.get(h).is_none());
     }
 }

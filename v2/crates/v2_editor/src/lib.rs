@@ -1,13 +1,24 @@
 //! Thin Editor shell wrapping `EngineRuntime`, plus Play-in-Editor snapshot isolation
 //! and a ~400 LOC MCP JSON-RPC 2.0 server backed by `TypeRegistry` + `CommandBus`.
 
+mod animation;
 mod app;
 mod camera;
+mod edit;
+mod input;
 mod mcp;
+mod pack;
+mod panels;
+mod prefabs;
+mod record;
+mod scenes;
+mod ui;
 
 pub use app::{EditorMode, EditorState, run_editor, run_editor_screenshot};
 pub use camera::EditorCamera;
+pub use edit::Tool;
 pub use mcp::{McpServer, run_mcp_stdio};
+pub use winit::keyboard::KeyCode;
 
 #[cfg(test)]
 mod tests {

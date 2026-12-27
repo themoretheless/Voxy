@@ -1,16 +1,29 @@
 //! Unified Forward+ PBR RenderGraph for 3D meshes, voxel worlds, shadows, sky, tonemap, and UI.
 
+mod chunks;
+mod decals;
+mod fog;
 mod gpu;
+mod lights;
 mod mesh;
+mod mesh_pass;
 mod png;
 mod renderer;
 mod shaders;
+mod simplify;
+mod skin_pass;
+mod sprites;
+mod texture;
 
 pub use gpu::GpuContext;
-pub use mesh::{MeshPool, MeshVertex};
+pub use mesh::{MeshPool, MeshVertex, builtin_mesh};
 pub use png::{encode_png_rgba, write_png_rgba};
-pub use renderer::{FrameStats, RenderCamera, WorldRenderer, read_texture_rgba};
+pub use renderer::{
+    FrameStats, Outline, RenderCamera, RenderOptions, WorldRenderer, find_active_camera,
+    read_texture_rgba,
+};
 pub use shaders::load_shader_source;
+pub use texture::GpuTexture;
 
 #[cfg(test)]
 mod tests {

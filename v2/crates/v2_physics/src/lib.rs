@@ -1,11 +1,35 @@
-//! Lightweight self-written game physics: axis-separated swept AABB collision
-//! against both static ECS colliders and VoxelWorld, plus unified raycast picking.
+//! Self-written game physics: rotating rigid bodies with stacking, friction, joints and sleep, swept
+//! AABB characters, both against ECS colliders and `VoxelWorld`, plus unified raycast picking.
 
+mod character;
 mod components;
-mod solver;
+mod contact;
+mod dynamics;
+mod joint;
+mod mesh;
+mod narrow;
+mod parts;
+mod ride;
+mod shape;
+mod switch;
+mod trigger;
 
-pub use components::{BoxCollider, CharacterController, RigidBody, register_physics_types};
-pub use solver::{PickHit, pick_entity_or_voxel, resolve_aabb_move, step_physics};
+pub use character::{
+    PickHit, objects_between, pick_among, pick_entity_or_voxel, pick_from_outside, pick_on_layers,
+    pick_zone,
+};
+pub use components::{
+    BoxCollider, CapsuleCollider, CharacterController, CollisionMesh, Joint, JointKind, Layers,
+    MeshCollider, Mover, RigidBody, SphereCollider, Surface, Trigger, register_physics_types,
+};
+pub use dynamics::Physics;
+pub use mesh::TriMesh;
+pub use parts::{body_of, moving_body};
+pub use shape::{collider_bounds, collider_box, overlaps};
+pub use switch::{SceneGroup, SceneSwitch, apply_switch, check_switches, step_switches};
+
+/// Acceleration upwards in m/s2.
+pub const GRAVITY: f32 = -20.0;
 
 #[cfg(test)]
 mod tests {
@@ -41,8 +65,9 @@ mod tests {
             },
         );
 
+        let mut physics = Physics::default();
         for _ in 0..90 {
-            step_physics(&mut world, &voxels, 1.0 / 60.0);
+            physics.step(&mut world, &voxels, 1.0 / 60.0);
         }
 
         let tr = world.get::<TransformComponent>(player).unwrap();

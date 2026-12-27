@@ -1,0 +1,429 @@
+{
+  "entities": [
+    {
+      "components": {
+        "core.directional_light": {
+          "cast_shadows": true,
+          "color": [
+            1,
+            0.9300000071525574,
+            0.800000011920929,
+            1
+          ],
+          "direction": [
+            0.6203413009643555,
+            0.6803743243217468,
+            0.3902146518230438
+          ],
+          "intensity": 3.799999952316284
+        },
+        "core.name": {
+          "value": "SunLight"
+        },
+        "scene.group": {
+          "name": "day"
+        }
+      },
+      "id": 0
+    },
+    {
+      "components": {
+        "audio.listener": {
+          "active": true,
+          "binaural": true,
+          "doppler": 1,
+          "master_gain": 0.8500000238418579,
+          "occlusion": true
+        },
+        "core.camera3d": {
+          "active": true,
+          "far": 700,
+          "fov_deg": 62,
+          "near": 0.10000000149011612
+        },
+        "core.name": {
+          "value": "Player"
+        },
+        "core.transform": {
+          "position": [
+            -5.5,
+            7.9,
+            -27.5
+          ],
+          "rotation": [
+            -0.03300462290644646,
+            -0.5641908049583435,
+            -0.022579677402973175,
+            0.824675440788269
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "physics.character": {
+          "grounded": false,
+          "half_extents": [
+            0.3199999928474426,
+            0.8500000238418579,
+            0.3199999928474426
+          ],
+          "jump_speed": 8.199999809265137,
+          "move_speed": 6.5,
+          "pitch": -0.07999999821186066,
+          "step_height": 1.0099999904632568,
+          "strength": 400,
+          "velocity": [
+            0,
+            0,
+            0
+          ],
+          "yaw": -1.2000000476837158
+        },
+        "sandbox.builder": {
+          "selected_block": 5
+        },
+        "scene.group": {
+          "name": "player"
+        }
+      },
+      "id": 1
+    },
+    {
+      "components": {
+        "core.name": {
+          "value": "WayHome"
+        },
+        "core.transform": {
+          "position": [
+            -15.6,
+            8.1,
+            -26.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "physics.box_collider": {
+          "half_extents": [
+            0.3499999940395355,
+            1.100000023841858,
+            0.800000011920929
+          ],
+          "is_static": true
+        },
+        "physics.trigger": {
+          "entered": [],
+          "inside": [],
+          "left": []
+        },
+        "sandbox.door": {
+          "scene": "main"
+        }
+      },
+      "id": 44
+    },
+    {
+      "components": {
+        "core.mesh_renderer": {
+          "base_color": [
+            0.0423114113509655,
+            0.023153364658355713,
+            0.011612244881689548,
+            1
+          ],
+          "cast_shadows": true,
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "lit": true,
+          "material": "Model",
+          "mesh": "cube",
+          "metallic": 0,
+          "roughness": 0.699999988079071,
+          "texture": ""
+        },
+        "core.name": {
+          "value": "WayHomeDoor"
+        },
+        "core.transform": {
+          "position": [
+            -15.95,
+            8.1,
+            -26.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.10000000149011612,
+            2.200000047683716,
+            1.600000023841858
+          ]
+        }
+      },
+      "id": 45
+    },
+    {
+      "components": {
+        "core.name": {
+          "value": "Shore"
+        },
+        "core.transform": {
+          "position": [
+            1.5,
+            8,
+            -32
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "physics.box_collider": {
+          "half_extents": [
+            1.5,
+            1,
+            1.5
+          ],
+          "is_static": true
+        },
+        "physics.trigger": {
+          "entered": [],
+          "inside": [],
+          "left": []
+        },
+        "world.voxel_edit": {
+          "block": 4,
+          "max": [
+            15,
+            6,
+            -32
+          ],
+          "min": [
+            3,
+            6,
+            -33
+          ]
+        }
+      },
+      "id": 46
+    },
+    {
+      "components": {
+        "core.name": {
+          "value": "Terrain"
+        },
+        "world.terrain": {
+          "far_radius": 2,
+          "height": 3,
+          "radius": 5,
+          "seed": 1448040537,
+          "vegetation": true,
+          "viewer": null
+        }
+      },
+      "id": 47
+    },
+    {
+      "components": {
+        "core.input_action": {
+          "dead_zone": 0.05000000074505806,
+          "name": "move_x",
+          "negative": "A",
+          "positive": "D, Pad LX"
+        },
+        "core.name": {
+          "value": "Input move_x"
+        }
+      },
+      "id": 48
+    },
+    {
+      "components": {
+        "core.input_action": {
+          "dead_zone": 0.05000000074505806,
+          "name": "move_z",
+          "negative": "W",
+          "positive": "S, Pad LY"
+        },
+        "core.name": {
+          "value": "Input move_z"
+        }
+      },
+      "id": 49
+    },
+    {
+      "components": {
+        "core.input_action": {
+          "dead_zone": 0.05000000074505806,
+          "name": "look_x",
+          "negative": "Left",
+          "positive": "Right, Pad RX"
+        },
+        "core.name": {
+          "value": "Input look_x"
+        }
+      },
+      "id": 50
+    },
+    {
+      "components": {
+        "core.input_action": {
+          "dead_zone": 0.05000000074505806,
+          "name": "look_y",
+          "negative": "Up",
+          "positive": "Down, Pad RY"
+        },
+        "core.name": {
+          "value": "Input look_y"
+        }
+      },
+      "id": 51
+    },
+    {
+      "components": {
+        "core.input_action": {
+          "dead_zone": 0,
+          "name": "jump",
+          "negative": "",
+          "positive": "Space, Pad South"
+        },
+        "core.name": {
+          "value": "Input jump"
+        }
+      },
+      "id": 52
+    },
+    {
+      "components": {
+        "core.input_action": {
+          "dead_zone": 0,
+          "name": "dig",
+          "negative": "",
+          "positive": "Mouse Left, Pad RT"
+        },
+        "core.name": {
+          "value": "Input dig"
+        }
+      },
+      "id": 53
+    },
+    {
+      "components": {
+        "core.input_action": {
+          "dead_zone": 0,
+          "name": "place",
+          "negative": "",
+          "positive": "Mouse Right, Pad LT"
+        },
+        "core.name": {
+          "value": "Input place"
+        }
+      },
+      "id": 54
+    },
+    {
+      "components": {
+        "core.input_action": {
+          "dead_zone": 0,
+          "name": "slot_1",
+          "negative": "",
+          "positive": "1, Pad Left"
+        },
+        "core.name": {
+          "value": "Input slot_1"
+        }
+      },
+      "id": 55
+    },
+    {
+      "components": {
+        "core.input_action": {
+          "dead_zone": 0,
+          "name": "slot_2",
+          "negative": "",
+          "positive": "2, Pad Up"
+        },
+        "core.name": {
+          "value": "Input slot_2"
+        }
+      },
+      "id": 56
+    },
+    {
+      "components": {
+        "core.input_action": {
+          "dead_zone": 0,
+          "name": "slot_3",
+          "negative": "",
+          "positive": "3, Pad Right"
+        },
+        "core.name": {
+          "value": "Input slot_3"
+        }
+      },
+      "id": 57
+    },
+    {
+      "components": {
+        "core.input_action": {
+          "dead_zone": 0,
+          "name": "slot_4",
+          "negative": "",
+          "positive": "4, Pad Down"
+        },
+        "core.name": {
+          "value": "Input slot_4"
+        }
+      },
+      "id": 58
+    }
+  ],
+  "version": 2,
+  "voxels": {
+    "chunks": [
+      {
+        "blocks": "0*775 1*9 0*7 1*9 0*6 1*10 0*6 1*10 0*6 1*10 0*6 1*10 0*6 1*10 0*6 1*10 0*6 1*10 0*5 1*11 0*4 1*611 2*9 1*7 2*9 1*6 2*9 3*1 1*6 2*9 3*1 1*6 2*9 3*1 1*6 2*9 3*1 1*6 2*9 3*1 1*6 2*9 3*1 1*6 2*9 3*1 1*5 2*10 3*1 1*4 2*99 4*9 2*7 4*9 2*6 4*9 5*1 2*6 4*9 5*1 2*6 4*9 5*1 2*6 4*9 5*1 2*6 4*9 5*1 2*6 4*9 5*1 2*6 4*9 5*1 2*5 4*10 5*1 2*4 4*129 6*1 4*9 5*1 4*15 5*1 4*15 5*1 7*1 4*14 5*1 7*1 4*4 6*1 4*9 5*1 7*1 4*14 5*1 4*15 5*1 7*2 4*13 5*1 6*1 7*1 4*14 7*2 4*115 6*1 4*9 5*1 4*15 5*1 4*15 5*1 7*1 4*14 5*1 7*2 4*3 6*1 4*9 5*1 7*1 4*14 5*1 7*1 4*14 5*1 7*2 4*13 5*1 7*3 4*13 7*2 4*14 7*1 4*100 6*1 4*9 5*1 4*15 5*1 4*15 5*1 7*1 4*14 5*1 7*1 4*4 6*1 4*9 5*1 7*1 4*14 5*1 4*15 5*1 7*2 4*13 5*1 7*2 4*14 7*2 4*108 6*2 4*5 6*1 4*8 6*2 4*14 6*2 4*4 7*3 4*7 6*2 4*3 7*5 4*6 6*2 4*3 7*2 6*1 7*2 4*6 6*2 4*3 7*5 4*6 6*2 4*4 7*3 4*7 6*2 4*14 6*2 4*14 6*2 4*84 7*3 4*12 7*5 4*11 7*2 6*1 7*2 4*11 7*5 4*11 7*5 4*11 7*5 4*10 7*7 4*10 7*5 4*8 7*1 4*2 7*5 4*8 7*2 4*3 7*1 4*10 7*2 4*14 7*2 4*14 7*1 4*66 7*5 4*11 7*5 4*10 7*7 4*10 7*5 4*11 7*5 4*11 7*5 4*11 7*5 4*11 7*5 4*8 7*2 4*2 7*3 4*9 7*2 4*14 7*3 4*13 7*2 4*14 7*2 4*66 7*3 4*12 7*5 4*11 7*5 4*11 7*5 4*12 7*3 4*14 7*1 4*14 7*3 4*14 7*1 4*10 7*1 4*15 7*2 4*14 7*2 4*14 7*2 4*14 7*1 4*84 7*1 4*14 7*3 4*14 7*1 4*106 7*1 4*95",
+        "pos": "-2 0 -2"
+      },
+      {
+        "blocks": "0*768 1*768 2*32 3*6 2*10 3*6 2*10 3*6 2*10 3*6 2*10 3*6 2*10 3*6 2*10 3*6 2*10 3*6 2*106 4*32 5*6 4*15 5*1 4*15 5*1 4*47 5*1 4*15 5*1 4*10 5*6 4*138 5*6 4*15 5*1 4*15 5*1 4*47 5*1 4*15 5*1 4*10 5*6 4*138 5*6 4*11 8*1 4*3 5*1 4*15 5*1 4*15 5*1 4*15 5*1 4*15 5*1 4*15 5*1 4*10 5*6 4*138 5*6 4*10 5*6 4*10 5*6 4*10 5*6 4*10 5*6 4*10 5*6 4*10 5*6 4*10 5*6 4*122 6*7 4*9 6*7 4*9 6*7 4*9 6*7 4*9 6*7 4*9 6*7 4*9 6*7 4*9 6*7 4*9 6*7 4*9 6*7 4*1113",
+        "pos": "-1 0 -2"
+      }
+    ],
+    "generated": true,
+    "palette": [
+      "Stone",
+      "Dirt",
+      "Grass",
+      "Slate",
+      "Air",
+      "Brick",
+      "Wood",
+      "Leaves",
+      "Glow Amber"
+    ]
+  }
+}

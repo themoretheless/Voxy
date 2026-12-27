@@ -12,6 +12,8 @@ pub struct UiVertex {
 pub enum UiTexture {
     White,
     FontAtlas,
+    /// Coverage of the glyphs of a `GlyphAtlas`.
+    Glyphs,
     Viewport,
 }
 
@@ -57,6 +59,35 @@ impl UiDrawList {
             .push([x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)]);
     }
 
+    /// Puts another list on top, moved by whole pixels and cut off like everything else here.
+    pub fn append(&mut self, other: &Self, dx: f32, dy: f32) {
+        for batch in &other.batches {
+            let [x, y, w, h] = batch.clip_rect.map(|v| v as f32);
+            self.push_clip(x + dx, y + dy, w, h);
+            let clip_rect = self.current_clip();
+            self.pop_clip();
+            if clip_rect[2] == 0 || clip_rect[3] == 0 {
+                continue;
+            }
+            let start = batch.index_start as usize;
+            let index_start = self.indices.len() as u32;
+            for quad in other.indices[start..start + batch.index_count as usize].chunks(6) {
+                let (from, to) = (quad[0] as usize, self.vertices.len() as u32);
+                self.vertices
+                    .extend(other.vertices[from..from + 4].iter().map(|v| {
+                        let pos = [v.pos[0] + dx, v.pos[1] + dy];
+                        UiVertex { pos, ..*v }
+                    }));
+                self.indices.extend(quad.iter().map(|i| i - quad[0] + to));
+            }
+            self.batches.push(UiDrawBatch {
+                clip_rect,
+                index_start,
+                ..*batch
+            });
+        }
+    }
+
     pub fn pop_clip(&mut self) {
         if self.clip_stack.len() > 1 {
             self.clip_stack.pop();
@@ -64,10 +95,11 @@ impl UiDrawList {
     }
 
     fn current_clip(&self) -> [u32; 4] {
-        self.clip_stack.last().copied().unwrap_or([0, 0, 1280, 720])
+        self.clip_stack.last().copied().unwrap_or_default()
     }
 
-    fn push_quad(&mut self, texture: UiTexture, r: [f32; 4], uv: [f32; 4], color: Color) {
+    /// Draws a part of a texture; `r` and `uv` are left, top, width, height and the four edges.
+    pub fn push_quad(&mut self, texture: UiTexture, r: [f32; 4], uv: [f32; 4], color: Color) {
         let [x, y, w, h] = r;
         let clip = self.current_clip();
         if clip[2] == 0 || clip[3] == 0 {
