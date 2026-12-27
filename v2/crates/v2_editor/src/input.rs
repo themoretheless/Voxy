@@ -12,9 +12,9 @@ impl EditorState {
         }
         self.last_orbit_pos = p;
         self.ui_mouse_pos = p;
+        let at = self.pointer_in_viewport();
         if let Some(play) = self.play_runtime.as_mut() {
-            play.input.mouse_delta += p - play.input.mouse_pos;
-            play.input.mouse_pos = p;
+            play.input.on_pointer(at);
         }
     }
 
@@ -29,17 +29,23 @@ impl EditorState {
         } else if button == MouseBtn::Right {
             self.orbiting = pressed;
         }
-        if let Some(play) = self.play_runtime.as_mut() {
+        // A click on a panel is not for the game.
+        let is_inside = self.viewport_rect.contains(self.ui_mouse_pos);
+        if let Some(play) = self.play_runtime.as_mut()
+            && (is_inside || !pressed)
+        {
             play.input.on_button(button, pressed);
         }
     }
 
-    /// Scrolls the panel under the pointer, otherwise zooms the camera.
+    /// Scrolls the panel under the pointer, otherwise the game gets it or the camera zooms.
     pub fn scroll(&mut self, amount: f32) {
         if self.scene_rect.contains(self.ui_mouse_pos) {
             self.scene_scroll = (self.scene_scroll - amount).max(0.0);
         } else if self.inspector_rect.contains(self.ui_mouse_pos) {
             self.inspector_scroll = (self.inspector_scroll - amount * 24.0).max(0.0);
+        } else if let Some(play) = self.play_runtime.as_mut().filter(|_| !self.eject_camera) {
+            play.input.on_scroll(amount);
         } else {
             self.camera.zoom(amount);
         }

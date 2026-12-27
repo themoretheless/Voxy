@@ -7,11 +7,12 @@ use crate::joint::{Link, rotation_vector};
 use crate::mesh::{Finder, SAME};
 use crate::narrow::{ContactPoint, Manifold, Posed, UNIT, collide};
 use crate::parts::{Attached, MAX_DEPTH, Mass, Piece, tensor};
+use crate::ride::step_movers;
 use crate::shape::{Shape, axes_of, colliders, middle, widest_axis};
 use crate::trigger::{Moving, report};
-use crate::{CharacterController, GRAVITY, RigidBody, Trigger};
+use crate::{CharacterController, GRAVITY, Layers, RigidBody, Trigger};
 use std::ops::Range;
-use v2_ecs::{Entity, Parent, TransformComponent, World};
+use v2_ecs::{Entity, Inactive, Parent, TransformComponent, World};
 use v2_math::{DVec3, IVec3, Quat, Ray, Vec3};
 use v2_world::{CHUNK_SIZE, ChunkPos, VoxelWorld, raycast_voxels};
 
@@ -84,6 +85,7 @@ struct Proxy {
     strength: f32,
     /// Static that has moved or sleeper that it has woken.
     lifts: bool,
+    layers: Layers,
     rb: RigidBody,
     /// Pose that it has not left since it became still.
     rest: (DVec3, Quat),
@@ -128,35 +130,69 @@ impl Proxy {
 
     /// What makes a body that rests start to move.
     fn same_forces(&self, other: &Self) -> bool {
-        let forces = |p: &Self| (p.rb.mass, p.rb.gravity_scale, p.rb.friction);
+        let forces = |p: &Self| (p.rb.mass, p.rb.gravity_scale, p.rb.friction, p.layers);
         forces(self) == forces(other)
     }
 
-    /// Lets a static that the game moves go its way from the old place like a body, so that it
-    /// carries what lies on it and pushes what it meets. A jump to another place is no motion:
-    /// it is much faster than the static was before and not repeated.
-    fn drive(&mut self, old: &Self, dt: f32) {
+    /// Speed and spin of a static that has come from here to a new pose in a step, and whether that
+    /// is a motion. A jump to another place is none: it is much faster than the static was before
+    /// and not repeated.
+    fn motion(&self, (pos, rot): (DVec3, Quat), dt: f32) -> (Vec3, Vec3, bool) {
+        let v = (pos - self.pos).as_vec3() / dt;
+        let w = rotation_vector(rot * self.rot.conjugate()) / dt;
+        let speed = |v: Vec3, w: Vec3| v.length() + w.length() * self.radius;
+        let starts = speed(v, w) * dt < NUDGE;
+        let goes_on = self.driven() && speed(v, w) < 4.0 * self.speed();
+        let change = speed(v - self.rb.velocity, w - self.rb.angular_velocity);
+        (v, w, starts || goes_on || change < 0.5 * speed(v, w))
+    }
+
+    /// Lets a static that moves go its way from the old place like a body, so that it carries what
+    /// lies on it and pushes what it meets.
+    fn drive(&mut self, old: &Self, sure: bool, dt: f32) {
         self.lifts = true;
-        self.rb.velocity = (self.pos - old.pos).as_vec3() / dt;
-        self.rb.angular_velocity = rotation_vector(self.rot * old.rot.conjugate()) / dt;
-        let mut change = *self;
-        change.rb.velocity -= old.rb.velocity;
-        change.rb.angular_velocity -= old.rb.angular_velocity;
-        let starts = self.speed() * dt < NUDGE;
-        let goes_on = old.driven() && self.speed() < 4.0 * old.speed();
-        if starts || goes_on || change.speed() < 0.5 * self.speed() {
+        let (v, w, moves) = old.motion((self.pos, self.rot), dt);
+        (self.rb.velocity, self.rb.angular_velocity) = (v, w);
+        if moves || sure {
             (self.pos, self.rot) = (old.pos, old.rot);
             self.travel = self.speed() * dt;
             self.reach += Vec3::splat(self.travel);
         }
     }
 
-    /// What counts on ground that has no material of its own.
-    fn material(&self) -> Material {
-        Material {
+    /// What counts for a piece on ground that has no surface of its own.
+    fn material(&self, piece: &Piece) -> Material {
+        piece.surface.unwrap_or(Material {
             friction: self.rb.friction,
             restitution: self.rb.restitution,
-        }
+        })
+    }
+
+    /// Material of a contact between a piece of this body and one of `other`. A static with a
+    /// surface decides alone how much things rub on it.
+    fn against(&self, piece: &Piece, other: &Self, theirs: &Piece) -> Material {
+        let own = self.material(piece);
+        let (ground, friction): (_, fn(f32, f32) -> f32) = match other.kind {
+            Kind::Dynamic => (Some(other.material(theirs)), f32::max),
+            Kind::Static => (theirs.surface, |_, ground| ground),
+            Kind::Character => (None, f32::max),
+        };
+        ground.map_or(own, |ground| Material {
+            friction: friction(own.friction, ground.friction),
+            restitution: own.restitution.max(ground.restitution),
+        })
+    }
+
+    /// How far it falls from rest in a step. The way up counts below zero.
+    fn fall(&self, dt: f32) -> f32 {
+        let scale = self.gravity_scale(dt);
+        fall(dt) * scale.abs().max(1.0) * scale.signum()
+    }
+
+    /// No body gets faster in one step than it can be at all.
+    fn gravity_scale(&self, dt: f32) -> f32 {
+        let most = MAX_SPEED / (GRAVITY.abs() * dt);
+        self.rb.gravity_scale.clamp(-most, most)
     }
 
     fn range(&self) -> Range<usize> {
@@ -170,7 +206,7 @@ impl Proxy {
             let d = (self.pos - ground.pos).as_vec3();
             seen.rb.velocity -= ground.rb.velocity + ground.rb.angular_velocity.cross(d);
             seen.rb.angular_velocity -= ground.rb.angular_velocity;
-            seen.travel = seen.speed() * dt + fall(dt);
+            seen.travel = seen.speed() * dt + self.fall(dt).abs();
         }
         seen
     }
@@ -205,7 +241,9 @@ impl Proxy {
     ) -> bool {
         let met = |shift: Vec3, axes: &[Vec3; 3]| {
             let shape = &piece.shape;
-            later(Posed { shape, axes }, shift).is_some_and(|l| bears_out(m.normal, &l, piece, dt))
+            let fall = self.fall(dt);
+            later(Posed { shape, axes }, shift)
+                .is_some_and(|l| bears_out(m.normal, &l, piece, fall))
         };
         match doubt {
             Doubt::Ahead => !self.way(piece, dt).any(|(shift, axes)| met(shift, &axes)),
@@ -244,11 +282,11 @@ impl Proxy {
 
 /// Whether a contact that a piece has further on bears out the one with the normal `n` that seems
 /// to lie ahead. Who only scratches an edge could just as well come to lie on it.
-fn bears_out(n: Vec3, m: &Manifold, piece: &Piece, dt: f32) -> bool {
+fn bears_out(n: Vec3, m: &Manifold, piece: &Piece, fall: f32) -> bool {
     let scratch = SCRATCH.min(0.5 * piece.shape.inner_radius());
     let least = match m.normal.dot(n) {
         // The same face. If the body does not reach it on its own, it can still fall on it.
-        same if same > 1.0 - 1e-6 => n.y.max(0.0) * fall(dt) - scratch,
+        same if same > 1.0 - 1e-6 => (n.y * fall).max(0.0) - scratch,
         same if same > SAME => -scratch,
         _ => -SLOP,
     };
@@ -266,7 +304,7 @@ fn spun(w: Vec3, t: f32) -> Quat {
     Quat::from_axis_angle(w, t * w.length())
 }
 
-/// How far a body at rest falls in a step.
+/// How far a body at rest falls in a step when its gravity is not scaled.
 fn fall(dt: f32) -> f32 {
     GRAVITY.abs() * dt * dt
 }
@@ -301,6 +339,8 @@ pub struct Physics {
     joined: Vec<(u32, u32)>,
     /// Bodies and the statics that they can run into, ordered by body.
     near: Vec<(u32, u32)>,
+    /// Statics that a `Mover` has moved in this step.
+    moved: Vec<Entity>,
 }
 
 impl Physics {
@@ -309,7 +349,8 @@ impl Physics {
         if dt == 0.0 {
             return;
         }
-        let walkers = step_characters(world, voxels, dt);
+        self.moved = step_movers(world, voxels, dt, |e| self.ground(e).is_some());
+        let walkers = step_characters(world, voxels, dt, |e, to| self.motion(e, to, dt));
 
         self.gather(world, &walkers, dt);
         self.gather_joints(world);
@@ -327,6 +368,23 @@ impl Physics {
         self.finish(world, voxels, dt);
     }
 
+    /// A static as it was in the last step.
+    fn ground(&self, entity: Entity) -> Option<&Proxy> {
+        let i = self.seen.binary_search_by_key(&entity, |p| p.entity).ok()?;
+        Some(&self.seen[i]).filter(|p| p.kind == Kind::Static)
+    }
+
+    /// Pose from which a static has moved to the new one in this step, if that was a motion.
+    fn motion(&self, entity: Entity, (pos, rot): (DVec3, Quat), dt: f32) -> Option<(DVec3, Quat)> {
+        let old = self.ground(entity)?;
+        if (pos, rot) == (old.origin, old.rot) {
+            return None;
+        }
+        let middle = pos + rot.rotate_vec3(old.mass.center).as_dvec3();
+        let sure = self.moved.binary_search(&entity).is_ok();
+        (sure || old.motion((middle, rot), dt).2).then_some((old.origin, old.rot))
+    }
+
     fn gather(&mut self, world: &World, walkers: &[Walker], dt: f32) {
         self.proxies.clear();
         self.pieces.clear();
@@ -338,7 +396,8 @@ impl Physics {
             if let Some((shape, _)) = scale.and_then(|s| Shape::solid(world, a.entity, s))
                 && !shape.is_mesh()
             {
-                parts.push((a.body, Piece::new(a.entity, shape, a.at, a.turn)));
+                let piece = Piece::new(a.entity, shape, a.at, a.turn);
+                parts.push((a.body, piece.with_surface(world)));
             }
         }
         parts.sort_unstable_by_key(|(body, piece)| (*body, piece.entity));
@@ -354,7 +413,7 @@ impl Physics {
                 && usable(tr, rb)
                 && Shape::solid(world, body, tr.scale).is_none()
             {
-                self.push(body, Kind::Dynamic, None, group, tr, rb, dt);
+                self.push(world, body, Kind::Dynamic, None, group, tr, rb, dt);
             }
         }
         for (entity, tr, shape, is_static) in colliders(world) {
@@ -366,7 +425,9 @@ impl Physics {
                 Some(&rb) if usable(tr, rb) => (Kind::Dynamic, rb),
                 _ => continue,
             };
-            self.push(entity, kind, Some(shape), parts_of(entity), tr, rb, dt);
+            let center = shape.center();
+            let own = Piece::new(entity, shape, center, Quat::IDENTITY).with_surface(world);
+            self.push(world, entity, kind, Some(own), parts_of(entity), tr, rb, dt);
         }
         for walker in walkers {
             let entity = walker.entity;
@@ -381,9 +442,10 @@ impl Physics {
                 ..RigidBody::default()
             };
             let shape = Shape::Box(cc.half_extents);
+            let own = Piece::new(entity, shape, Vec3::ZERO, Quat::IDENTITY);
             let upright = TransformComponent::from_position(tr.position);
             let kind = Kind::Character;
-            self.push(entity, kind, Some(shape), &[], &upright, rb, dt);
+            self.push(world, entity, kind, Some(own), &[], &upright, rb, dt);
             if let Some(p) = self.proxies.last_mut() {
                 (p.way, p.strength) = (walker.way, walker.strength);
             }
@@ -395,19 +457,16 @@ impl Physics {
     #[allow(clippy::too_many_arguments)]
     fn push(
         &mut self,
+        world: &World,
         entity: Entity,
         kind: Kind,
-        own: Option<Shape>,
+        own: Option<Piece>,
         parts: &[(Entity, Piece)],
         tr: &TransformComponent,
         mut rb: RigidBody,
         dt: f32,
     ) {
         let first = self.pieces.len();
-        let own = own.map(|shape| {
-            let center = shape.center();
-            Piece::new(entity, shape, center, Quat::IDENTITY)
-        });
         self.pieces.extend(own);
         self.pieces.extend(parts.iter().map(|p| p.1.clone()));
         let pieces = &mut self.pieces[first..];
@@ -429,6 +488,7 @@ impl Physics {
             rb.velocity += rb.angular_velocity.cross(tr.rotation.rotate_vec3(shift));
         }
         let pos = tr.position + tr.rotation.rotate_vec3(mass.center).as_dvec3();
+        let layers = Layers::of(world, entity);
         let mut p = Proxy {
             entity,
             kind,
@@ -447,6 +507,7 @@ impl Physics {
             way: Vec3::ZERO,
             strength: 0.0,
             lifts: false,
+            layers,
             rb,
             rest: (pos, tr.rotation),
             voxel_stamp: 0,
@@ -454,7 +515,7 @@ impl Physics {
         p.place(&mut self.pieces);
         p.reach = p.size + Vec3::splat(MARGIN);
         if kind != Kind::Static && !rb.sleeping {
-            p.travel = p.speed() * dt + fall(dt);
+            p.travel = p.speed() * dt + p.fall(dt).abs();
             // The spin changes on the way there. Fast tumbling sticks would lose their momentum if
             // that were not repeated.
             let (start, mut w) = (p.half, rb.angular_velocity);
@@ -488,7 +549,8 @@ impl Physics {
                 // What sleeps on it notices when the game takes it away or makes it smaller.
                 let from = p.pos - p.way.as_dvec3();
                 let stays = |o: &&Proxy| {
-                    (from - o.pos).length() < 1e-3 && (p.size - o.size).length() < 1e-3
+                    let stays = (from - o.pos).length() < 1e-3 && o.layers == p.layers;
+                    stays && (p.size - o.size).length() < 1e-3
                 };
                 changed.extend(before.filter(|o| !stays(o)));
                 // However slowly it goes, from time to time what sleeps on it has to come along.
@@ -514,7 +576,7 @@ impl Physics {
                 }
                 _ => {
                     if let Some(o) = before.filter(|o| [o.kind, p.kind] == [Kind::Static; 2]) {
-                        p.drive(o, dt);
+                        p.drive(o, self.moved.binary_search(&p.entity).is_ok(), dt);
                         p.place(&mut self.pieces);
                     }
                     if !p.driven() {
@@ -703,6 +765,7 @@ impl Physics {
                 // Something here has to be able to move, or to be woken by a character.
                 let relevant = a.awake() || b.awake() || a.disturbs() || b.disturbs();
                 let pair = (pi.min(pj), pi.max(pj));
+                let relevant = relevant && a.layers.interacts(b.layers);
                 if relevant && a.overlaps(b) && self.joined.binary_search(&pair).is_err() {
                     self.pairs.push(pair);
                 }
@@ -759,7 +822,8 @@ impl Physics {
                 body.inv_inertia = tensor(&axes_of(p.half), inv);
                 body.v = p.rb.velocity;
                 body.w = carry(p.rb.angular_velocity, frame, p.half, inv);
-                body.gravity = Vec3::new(0.0, GRAVITY * p.rb.gravity_scale, 0.0);
+                body.gravity = Vec3::Y * (GRAVITY * p.gravity_scale(dt));
+                body.linear_damping = p.rb.linear_damping;
                 body.angular_damping = p.rb.angular_damping;
             }
             self.bodies.push(body);
@@ -783,14 +847,6 @@ impl Physics {
             }
             let d = (b.pos - a.pos).as_vec3();
             let margin = MARGIN + a.travel + b.travel;
-            let pick = |f: fn(&RigidBody) -> f32| match a.kind {
-                Kind::Dynamic => f(&a.rb).max(f(&b.rb)),
-                _ => f(&b.rb),
-            };
-            let material = Material {
-                friction: pick(|rb| rb.friction),
-                restitution: pick(|rb| rb.restitution),
-            };
             let first = self.contacts.len();
             let seen = b.seen_from(a, dt);
             for pa in &self.pieces[a.range()] {
@@ -806,8 +862,9 @@ impl Physics {
                     for point in &mut m.points[..m.count] {
                         point.pos += pa.offset;
                     }
-                    let later =
-                        |pose: Posed, shift| collide(posed(pa), pose, between + shift, fall(dt));
+                    let later = |pose: Posed, shift| {
+                        collide(posed(pa), pose, between + shift, b.fall(dt).abs())
+                    };
                     // What carried a load in the last step lies there and is no seam ahead.
                     if a.kind == Kind::Static
                         && let Some(doubt) = seen.doubts(&m, -d, pb, dt)
@@ -823,7 +880,7 @@ impl Physics {
                         &m,
                         d,
                         [pa.shape.round(), pb.shape.round()],
-                        material,
+                        b.against(pb, a, pa),
                         &self.bodies,
                         0.2 * pa.shape.inner_radius().min(pb.shape.inner_radius()),
                         &self.cache,
@@ -852,7 +909,7 @@ impl Physics {
             let first = self.contacts.len();
             let (ground, body) = (ground as usize, body as usize);
             let (g, p) = (&self.proxies[ground], &self.proxies[body]);
-            let seen = p.seen_from(g, dt);
+            let (seen, fall) = (p.seen_from(g, dt), p.fall(dt));
             let mesh = &self.pieces[g.first as usize];
             let ways = [body, ground].map(|i| self.bodies[i].v * dt);
             let motion = ways[0] - ways[1];
@@ -886,10 +943,10 @@ impl Physics {
                     }
                     let later = &mut self.later;
                     let at = d + behind(m, piece);
-                    let later = later.touch(posed(mesh), posed(piece), at, Vec3::ZERO, fall(dt));
+                    let later = later.touch(posed(mesh), posed(piece), at, Vec3::ZERO, fall.abs());
                     let met = later
                         .iter()
-                        .any(|later| bears_out(m.normal, later, piece, dt));
+                        .any(|later| bears_out(m.normal, later, piece, fall));
                     open |= (!met as u64) << i;
                 }
                 if ahead != 0 {
@@ -898,11 +955,11 @@ impl Physics {
                         let shape = Posed { shape, axes };
                         let later = &mut self.later;
                         let later =
-                            later.touch(posed(mesh), shape, d + shift, Vec3::ZERO, fall(dt));
+                            later.touch(posed(mesh), shape, d + shift, Vec3::ZERO, fall.abs());
                         for (i, m) in found.iter().enumerate().take(64) {
                             let met = later
                                 .iter()
-                                .any(|later| bears_out(m.normal, later, piece, dt));
+                                .any(|later| bears_out(m.normal, later, piece, fall));
                             ahead &= !((met as u64) << i);
                         }
                     }
@@ -918,7 +975,7 @@ impl Physics {
                         m,
                         arm,
                         [None, piece.shape.round()],
-                        p.material(),
+                        p.against(piece, g, mesh),
                         &self.bodies,
                         0.2 * piece.shape.inner_radius(),
                         &self.cache,
@@ -945,7 +1002,7 @@ impl Physics {
                     shape: &Shape::Box(half),
                     axes: &UNIT,
                 };
-                let later = |pose: Posed, shift| collide(block, pose, d + shift, fall(dt));
+                let later = |pose: Posed, shift| collide(block, pose, d + shift, p.fall(dt).abs());
                 if let Some(doubt) = p.doubts(&m, piece.offset - d, piece, dt)
                     && !pressed(&self.cache, (VOXELS, piece.id()), m.normal)
                     && p.passes(doubt, &m, piece, dt, later)
@@ -959,7 +1016,7 @@ impl Physics {
                     &m,
                     d - piece.offset,
                     [None, piece.shape.round()],
-                    p.material(),
+                    p.material(piece),
                     &self.bodies,
                     0.2 * piece.shape.inner_radius(),
                     &self.cache,
@@ -1119,6 +1176,7 @@ impl Physics {
                 let (p, (pos, rot)) = (&self.proxies[i], starts[i]);
                 self.pieces[p.range()].iter().map(move |piece| Moving {
                     owner: p.entity,
+                    layers: p.layers,
                     shape: piece.shape.clone(),
                     axes: piece.axes,
                     from: pos + rot.rotate_vec3(piece.at).as_dvec3(),
@@ -1126,6 +1184,9 @@ impl Physics {
                 })
             });
         let zone = |entity: Entity| {
+            if world.has::<Inactive>(entity) {
+                return None;
+            }
             let tr = world.get::<TransformComponent>(entity)?;
             let (mut shape, _) = Shape::of(world, entity, tr.scale)?;
             let to = middle(tr, &shape);
@@ -1141,6 +1202,7 @@ impl Physics {
             });
             Some(Moving {
                 owner: entity,
+                layers: Layers::of(world, entity),
                 axes: axes_of(tr.rotation),
                 shape,
                 from,
@@ -1321,6 +1383,7 @@ impl Physics {
         for j in self.near(body).filter(|_| !far).chain(all.filter(|_| far)) {
             let (o, pair) = (&self.proxies[j], (body.min(j) as u32, body.max(j) as u32));
             let ignored = o.kind != Kind::Static || o.driven() && last;
+            let ignored = ignored || !o.layers.interacts(p.layers);
             if ignored || self.joined.binary_search(&pair).is_ok() {
                 continue;
             }

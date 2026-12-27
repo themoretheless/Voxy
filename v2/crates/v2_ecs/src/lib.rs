@@ -15,7 +15,8 @@ mod world;
 
 pub use command::{BlockEdit, CommandBus, CommandError, EditTarget, EditorCommand};
 pub use components::{
-    Camera3D, DirectionalLight, MeshRenderer, Name, Parent, TransformComponent, register_core_types,
+    Active, Camera3D, DirectionalLight, Inactive, MaterialSource, MeshRenderer, Name, Parent,
+    PrefabInstance, PrefabPart, TransformComponent, register_core_types,
 };
 pub use entity::Entity;
 pub use json::{JsonError, JsonValue, parse_json, to_json_pretty, to_json_string};
@@ -28,6 +29,7 @@ pub use scene::{
     capture_scene_snapshot, clear_dead_refs, restore_snapshot, snapshot_from_json,
     snapshot_from_value, snapshot_to_json, snapshot_to_value,
 };
+pub use storage::ComponentStorage;
 pub use v2_reflect_derive::Reflect;
 pub use world::World;
 

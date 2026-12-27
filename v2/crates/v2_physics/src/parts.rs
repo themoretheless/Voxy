@@ -1,8 +1,9 @@
 //! Rigid bodies made of several shapes: which objects belong to a body and how their masses add
 //! up. The shapes are the body's own collider and the colliders of the objects below it.
+use crate::contact::Material;
 use crate::narrow::{UNIT, mul};
 use crate::shape::{Shape, axes_of};
-use crate::{CharacterController, MeshCollider, RigidBody, Trigger};
+use crate::{CharacterController, MeshCollider, RigidBody, Surface, Trigger};
 use std::collections::HashMap;
 use v2_ecs::{Entity, Parent, TransformComponent, World};
 use v2_math::{DVec3, Quat, Vec3};
@@ -135,6 +136,8 @@ impl Attached {
 pub(crate) struct Piece {
     pub entity: Entity,
     pub shape: Shape,
+    /// What counts instead of the material of the body.
+    pub surface: Option<Material>,
     /// Pose in the frame of the body, relative to its centre of mass.
     pub at: Vec3,
     pub turn: Quat,
@@ -150,12 +153,24 @@ impl Piece {
         Self {
             entity,
             shape,
+            surface: None,
             at,
             turn,
             offset: Vec3::ZERO,
             axes: [Vec3::ZERO; 3],
             size: Vec3::ZERO,
         }
+    }
+
+    /// With what the object has next to its collider. The game can set what the editor refuses.
+    pub fn with_surface(mut self, world: &World) -> Self {
+        let surface = world.get::<Surface>(self.entity).copied();
+        let surface = surface.filter(|&(mut s)| s.validate().is_ok());
+        self.surface = surface.map(|s| Material {
+            friction: s.friction,
+            restitution: s.restitution,
+        });
+        self
     }
 
     /// Updates the world space values for a new rotation of the body.
@@ -172,6 +187,7 @@ impl Piece {
     pub fn same(&self, other: &Self) -> bool {
         self.entity == other.entity
             && self.shape == other.shape
+            && self.surface == other.surface
             && self.at == other.at
             && self.turn == other.turn
     }

@@ -1,10 +1,10 @@
-use crate::{EngineContext, EngineRuntime, GamePlugin, SceneDocument};
+use crate::{EngineContext, EngineRuntime, GamePlugin, MAIN_SCENE, SceneDocument};
 use std::path::PathBuf;
 use v2_assets::{PakReader, PakSource};
 
 /// Scene file name, both in a project folder and inside a `.pak`.
 pub const SCENE_FILE: &str = "scene.v2.json";
-/// Folder with `.obj`/`.wav` files; components reference assets relative to it.
+/// Folder with models, pictures and sounds; components reference assets relative to it.
 pub const ASSET_DIR: &str = "assets";
 /// Default archive name. A player next to a file with this name runs it.
 pub const PAK_FILE: &str = "game.v2.pak";
@@ -25,12 +25,12 @@ pub fn load_game(
     plugin: &mut dyn GamePlugin,
     source: &GameSource,
 ) -> Result<EngineRuntime, String> {
-    plugin.register_types(&mut ctx.types);
+    ctx.register_game(plugin);
     let path = match source {
         GameSource::Code => {
             let mut runtime = EngineRuntime::new(ctx)?;
             plugin.setup_world(&mut runtime.world, &mut runtime.voxels);
-            runtime.sync_colliders(ctx);
+            runtime.start(ctx);
             return Ok(runtime);
         }
         GameSource::Pak(path) => path,
@@ -38,16 +38,18 @@ pub fn load_game(
     let mut load = || {
         let reader = PakReader::open(path)?;
         reader.verify()?;
-        let scene = std::str::from_utf8(reader.get(SCENE_FILE)?).map_err(|e| e.to_string())?;
-        let scene = SceneDocument::from_json(scene)?;
-        let voxels = scene
-            .voxels
-            .ok_or("scene has no voxels; pack the project again")?;
+        let scene = String::from_utf8(reader.read(SCENE_FILE)?).map_err(|e| e.to_string())?;
+        let scene = SceneDocument::from_json(&scene)?;
+        let voxels = scene.voxels.clone();
+        let voxels = voxels.ok_or("scene has no voxels; pack the project again")?;
         ctx.set_asset_source(Box::new(PakSource::with_prefix(
             reader,
             format!("{ASSET_DIR}/"),
         )));
-        EngineRuntime::from_scene(ctx, &scene.entities, voxels)
+        let runtime = EngineRuntime::from_scene(ctx, &scene.entities, voxels);
+        // The game may come back to it.
+        ctx.scenes.insert(MAIN_SCENE.into(), scene);
+        runtime
     };
     load().map_err(|e: String| format!("cannot load `{}`: {e}", path.display()))
 }

@@ -2,7 +2,7 @@
 use crate::contact::{Body, Row, Soft};
 use crate::narrow::{UNIT, mul};
 use crate::{Joint, JointKind};
-use v2_ecs::{Entity, TransformComponent, World};
+use v2_ecs::{Entity, Inactive, TransformComponent, World};
 use v2_math::{DVec3, Quat, Vec3};
 
 /// Fastest correction of a joint that was pulled apart.
@@ -132,6 +132,10 @@ impl Link {
         out.extend(world.iter::<Joint>().filter_map(|(owner, &joint)| {
             // It would take everything along that it holds.
             if !joint.is_usable() {
+                return None;
+            }
+            let is_off = |e| world.has::<Inactive>(e);
+            if is_off(owner) || !joint.to_world && is_off(joint.target) {
                 return None;
             }
             let own = End::of(world, owner)?;

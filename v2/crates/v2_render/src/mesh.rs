@@ -1,40 +1,119 @@
-use crate::{GpuContext, Outline};
+use crate::{GpuContext, GpuTexture, Outline};
 use std::collections::HashMap;
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::ops::Range;
+use std::sync::Arc;
+use v2_assets::{Material, ModelData, ModelPart, split_node};
 use v2_math::{ByteBuf, Vec3};
 use wgpu::util::DeviceExt;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MeshVertex {
     pub pos: [f32; 3],
+    /// Zero where the triangles are flat.
     pub normal: [f32; 3],
+    pub uv: [f32; 2],
+}
+
+/// Triangles of one material.
+#[derive(Debug)]
+pub(crate) struct GpuPart {
+    pub indices: Range<u32>,
+    pub material: Material,
+    pub texture: Option<Arc<GpuTexture>>,
+    /// Whether some of its colours let something through.
+    pub has_alpha: bool,
 }
 
 pub struct GpuMesh {
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
     pub index_count: u32,
+    pub(crate) parts: Vec<GpuPart>,
 }
 
 impl std::fmt::Debug for GpuMesh {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GpuMesh")
             .field("index_count", &self.index_count)
+            .field("parts", &self.parts)
             .finish()
     }
 }
 
+/// Bytes of a vertex: position, normal, uv and a colour of four 16-bit shares. With 8 bits dark
+/// colours would show steps, because they are linear.
+pub(crate) const VERTEX_SIZE: usize = 40;
+
+fn push_vertex(out: &mut ByteBuf, v: &MeshVertex, color: [f32; 4]) {
+    out.push_f32_array(v.pos);
+    out.push_f32_array(v.normal);
+    out.push_f32_array(v.uv);
+    let [r, g, b, a] = color.map(|c| (c * 65535.0).round() as u32);
+    out.push_u32(r | g << 16);
+    out.push_u32(b | a << 16);
+}
+
 impl GpuMesh {
     pub fn new(gpu: &GpuContext, verts: &[MeshVertex], indices: &[u32]) -> Self {
-        let mut vb = ByteBuf::with_capacity(verts.len() * 24);
+        let mut vb = ByteBuf::with_capacity(verts.len() * VERTEX_SIZE);
         for v in verts {
-            vb.push_f32_array(v.pos);
-            vb.push_f32_array(v.normal);
+            push_vertex(&mut vb, v, [1.0; 4]);
         }
         let mut ib = ByteBuf::with_capacity(indices.len() * 4);
         for &idx in indices {
             ib.push_u32(idx);
         }
+        let part = GpuPart {
+            indices: 0..indices.len() as u32,
+            material: Material {
+                double_sided: false,
+                ..Material::default()
+            },
+            texture: None,
+            has_alpha: false,
+        };
+        Self::from_bytes(gpu, &vb, &ib, vec![part])
+    }
+
+    /// `textures` are those of the images of `model`.
+    fn from_model(
+        gpu: &GpuContext,
+        model: &ModelData,
+        parts: &[ModelPart],
+        textures: &[Arc<GpuTexture>],
+    ) -> Self {
+        let vertices = parts.iter().map(|p| p.mesh.positions.len()).sum::<usize>();
+        let mut vb = ByteBuf::with_capacity(vertices * VERTEX_SIZE);
+        let (mut ib, mut done) = (ByteBuf::new(), Vec::new());
+        for part in parts {
+            let mesh = &part.mesh;
+            let base = (vb.len() / VERTEX_SIZE) as u32;
+            for (i, &pos) in mesh.positions.iter().enumerate() {
+                let vertex = MeshVertex {
+                    pos,
+                    normal: mesh.normals.get(i).copied().unwrap_or_default(),
+                    uv: mesh.uvs.get(i).copied().unwrap_or_default(),
+                };
+                let color = mesh.colors.get(i).copied().unwrap_or([1.0; 4]);
+                push_vertex(&mut vb, &vertex, color);
+            }
+            let first = (ib.len() / 4) as u32;
+            for &index in &mesh.indices {
+                ib.push_u32(base + index);
+            }
+            let material = model.materials[part.material].clone();
+            done.push(GpuPart {
+                indices: first..first + mesh.indices.len() as u32,
+                texture: material.image.map(|i| textures[i].clone()),
+                material,
+                has_alpha: mesh.colors.iter().any(|c| c[3] < 1.0),
+            });
+        }
+        Self::from_bytes(gpu, &vb, &ib, done)
+    }
+
+    fn from_bytes(gpu: &GpuContext, vb: &ByteBuf, ib: &ByteBuf, parts: Vec<GpuPart>) -> Self {
         let buffer = |label, contents, usage| {
             let label = Some(label);
             let desc = wgpu::util::BufferInitDescriptor {
@@ -47,7 +126,8 @@ impl GpuMesh {
         Self {
             vertex_buffer: buffer("mesh_vb", vb.as_bytes(), wgpu::BufferUsages::VERTEX),
             index_buffer: buffer("mesh_ib", ib.as_bytes(), wgpu::BufferUsages::INDEX),
-            index_count: indices.len() as u32,
+            index_count: (ib.len() / 4) as u32,
+            parts,
         }
     }
 }
@@ -67,16 +147,18 @@ pub fn builtin_mesh(name: &str) -> Option<(Vec<MeshVertex>, Vec<u32>)> {
     })
 }
 
-/// Shared pool of built-in procedural meshes plus uploaded mesh assets.
+/// Shared pool of built-in procedural meshes plus uploaded models and pictures.
 #[derive(Debug)]
 pub struct MeshPool {
-    meshes: HashMap<String, GpuMesh>,
+    meshes: HashMap<String, Arc<GpuMesh>>,
+    textures: HashMap<String, Arc<GpuTexture>>,
 }
 
 impl MeshPool {
     pub fn with_builtins(gpu: &GpuContext) -> Self {
         let mut pool = Self {
             meshes: HashMap::new(),
+            textures: HashMap::new(),
         };
         for name in BUILTIN_MESHES {
             if let Some((v, i)) = builtin_mesh(name) {
@@ -88,7 +170,59 @@ impl MeshPool {
 
     pub fn upload(&mut self, gpu: &GpuContext, name: &str, verts: &[MeshVertex], indices: &[u32]) {
         let mesh = GpuMesh::new(gpu, verts, indices);
-        self.meshes.insert(name.to_string(), mesh);
+        self.meshes.insert(name.to_string(), Arc::new(mesh));
+    }
+
+    /// Uploads what `names` mean of a model, the whole file or nodes of it, and tells of each
+    /// whether there is such a thing. When the file has changed, nothing it had before is shared.
+    pub fn upload_model(
+        &mut self,
+        gpu: &GpuContext,
+        model: &ModelData,
+        textures: &[Arc<GpuTexture>],
+        names: &[String],
+        is_changed: bool,
+    ) -> Vec<(String, Result<(), String>)> {
+        // Nodes with the same mesh share it, so that they can be drawn at once.
+        let mut shared: HashMap<Range<usize>, Arc<GpuMesh>> = HashMap::new();
+        if let Some((file, _)) = names.first().map(|n| split_node(n)).filter(|_| !is_changed) {
+            for (name, mesh) in &self.meshes {
+                let (other, node) = split_node(name);
+                if other == file
+                    && let Some(node) = node.and_then(|i| model.nodes.get(i))
+                {
+                    shared.insert(node.parts.clone(), mesh.clone());
+                }
+            }
+        }
+        let mut upload = |name: &String| {
+            let node = split_node(name).1;
+            let parts = model.shown(node)?;
+            let build = || Arc::new(GpuMesh::from_model(gpu, model, &parts, textures));
+            let mesh = match node.map(|i| model.nodes[i].parts.clone()) {
+                Some(range) => shared.entry(range).or_insert_with(build).clone(),
+                None => build(),
+            };
+            self.meshes.insert(name.clone(), mesh);
+            Ok(())
+        };
+        names.iter().map(|n| (n.clone(), upload(n))).collect()
+    }
+
+    /// Names in use of a file and its nodes.
+    pub fn names_of(&self, file: &str) -> Vec<String> {
+        let names = self.meshes.keys();
+        let mut names: Vec<_> = names.filter(|n| split_node(n).0 == file).cloned().collect();
+        names.sort();
+        names
+    }
+
+    pub fn insert_texture(&mut self, name: &str, texture: Arc<GpuTexture>) {
+        self.textures.insert(name.to_string(), texture);
+    }
+
+    pub fn texture(&self, name: &str) -> Option<&Arc<GpuTexture>> {
+        self.textures.get(name)
     }
 
     /// Procedural shapes that exist without any asset file.
@@ -102,14 +236,17 @@ impl MeshPool {
 
     /// Unknown names fall back to the cube so a missing asset stays visible.
     pub fn get(&self, name: &str) -> Option<&GpuMesh> {
-        self.meshes.get(name).or_else(|| self.meshes.get("cube"))
+        let mesh = self.meshes.get(name).or_else(|| self.meshes.get("cube"));
+        mesh.map(Arc::as_ref)
     }
 }
 
+/// Corners from the lower left one, against the clock.
 fn push_quad(verts: &mut Vec<MeshVertex>, indices: &mut Vec<u32>, p: [[f32; 3]; 4], n: [f32; 3]) {
+    const UVS: [[f32; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
     let base = verts.len() as u32;
-    for pos in p {
-        verts.push(MeshVertex { pos, normal: n });
+    for (pos, uv) in p.into_iter().zip(UVS) {
+        verts.push(MeshVertex { pos, normal: n, uv });
     }
     indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 }
@@ -180,6 +317,7 @@ pub(crate) fn build_frames(boxes: &[Outline]) -> (Vec<MeshVertex>, Vec<u32>) {
             MeshVertex {
                 pos: (center + outline.rotation.rotate_vec3(at)).to_array(),
                 normal: outline.rotation.rotate_vec3(vec(corner.normal)).to_array(),
+                uv: corner.uv,
             }
         }));
         i.extend(bar_indices.iter().map(|k| base + k));
@@ -217,7 +355,7 @@ fn build_sphere(segs: u32, rings: u32, apart: f32) -> (Vec<MeshVertex>, Vec<u32>
             .collect();
     }
     for &(r, shift) in &circles {
-        let theta = (r as f32 / rings as f32) * std::f32::consts::PI;
+        let theta = (r as f32 / rings as f32) * PI;
         let (st, ct) = theta.sin_cos();
         for s in 0..=segs {
             let phi = (s as f32 / segs as f32) * TAU;
@@ -226,6 +364,11 @@ fn build_sphere(segs: u32, rings: u32, apart: f32) -> (Vec<MeshVertex>, Vec<u32>
             v.push(MeshVertex {
                 pos: [n[0] * 0.5, n[1] * 0.5 + shift, n[2] * 0.5],
                 normal: n,
+                // Along the outline from the top, and around so that writing reads from outside.
+                uv: [
+                    1.0 - s as f32 / segs as f32,
+                    (theta * 0.5 + apart - shift) / (FRAC_PI_2 + 2.0 * apart),
+                ],
             });
         }
     }
@@ -244,69 +387,41 @@ fn build_cylinder(segs: u32) -> (Vec<MeshVertex>, Vec<u32>) {
     let mut v = Vec::new();
     let mut i = Vec::new();
     for s in 0..segs {
-        let a0 = (s as f32 / segs as f32) * TAU;
-        let a1 = ((s + 1) as f32 / segs as f32) * TAU;
-        let (s0, c0) = a0.sin_cos();
-        let (s1, c1) = a1.sin_cos();
-        let p00 = [c0 * 0.5, -0.5, s0 * 0.5];
-        let p10 = [c1 * 0.5, -0.5, s1 * 0.5];
-        let p11 = [c1 * 0.5, 0.5, s1 * 0.5];
-        let p01 = [c0 * 0.5, 0.5, s0 * 0.5];
+        let ends = [s, s + 1].map(|s| s as f32 / segs as f32);
+        let [(s0, c0), (s1, c1)] = ends.map(|end| (end * TAU).sin_cos());
         let base = v.len() as u32;
-        v.push(MeshVertex {
-            pos: p00,
-            normal: [c0, 0.0, s0],
-        });
-        v.push(MeshVertex {
-            pos: p10,
-            normal: [c1, 0.0, s1],
-        });
-        v.push(MeshVertex {
-            pos: p11,
-            normal: [c1, 0.0, s1],
-        });
-        v.push(MeshVertex {
-            pos: p01,
-            normal: [c0, 0.0, s0],
-        });
+        for (at, y, [x, z]) in [
+            (ends[0], -0.5, [c0, s0]),
+            (ends[1], -0.5, [c1, s1]),
+            (ends[1], 0.5, [c1, s1]),
+            (ends[0], 0.5, [c0, s0]),
+        ] {
+            v.push(MeshVertex {
+                pos: [x * 0.5, y, z * 0.5],
+                normal: [x, 0.0, z],
+                uv: [1.0 - at, 0.5 - y],
+            });
+        }
         i.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
 
-        // Top cap triangle
-        let tc = v.len() as u32;
-        v.push(MeshVertex {
-            pos: [0.0, 0.5, 0.0],
-            normal: [0.0, 1.0, 0.0],
-        });
-        v.push(MeshVertex {
-            pos: p01,
-            normal: [0.0, 1.0, 0.0],
-        });
-        v.push(MeshVertex {
-            pos: p11,
-            normal: [0.0, 1.0, 0.0],
-        });
-        i.extend_from_slice(&[tc, tc + 2, tc + 1]);
-
-        // Bottom cap triangle
-        let bc = v.len() as u32;
-        v.push(MeshVertex {
-            pos: [0.0, -0.5, 0.0],
-            normal: [0.0, -1.0, 0.0],
-        });
-        v.push(MeshVertex {
-            pos: p10,
-            normal: [0.0, -1.0, 0.0],
-        });
-        v.push(MeshVertex {
-            pos: p00,
-            normal: [0.0, -1.0, 0.0],
-        });
-        i.extend_from_slice(&[bc, bc + 2, bc + 1]);
+        // A triangle of the top and one of the bottom.
+        for (y, rim) in [(0.5, [[c1, s1], [c0, s0]]), (-0.5, [[c0, s0], [c1, s1]])] {
+            let base = v.len() as u32;
+            for [x, z] in [[0.0, 0.0], rim[0], rim[1]] {
+                v.push(MeshVertex {
+                    pos: [x * 0.5, y, z * 0.5],
+                    normal: [0.0, y * 2.0, 0.0],
+                    uv: [0.5 + x * 0.5, 0.5 + z * y],
+                });
+            }
+            i.extend_from_slice(&[base, base + 1, base + 2]);
+        }
     }
     (v, i)
 }
 
 fn build_pyramid() -> (Vec<MeshVertex>, Vec<u32>) {
+    const UVS: [[f32; 2]; 3] = [[0.0, 1.0], [1.0, 1.0], [0.5, 0.0]];
     // Double-pyramid crystal beacon (octahedron) for a sharp silhouette.
     let mut v = Vec::new();
     let mut i = Vec::new();
@@ -323,20 +438,22 @@ fn build_pyramid() -> (Vec<MeshVertex>, Vec<u32>) {
         let b = ring[(s + 1) % 4];
         let n_top = (b - a).cross(top - a).normalize();
         let base = v.len() as u32;
-        for p in [a, b, top] {
+        for (p, uv) in [a, b, top].into_iter().zip(UVS) {
             v.push(MeshVertex {
                 pos: p.to_array(),
                 normal: n_top.to_array(),
+                uv,
             });
         }
         i.extend_from_slice(&[base, base + 1, base + 2]);
 
         let n_bot = (a - b).cross(bot - b).normalize();
         let base2 = v.len() as u32;
-        for p in [b, a, bot] {
+        for (p, uv) in [b, a, bot].into_iter().zip(UVS) {
             v.push(MeshVertex {
                 pos: p.to_array(),
                 normal: n_bot.to_array(),
+                uv,
             });
         }
         i.extend_from_slice(&[base2, base2 + 1, base2 + 2]);

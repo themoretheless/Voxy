@@ -4,11 +4,32 @@ use crate::reflect::{DynamicValue, ReflectError, TypeRegistry};
 use crate::storage::{AnyStorage, ComponentStorage};
 use std::any::TypeId;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// A `TypeId` is a hash already, and storages are looked up for every component of every entity.
+#[derive(Default)]
+struct TypeHasher(u64);
+
+impl Hasher for TypeHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = self.0.rotate_left(8) ^ b as u64;
+        }
+    }
+
+    fn write_u64(&mut self, id: u64) {
+        self.0 = id;
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
 
 /// Sparse-set ECS world with tick-based change detection.
 pub struct World {
     allocator: EntityAllocator,
-    storages: HashMap<TypeId, Box<dyn AnyStorage>>,
+    storages: HashMap<TypeId, Box<dyn AnyStorage>, BuildHasherDefault<TypeHasher>>,
     tick: u64,
 }
 
@@ -32,7 +53,7 @@ impl World {
     pub fn new() -> Self {
         Self {
             allocator: EntityAllocator::default(),
-            storages: HashMap::new(),
+            storages: HashMap::default(),
             tick: 1,
         }
     }
@@ -82,6 +103,11 @@ impl World {
         self.allocator.is_alive(entity)
     }
 
+    /// One more than the largest index an entity has ever had.
+    pub(crate) fn slots(&self) -> usize {
+        self.allocator.slots()
+    }
+
     pub fn entities(&self) -> Vec<Entity> {
         self.allocator.iter_alive().collect()
     }
@@ -103,11 +129,7 @@ impl World {
     }
 
     pub fn remove<T: 'static + Send + Sync>(&mut self, entity: Entity) -> Option<T> {
-        self.storages
-            .get_mut(&TypeId::of::<T>())?
-            .as_any_mut()
-            .downcast_mut::<ComponentStorage<T>>()?
-            .remove(entity)
+        self.column_mut::<T>()?.remove(entity)
     }
 
     #[inline]
@@ -120,11 +142,7 @@ impl World {
         if !self.allocator.is_alive(entity) {
             return None;
         }
-        self.storages
-            .get(&TypeId::of::<T>())?
-            .as_any()
-            .downcast_ref::<ComponentStorage<T>>()?
-            .get(entity)
+        self.column::<T>()?.get(entity)
     }
 
     #[inline]
@@ -133,44 +151,39 @@ impl World {
             return None;
         }
         let tick = self.tick;
-        self.storages
-            .get_mut(&TypeId::of::<T>())?
-            .as_any_mut()
-            .downcast_mut::<ComponentStorage<T>>()?
-            .get_mut(entity, tick)
+        self.column_mut::<T>()?.get_mut(entity, tick)
+    }
+
+    /// All components of one type, for code that looks up many of them.
+    pub fn column<T: 'static + Send + Sync>(&self) -> Option<&ComponentStorage<T>> {
+        let storage = self.storages.get(&TypeId::of::<T>())?;
+        storage.as_any().downcast_ref()
+    }
+
+    pub fn column_mut<T: 'static + Send + Sync>(&mut self) -> Option<&mut ComponentStorage<T>> {
+        let storage = self.storages.get_mut(&TypeId::of::<T>())?;
+        storage.as_any_mut().downcast_mut()
     }
 
     pub fn iter<T: 'static + Send + Sync>(&self) -> impl Iterator<Item = (Entity, &T)> {
-        self.storages
-            .get(&TypeId::of::<T>())
-            .and_then(|s| s.as_any().downcast_ref::<ComponentStorage<T>>())
-            .into_iter()
-            .flat_map(ComponentStorage::iter)
+        self.column().into_iter().flat_map(ComponentStorage::iter)
     }
 
     pub fn iter_mut<T: 'static + Send + Sync>(&mut self) -> impl Iterator<Item = (Entity, &mut T)> {
         let tick = self.tick;
-        self.storages
-            .get_mut(&TypeId::of::<T>())
-            .and_then(|s| s.as_any_mut().downcast_mut::<ComponentStorage<T>>())
+        self.column_mut()
             .into_iter()
             .flat_map(move |s| s.iter_mut(tick))
     }
 
     pub fn added_since<T: 'static + Send + Sync>(&self, since_tick: u64) -> Vec<Entity> {
-        self.storages
-            .get(&TypeId::of::<T>())
-            .and_then(|s| s.as_any().downcast_ref::<ComponentStorage<T>>())
-            .map(|s| s.added_since(since_tick))
-            .unwrap_or_default()
+        let changes = self.column::<T>().map(|s| s.added_since(since_tick));
+        changes.unwrap_or_default()
     }
 
     pub fn changed_since<T: 'static + Send + Sync>(&self, since_tick: u64) -> Vec<Entity> {
-        self.storages
-            .get(&TypeId::of::<T>())
-            .and_then(|s| s.as_any().downcast_ref::<ComponentStorage<T>>())
-            .map(|s| s.changed_since(since_tick))
-            .unwrap_or_default()
+        let changes = self.column::<T>().map(|s| s.changed_since(since_tick));
+        changes.unwrap_or_default()
     }
 
     pub fn insert_reflected(

@@ -2,27 +2,60 @@
 //! `CommandBus`, so entity and terrain edits share one history.
 
 use crate::{EditorMode, EditorState};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use v2_assets::{decompose, is_model_key, split_node};
+use v2_audio::{AudioSource, ReverbZone};
 use v2_ecs::{
-    BlockEdit, EditorCommand, Entity, MeshRenderer, Name, Parent, Reflect, TransformComponent,
-    TypeRegistry, World, capture_entity,
+    BlockEdit, EditorCommand, Entity, MeshRenderer, Name, Parent, PrefabPart, Reflect,
+    TransformComponent, TypeRegistry, World, capture_entity,
 };
-use v2_math::{Aabb, Color, DVec3, IVec3, Quat, Ray, Vec2, Vec3};
+use v2_math::{Aabb, Color, DVec3, IVec3, Mat4, Quat, Ray, Vec2, Vec3};
 use v2_physics::{
     BoxCollider, CapsuleCollider, CharacterController, Joint, JointKind, MeshCollider, PickHit,
     RigidBody, SphereCollider, Trigger, collider_bounds, collider_box, moving_body, overlaps,
     pick_entity_or_voxel, pick_zone,
 };
-use v2_render::Outline;
+use v2_render::{MeshPool, Outline};
+use v2_runtime::InputAction;
 use v2_ui::UiTextState;
 use v2_world::{BlockId, raycast_blocks};
 
 const REACH: f32 = 120.0;
 
-/// Objects offered by the "Add" menu. All but the last two are built-in mesh names.
-pub(crate) const OBJECT_KINDS: [&str; 8] = [
-    "cube", "sphere", "cylinder", "capsule", "pyramid", "plane", "trigger", "empty",
+/// Objects offered by the "Add" menu. Up to "plane" they are built-in mesh names.
+pub(crate) const OBJECT_KINDS: [&str; 13] = [
+    "cube",
+    "sphere",
+    "cylinder",
+    "capsule",
+    "pyramid",
+    "plane",
+    "trigger",
+    "empty",
+    "input action",
+    "sound",
+    "room",
+    "hall",
+    "cave",
 ];
+
+/// Size, absorption, wet, damping and pre-delay of the zones among them.
+fn reverb_zone(kind: &str) -> Option<ReverbZone> {
+    let (size, absorption, wet, damping, pre_delay) = match kind {
+        "room" => ((6.0, 3.0, 6.0), 0.3, 0.2, 0.4, 0.01),
+        "hall" => ((14.0, 8.0, 20.0), 0.2, 0.3, 0.3, 0.03),
+        "cave" => ((12.0, 6.0, 12.0), 0.1, 0.4, 0.15, 0.02),
+        _ => return None,
+    };
+    Some(ReverbZone {
+        size: Vec3::new(size.0, size.1, size.2),
+        absorption,
+        wet,
+        damping,
+        pre_delay,
+        ..ReverbZone::default()
+    })
+}
 
 /// What the left mouse button does in the viewport.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -110,6 +143,12 @@ fn unique_name(world: &World, wanted: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Name of a model file without folders and ending.
+pub(crate) fn model_name(file: &str) -> &str {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    name.rsplit_once('.').map_or(name, |(name, _)| name)
+}
+
 /// Bounds of an object together with everything below it.
 pub(crate) fn assembly_bounds(world: &World, entity: Entity) -> Option<Aabb> {
     let mut all = world.descendants(entity);
@@ -126,15 +165,73 @@ fn is_only_mesh(world: &World, e: Entity) -> bool {
     world.has::<MeshCollider>(e) && !is_shape && !world.has::<Trigger>(e)
 }
 
+/// On what objects hang after a command, as far as it says so.
+fn new_parents(cmd: &EditorCommand, out: &mut HashMap<Entity, Option<Entity>>) {
+    let id = Parent::type_info().id;
+    let mut parent = Parent::default();
+    let (entity, found) = match cmd {
+        EditorCommand::Batch(cmds) => return cmds.iter().for_each(|c| new_parents(c, out)),
+        EditorCommand::SetField {
+            entity,
+            component_id,
+            field,
+            new_value,
+            ..
+        } if component_id == id => (entity, parent.set_field(field, new_value).is_ok()),
+        EditorCommand::InsertComponent {
+            entity,
+            component_id,
+            value,
+        } if component_id == id => (entity, parent.apply_dynamic(value).is_ok()),
+        EditorCommand::RemoveComponent {
+            entity,
+            component_id,
+        } if component_id == id => (entity, false),
+        EditorCommand::Respawn { entity, snapshot } => {
+            let value = snapshot.components.get(id);
+            (
+                entity,
+                value.is_some_and(|v| parent.apply_dynamic(v).is_ok()),
+            )
+        }
+        _ => return,
+    };
+    out.insert(*entity, found.then_some(parent.entity));
+}
+
 impl EditorState {
     /// Applies an undoable change to the edited scene. Objects below a parent are moved and
     /// deleted together with it.
     pub fn apply(&mut self, cmd: EditorCommand) -> Result<Option<Entity>, String> {
+        self.check_loops(&cmd)?;
         let cmd = self.with_descendants(cmd);
         let (runtime, types) = (&mut self.edit_runtime, &self.ctx.types);
         let done = self.bus.apply(runtime, types, cmd);
-        runtime.sync_colliders(&mut self.ctx);
+        runtime.sync_derived(&mut self.ctx);
+        self.dirty |= done.is_ok();
         done.map_err(|e| e.to_string())
+    }
+
+    /// An object that hangs on itself would neither move nor show up in the list as expected.
+    fn check_loops(&self, cmd: &EditorCommand) -> Result<(), String> {
+        let mut parents = HashMap::new();
+        new_parents(cmd, &mut parents);
+        let world = &self.edit_runtime.world;
+        let above = |e: Entity| {
+            let now = || world.get::<Parent>(e).map(|p| p.entity);
+            parents.get(&e).copied().unwrap_or_else(now)
+        };
+        for &start in parents.keys() {
+            let (mut seen, mut at) = (HashSet::new(), above(start));
+            while let Some(e) = at.filter(|&e| seen.insert(e)) {
+                if e == start {
+                    let error = "an object cannot hang on itself or on something below it";
+                    return Err(error.into());
+                }
+                at = above(e);
+            }
+        }
+        Ok(())
     }
 
     fn with_descendants(&self, cmd: EditorCommand) -> EditorCommand {
@@ -228,7 +325,8 @@ impl EditorState {
             self.bus.redo(runtime, types)
         }
         .map_err(|e| e.to_string())?;
-        self.edit_runtime.sync_colliders(&mut self.ctx);
+        self.edit_runtime.sync_derived(&mut self.ctx);
+        self.dirty |= done;
 
         // Select what came back; never keep a selection that is gone.
         let world = &self.edit_runtime.world;
@@ -270,6 +368,13 @@ impl EditorState {
             "trigger" => half_extents = Vec3::ONE,
             _ => {}
         }
+        let zone = reverb_zone(kind);
+        if let Some(zone) = zone {
+            half_extents.y = 0.5 * zone.size.y;
+        }
+        if kind == "input action" {
+            return self.add_input_action();
+        }
         let cell = self.free_cells_in_view((2.0 * half_extents.y).ceil() as i32);
         let position = cell.as_dvec3() + DVec3::new(0.5, half_extents.y as f64, 0.5);
 
@@ -279,8 +384,21 @@ impl EditorState {
         self.spawn_built(|_, world, e| {
             world.insert(e, Name::new(name));
             world.insert(e, TransformComponent::from_position(position));
+            if let Some(zone) = zone {
+                world.insert(e, zone);
+                return Ok(());
+            }
             match kind {
                 "empty" => return Ok(()),
+                "sound" => {
+                    let source = AudioSource {
+                        looping: true,
+                        playing: true,
+                        ..AudioSource::default()
+                    };
+                    world.insert(e, source);
+                    return Ok(());
+                }
                 "trigger" => drop(world.insert(e, Trigger::default())),
                 mesh => {
                     let look = MeshRenderer {
@@ -304,6 +422,151 @@ impl EditorState {
             }
             Ok(())
         })
+    }
+
+    pub fn model_files(&self) -> Result<Vec<String>, String> {
+        let mut files = self.ctx.list_assets()?;
+        files.retain(|key| is_model_key(key));
+        Ok(files)
+    }
+
+    /// Stands a model file on the surface in the middle of the view and selects it.
+    pub fn add_model(&mut self, file: &str) -> Result<Entity, String> {
+        let bounds = self.ctx.model(file)?.bounds();
+        let (min, max) = bounds.ok_or_else(|| format!("`{file}` has nothing to show"))?;
+        let cell = self.free_cells_in_view(((max.y - min.y).ceil() as i32).clamp(1, 64));
+        let middle = (min + max) * 0.5;
+        let corner = Vec3::new(middle.x - 0.5, min.y, middle.z - 0.5);
+        let mut label = model_name(file).to_string();
+        if let Some(first) = label.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        let name = unique_name(&self.edit_runtime.world, &label);
+        self.spawn_built(|_, world, e| {
+            let place = TransformComponent::from_position(cell.as_dvec3() - corner.as_dvec3());
+            world.insert(e, Name::new(name));
+            world.insert(e, place);
+            let look = MeshRenderer {
+                mesh: file.into(),
+                base_color: Color::WHITE,
+                ..MeshRenderer::default()
+            };
+            world.insert(e, look);
+            world.insert(e, MeshCollider::default());
+            Ok(())
+        })
+    }
+
+    /// It has no place in the world, only a name that no other action has.
+    fn add_input_action(&mut self) -> Result<Entity, String> {
+        let world = &self.edit_runtime.world;
+        let object = unique_name(world, "Input action");
+        let is_free = |name: &String| !world.iter::<InputAction>().any(|(_, a)| a.name == *name);
+        let names = (1u32..).map(|n| match n {
+            1 => "action".to_string(),
+            n => format!("action_{n}"),
+        });
+        let name = names.into_iter().find(is_free).unwrap_or_default();
+        self.spawn_built(|_, world, e| {
+            world.insert(e, Name::new(object));
+            world.insert(e, InputAction::new(&name, "", ""));
+            Ok(())
+        })
+    }
+
+    /// Turns an object that shows a whole model file into a tree with one object for each node of
+    /// it. The object itself stays as their parent. Returns how many there are.
+    pub fn expand_model(&mut self, entity: Entity) -> Result<usize, String> {
+        let world = &self.edit_runtime.world;
+        let look = world.get::<MeshRenderer>(entity).cloned();
+        let look = look.ok_or("the object shows no model")?;
+        let root = world.get::<TransformComponent>(entity);
+        let root = root.ok_or("the object has no transform")?.to_transform();
+        let file = look.mesh.clone();
+        if split_node(&file).1.is_some() {
+            return Err("this is already one node of a model".into());
+        }
+        if MeshPool::is_builtin(&file) {
+            return Err("a built-in shape has no nodes".into());
+        }
+        let model = self.ctx.model(&file)?;
+        if model.nodes.is_empty() {
+            return Err(format!("`{file}` has no nodes"));
+        }
+        if !model.skins.is_empty() {
+            return Err(format!("the skeleton holds `{file}` together"));
+        }
+        let name = |(i, name): (usize, &String)| match name.trim() {
+            "" => format!("Node {i}"),
+            _ => name.clone(),
+        };
+        let names = model.nodes.iter().map(|n| &n.name).enumerate().map(name);
+        let parents = model.nodes.iter().map(|n| n.parent);
+        let nodes: Vec<_> = names.zip(parents).collect();
+        let shows: Vec<_> = model.nodes.iter().map(|n| !n.parts.is_empty()).collect();
+        // Relative to the object, so that nothing is lost far from the origin.
+        let base = Mat4::from_trs(Vec3::ZERO, root.rotation, root.scale);
+        let places: Vec<_> = model
+            .world()
+            .iter()
+            .map(|m| decompose(&(base * *m)))
+            .collect();
+
+        let copies = self.edit_runtime.world.reserve(nodes.len());
+        let types = &self.ctx.types;
+        let mut cmds = Vec::new();
+        for (i, ((name, parent), place)) in nodes.into_iter().zip(places).enumerate() {
+            let place = place.filter(|(_, _, scale)| scale.x.min(scale.y).min(scale.z) > 0.0);
+            let (translation, rotation, scale) = place.ok_or_else(|| {
+                format!("node `{name}` is mirrored, skewed or flat, which an object cannot be")
+            })?;
+            let mut scratch = World::new();
+            let e = scratch.spawn();
+            scratch.insert(e, Name::new(name));
+            let place = TransformComponent {
+                position: root.translation + translation.as_dvec3(),
+                rotation,
+                scale,
+            };
+            scratch.insert(e, place);
+            let parent = parent.map_or(entity, |p| copies[p]);
+            scratch.insert(e, Parent { entity: parent });
+            if shows[i] {
+                let mesh = format!("{file}#{i}");
+                scratch.insert(
+                    e,
+                    MeshRenderer {
+                        mesh,
+                        ..look.clone()
+                    },
+                );
+            }
+            let snapshot = capture_entity(&scratch, types, e);
+            let entity = copies[i];
+            cmds.push(EditorCommand::Respawn { entity, snapshot });
+        }
+        // The collider took its triangles from what the object showed.
+        let world = &self.edit_runtime.world;
+        if world
+            .get::<MeshCollider>(entity)
+            .is_some_and(|c| c.mesh.is_empty())
+        {
+            cmds.push(EditorCommand::SetField {
+                entity,
+                component_id: MeshCollider::type_info().id.into(),
+                field: "mesh".into(),
+                new_value: file.to_dynamic(),
+                merge_key: None,
+            });
+        }
+        cmds.push(EditorCommand::RemoveComponent {
+            entity,
+            component_id: MeshRenderer::type_info().id.into(),
+        });
+        self.apply(EditorCommand::Batch(cmds))?;
+        self.select(Some(entity));
+        self.last_status = format!("{file}: {} objects", copies.len());
+        Ok(copies.len())
     }
 
     /// Copies the selected object with all its components and everything below it next to the
@@ -347,6 +610,10 @@ impl EditorState {
                     (ops.visit_entities)(&mut scratch, e, &mut |r| *r = copy_of(*r).unwrap_or(*r));
                 }
             }
+            // A part without its instance is an ordinary object.
+            if (scratch.get::<PrefabPart>(e)).is_some_and(|p| !copies.contains(&p.root)) {
+                scratch.remove::<PrefabPart>(e);
+            }
             let snapshot = capture_entity(&scratch, types, e);
             cmds.push(EditorCommand::Respawn { entity, snapshot });
         }
@@ -388,7 +655,7 @@ impl EditorState {
     }
 
     /// Lowest of `height` free cells on top of each other in the middle of the view.
-    fn free_cells_in_view(&self, height: i32) -> IVec3 {
+    pub(crate) fn free_cells_in_view(&self, height: i32) -> IVec3 {
         let (world, voxels) = (&self.edit_runtime.world, &self.edit_runtime.voxels);
         let ray = self
             .camera
@@ -473,6 +740,21 @@ impl EditorState {
     pub(crate) fn outlines(&self, pointer: Option<Ray>) -> Vec<Outline> {
         let world = &self.edit_runtime.world;
         let (marked, zone) = (Color::hex(0x3FB9B0), Color::hex(0xD29922));
+        let (room, fades) = (Color::hex(0x4A5CC8), Color::hex(0x2A3058));
+        let rooms = world.iter::<ReverbZone>().filter_map(|(e, zone)| {
+            let tr = world.get::<TransformComponent>(e)?;
+            let is_selected = self.selected == Some(e);
+            let frame = |more: f32, color| Outline {
+                center: tr.position,
+                rotation: tr.rotation,
+                half: zone.size * 0.5 + Vec3::splat(more),
+                color,
+            };
+            let inner = frame(0.0, if is_selected { marked } else { room });
+            // Up to there the echo fades.
+            let outer = (zone.falloff > 0.0).then(|| frame(zone.falloff, fades));
+            Some([Some(inner), outer].into_iter().flatten())
+        });
         let zones = world.iter::<Trigger>().filter_map(|(e, _)| {
             let (center, rotation, half) = collider_box(world, e)?;
             Some(Outline {
@@ -489,6 +771,8 @@ impl EditorState {
         let mark = match (self.tool, self.selected) {
             (Tool::Brush(_), _) => pointer.and_then(|ray| self.brush_preview(ray)),
             // The frame goes around everything that moves with the object.
+            // A room has a frame already.
+            (_, Some(e)) if world.has::<ReverbZone>(e) => None,
             (_, Some(e)) => assembly_bounds(world, e).or_else(|| {
                 let tr = world.get::<TransformComponent>(e)?;
                 Some(Aabb::from_center_half(
@@ -504,7 +788,7 @@ impl EditorState {
             half: b.half_extents(),
             color: marked,
         });
-        zones.chain(mark).collect()
+        zones.chain(rooms.flatten()).chain(mark).collect()
     }
 
     /// Joins the selection to the object or block under the pointer.
@@ -530,7 +814,7 @@ impl EditorState {
     /// Makes `entity` a part of the rigid body that `to` is or belongs to. It stays where it is.
     pub fn attach(&mut self, entity: Entity, to: Entity) -> Result<(), String> {
         let world = &self.edit_runtime.world;
-        if entity == to || world.descendants(entity).contains(&to) {
+        if world.would_loop(entity, to) {
             return Err("an object cannot become a part of itself".into());
         }
         if !world.has::<TransformComponent>(entity) {

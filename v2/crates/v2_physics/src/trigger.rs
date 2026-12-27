@@ -1,7 +1,7 @@
 //! Zones that let everything through and tell who is inside.
-use crate::Trigger;
 use crate::narrow::{Posed, cast, gap};
 use crate::shape::{Shape, widest_axis};
+use crate::{Layers, Trigger};
 use v2_ecs::{Entity, World};
 use v2_math::{DVec3, Vec3};
 
@@ -15,6 +15,7 @@ const FAR: f32 = 0.01;
 pub(crate) struct Moving {
     /// Body or character that the shape belongs to, or the zone itself.
     pub owner: Entity,
+    pub layers: Layers,
     pub shape: Shape,
     pub axes: [Vec3; 3],
     pub from: DVec3,
@@ -70,7 +71,8 @@ pub(crate) fn report(
             let first = order.partition_point(|o| o.0 < min - widest);
             for (_, bounds, v) in order[first..].iter().take_while(|o| o.0 <= max) {
                 let apart = (bounds.0 - center).as_vec3().abs() - bounds.1 - half;
-                if apart.x.max(apart.y).max(apart.z) > 0.0 || carriers.contains(&v.owner) {
+                let apart = apart.x.max(apart.y).max(apart.z) > 0.0;
+                if apart || carriers.contains(&v.owner) || !zone.layers.interacts(v.layers) {
                     continue;
                 }
                 let known = was_inside(&v.owner);

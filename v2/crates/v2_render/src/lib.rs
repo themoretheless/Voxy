@@ -2,15 +2,18 @@
 
 mod gpu;
 mod mesh;
+mod mesh_pass;
 mod png;
 mod renderer;
 mod shaders;
+mod texture;
 
 pub use gpu::GpuContext;
 pub use mesh::{MeshPool, MeshVertex, builtin_mesh};
 pub use png::{encode_png_rgba, write_png_rgba};
 pub use renderer::{FrameStats, Outline, RenderCamera, WorldRenderer, read_texture_rgba};
 pub use shaders::load_shader_source;
+pub use texture::GpuTexture;
 
 #[cfg(test)]
 mod tests {

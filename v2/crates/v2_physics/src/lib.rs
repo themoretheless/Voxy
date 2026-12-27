@@ -9,18 +9,21 @@ mod joint;
 mod mesh;
 mod narrow;
 mod parts;
+mod ride;
 mod shape;
+mod switch;
 mod trigger;
 
-pub use character::{PickHit, pick_entity_or_voxel, pick_zone};
+pub use character::{PickHit, objects_between, pick_entity_or_voxel, pick_on_layers, pick_zone};
 pub use components::{
-    BoxCollider, CapsuleCollider, CharacterController, CollisionMesh, Joint, JointKind,
-    MeshCollider, RigidBody, SphereCollider, Trigger, register_physics_types,
+    BoxCollider, CapsuleCollider, CharacterController, CollisionMesh, Joint, JointKind, Layers,
+    MeshCollider, Mover, RigidBody, SphereCollider, Surface, Trigger, register_physics_types,
 };
 pub use dynamics::Physics;
 pub use mesh::TriMesh;
 pub use parts::{body_of, moving_body};
 pub use shape::{collider_bounds, collider_box, overlaps};
+pub use switch::{SceneGroup, SceneSwitch, apply_switch, check_switches, step_switches};
 
 const GRAVITY: f32 = -20.0;
 

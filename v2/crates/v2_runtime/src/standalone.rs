@@ -1,12 +1,13 @@
 use crate::{
-    EngineContext, EngineRuntime, GamePlugin, GameSource, InputKey, MouseBtn, PAK_FILE, load_game,
+    EngineContext, EngineRuntime, GamePlugin, GameSource, MouseBtn, Overrides, PAK_FILE,
+    controls_path, load_game, map_keycode,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 use v2_math::Vec2;
 use v2_render::{FrameStats, GpuContext, read_texture_rgba, write_png_rgba};
-use v2_ui::UiDrawList;
+use v2_ui::{Rect, UiDrawList};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
@@ -49,6 +50,8 @@ pub fn capture_frame(
             height,
             &mut hud,
         );
+        let area = Rect::new(0.0, 0.0, width as f32, height as f32);
+        runtime.input.draw_panel(&mut hud, area);
         stats.ui_batches = hud.batches.len() as u32;
         runtime
             .renderer
@@ -79,10 +82,12 @@ pub fn run_headless_screenshot(
     Ok(stats)
 }
 
-/// Command line of a shipped game: `[--pak FILE] [--screenshot FILE [--steps N]]`.
+/// Command line of a shipped game: `[--pak FILE] [--controls FILE] [--screenshot FILE [--steps N]]`.
 /// Without `--pak` it runs `game.v2.pak` next to the executable, else the world built in code.
+/// The player's own keys are in `--controls`, else in the configuration folder of the user.
 pub fn run_player<G: GamePlugin + 'static>(mut plugin: G) -> Result<(), String> {
     let mut pak = None;
+    let mut controls = controls_path(plugin.name());
     let mut screenshot = None;
     let mut steps = 20;
     let mut args = std::env::args().skip(1);
@@ -90,6 +95,7 @@ pub fn run_player<G: GamePlugin + 'static>(mut plugin: G) -> Result<(), String> 
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
             "--pak" => pak = Some(PathBuf::from(value()?)),
+            "--controls" => controls = Some(PathBuf::from(value()?)),
             "--screenshot" => screenshot = Some(value()?),
             "--steps" => steps = value()?.parse().map_err(|e| format!("--steps: {e}"))?,
             _ => return Err(format!("unknown argument `{arg}`")),
@@ -104,7 +110,7 @@ pub fn run_player<G: GamePlugin + 'static>(mut plugin: G) -> Result<(), String> 
         .map_or(GameSource::Code, GameSource::Pak);
 
     let Some(out) = screenshot else {
-        return run_standalone(plugin, source);
+        return run_standalone(plugin, source, controls);
     };
     let stats = run_headless_screenshot(&mut plugin, &source, 1280, 720, steps, &out)?;
     println!(
@@ -115,14 +121,19 @@ pub fn run_player<G: GamePlugin + 'static>(mut plugin: G) -> Result<(), String> 
 }
 
 /// Runs a shipped standalone game directly on the swapchain — ZERO editor code linked!
+/// The keys that the player changes are kept in `controls`.
 pub fn run_standalone<G: GamePlugin + 'static>(
     mut plugin: G,
     source: GameSource,
+    controls: Option<PathBuf>,
 ) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     let mut app = StandaloneApp {
         plugin: &mut plugin,
         source,
+        controls,
+        saved: Overrides::default(),
+        problem: None,
         window: None,
         surface: None,
         config: None,
@@ -141,6 +152,11 @@ pub fn run_standalone<G: GamePlugin + 'static>(
 struct StandaloneApp<'a> {
     plugin: &'a mut dyn GamePlugin,
     source: GameSource,
+    controls: Option<PathBuf>,
+    /// What the file has.
+    saved: Overrides,
+    /// Trouble with the bindings that has been reported.
+    problem: Option<String>,
     window: Option<Arc<Window>>,
     surface: Option<wgpu::Surface<'static>>,
     config: Option<wgpu::SurfaceConfiguration>,
@@ -205,7 +221,13 @@ impl ApplicationHandler for StandaloneApp<'_> {
             }
         };
         let _ = runtime.audio.try_start_output();
-        runtime.input.viewport_focused = true;
+        if let Some(path) = &self.controls {
+            match Overrides::load(path) {
+                Ok(own) => self.saved = own,
+                Err(e) => eprintln!("{e}"),
+            }
+            runtime.input.set_overrides(self.saved.clone());
+        }
         runtime.input.viewport_size = Vec2::new(config.width as f32, config.height as f32);
 
         self.window = Some(window);
@@ -235,11 +257,11 @@ impl ApplicationHandler for StandaloneApp<'_> {
                 surface.configure(&ctx.gpu.device, config);
                 runtime.input.viewport_size = Vec2::new(config.width as f32, config.height as f32);
             }
-            WindowEvent::Focused(false) => runtime.input.release_all(),
-            WindowEvent::KeyboardInput { event: kev, .. } => {
+            WindowEvent::Focused(focused) => runtime.input.set_focused(focused),
+            WindowEvent::KeyboardInput { event: kev, .. } if !kev.repeat => {
                 if let PhysicalKey::Code(code) = kev.physical_key {
                     let pressed = kev.state == ElementState::Pressed;
-                    if code == KeyCode::Escape && pressed {
+                    if code == KeyCode::Escape && pressed && !runtime.input.panel_open() {
                         event_loop.exit();
                         return;
                     }
@@ -250,8 +272,7 @@ impl ApplicationHandler for StandaloneApp<'_> {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let p = Vec2::new(position.x as f32, position.y as f32);
-                runtime.input.mouse_delta += p - runtime.input.mouse_pos;
-                runtime.input.mouse_pos = p;
+                runtime.input.on_pointer(p);
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let pressed = state == ElementState::Pressed;
@@ -260,10 +281,10 @@ impl ApplicationHandler for StandaloneApp<'_> {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                runtime.input.scroll_delta += match delta {
+                runtime.input.on_scroll(match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => (p.y / 32.0) as f32,
-                };
+                });
             }
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
@@ -271,6 +292,11 @@ impl ApplicationHandler for StandaloneApp<'_> {
                 self.last_frame = now;
 
                 runtime.advance(ctx, self.plugin, dt);
+                let problem = runtime.input.problem();
+                if problem != self.problem {
+                    problem.iter().for_each(|p| eprintln!("{p}"));
+                    self.problem = problem;
+                }
 
                 let frame = match surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(f)
@@ -302,6 +328,9 @@ impl ApplicationHandler for StandaloneApp<'_> {
                     config.height,
                     &mut hud,
                 );
+                let size = runtime.input.viewport_size;
+                let area = Rect::new(0.0, 0.0, size.x, size.y);
+                runtime.input.draw_panel(&mut hud, area);
                 runtime.renderer.render_ui(
                     &ctx.gpu,
                     &view,
@@ -316,6 +345,14 @@ impl ApplicationHandler for StandaloneApp<'_> {
             }
             _ => {}
         }
+        if let Some(path) = &self.controls
+            && *runtime.input.overrides() != self.saved
+        {
+            self.saved = runtime.input.overrides().clone();
+            if let Err(e) = self.saved.save(path) {
+                eprintln!("{e}");
+            }
+        }
         window.request_redraw();
     }
 
@@ -323,32 +360,6 @@ impl ApplicationHandler for StandaloneApp<'_> {
         if let Some(w) = &self.window {
             w.request_redraw();
         }
-    }
-}
-
-pub fn map_keycode(code: KeyCode) -> Option<InputKey> {
-    match code {
-        KeyCode::KeyW => Some(InputKey::W),
-        KeyCode::KeyA => Some(InputKey::A),
-        KeyCode::KeyS => Some(InputKey::S),
-        KeyCode::KeyD => Some(InputKey::D),
-        KeyCode::Space => Some(InputKey::Space),
-        KeyCode::ShiftLeft | KeyCode::ShiftRight => Some(InputKey::Shift),
-        KeyCode::ArrowUp => Some(InputKey::Up),
-        KeyCode::ArrowDown => Some(InputKey::Down),
-        KeyCode::ArrowLeft => Some(InputKey::Left),
-        KeyCode::ArrowRight => Some(InputKey::Right),
-        KeyCode::Digit1 => Some(InputKey::Digit1),
-        KeyCode::Digit2 => Some(InputKey::Digit2),
-        KeyCode::Digit3 => Some(InputKey::Digit3),
-        KeyCode::Digit4 => Some(InputKey::Digit4),
-        KeyCode::Escape => Some(InputKey::Escape),
-        KeyCode::F5 => Some(InputKey::F5),
-        KeyCode::F6 => Some(InputKey::F6),
-        KeyCode::KeyZ => Some(InputKey::Z),
-        KeyCode::KeyY => Some(InputKey::Y),
-        KeyCode::Period => Some(InputKey::Period),
-        _ => None,
     }
 }
 

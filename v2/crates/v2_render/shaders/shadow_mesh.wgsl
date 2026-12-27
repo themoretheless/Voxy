@@ -1,16 +1,25 @@
 #include "frame_uniform.wgsl"
+#include "mesh_instance.wgsl"
 
-struct MeshUniform {
-    model: mat4x4<f32>,
-    base_color: vec4<f32>,
-    emissive_pad: vec4<f32>,
-    pbr: vec4<f32>,
+struct VsOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    // x = alpha, y = alpha from which on it is seen
+    @location(1) alpha: vec2<f32>,
 };
 
-@group(1) @binding(0) var<uniform> obj: MeshUniform;
-
 @vertex
-fn vs_main(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
-    let world_rel = obj.model * vec4<f32>(pos, 1.0);
-    return frame.light_view_proj * world_rel;
+fn vs_main(in: MeshIn) -> VsOut {
+    var out: VsOut;
+    out.clip_pos = frame.light_view_proj * vec4<f32>(mesh_position(in), 1.0);
+    out.uv = in.uv;
+    out.alpha = vec2<f32>(in.color.a * in.base_color.a, in.more.y);
+    return out;
+}
+
+@fragment
+fn fs_cutout(in: VsOut) {
+    if (is_hidden(textureSample(color_map, color_sampler, in.uv).a * in.alpha.x, in.alpha.y)) {
+        discard;
+    }
 }

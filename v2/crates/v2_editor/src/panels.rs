@@ -1,8 +1,10 @@
 //! Left column of the editor: the object list with its actions, and the block palette.
 
-use crate::edit::OBJECT_KINDS;
+use crate::edit::{OBJECT_KINDS, model_name};
+use crate::prefabs::prefab_label;
 use crate::{EditorMode, EditorState, Tool};
-use v2_ecs::{Name, TransformComponent};
+use v2_assets::is_model_key;
+use v2_ecs::{Entity, Inactive, MeshRenderer, Name, PrefabInstance, TransformComponent};
 use v2_math::{Color, Vec2};
 use v2_physics::{Joint, JointKind};
 use v2_ui::{Rect, UiContext};
@@ -61,6 +63,16 @@ impl EditorState {
             for (clicked, menu) in [(add, Menu::Add), (join, Menu::Join)] {
                 if clicked {
                     self.menu = (self.menu != Some(menu)).then_some(menu);
+                    if self.menu == Some(Menu::Add) {
+                        self.prefabs = self.prefab_keys();
+                        let models = self.model_files();
+                        // As many as leave some room for the list of objects.
+                        let rows = ((rect.h - 160.0) / 27.0) as usize;
+                        let others = OBJECT_KINDS.len() + self.prefabs.len();
+                        self.models = models.clone().unwrap_or_default();
+                        self.models.truncate((rows * 2).saturating_sub(others));
+                        self.report(models);
+                    }
                 }
             }
             if copy {
@@ -91,10 +103,21 @@ impl EditorState {
         just_opened: bool,
     ) -> f32 {
         let labels: Vec<String> = match menu {
-            Menu::Add => OBJECT_KINDS.iter().map(|k| k.to_string()).collect(),
+            Menu::Add => {
+                let prefabs = self.prefabs.iter().map(|key| prefab_label(key));
+                let models = self.models.iter().map(|key| model_name(key));
+                let labels = OBJECT_KINDS.into_iter().chain(prefabs).chain(models);
+                labels.map(|l| l.chars().take(12).collect()).collect()
+            }
             Menu::Join => {
                 let joints = JOINT_KINDS.iter().map(|k| format!("{k:?}"));
-                joints.chain(["Part of".to_string()]).collect()
+                let mut labels: Vec<_> = joints.chain(["Part of".to_string()]).collect();
+                let world = &self.edit_runtime.world;
+                let look = self.selected.and_then(|e| world.get::<MeshRenderer>(e));
+                if look.is_some_and(|look| is_model_key(&look.mesh)) {
+                    labels.push("Expand".into());
+                }
+                labels
             }
         };
         for (i, label) in labels.iter().enumerate() {
@@ -104,8 +127,22 @@ impl EditorState {
                 self.menu = None;
                 match menu {
                     Menu::Add => {
-                        let result = self.add_object(label);
+                        let file = i.checked_sub(OBJECT_KINDS.len());
+                        let prefab = file.and_then(|i| self.prefabs.get(i).cloned());
+                        let result = match (file, prefab) {
+                            (None, _) => self.add_object(OBJECT_KINDS[i]),
+                            (_, Some(key)) => self.place_prefab(&key, None),
+                            (Some(i), None) => {
+                                self.add_model(&self.models[i - self.prefabs.len()].clone())
+                            }
+                        };
                         self.report(result);
+                    }
+                    Menu::Join if label == "Expand" => {
+                        if let Some(entity) = self.selected {
+                            let result = self.expand_model(entity);
+                            self.report(result);
+                        }
                     }
                     Menu::Join => {
                         self.tool = JOINT_KINDS.get(i).map_or(Tool::Attach, |&k| Tool::Join(k))
@@ -137,7 +174,12 @@ impl EditorState {
                 .map(|n| n.value.clone())
                 .unwrap_or_else(|| format!("Entity #{}", e.index));
             let label = "  ".repeat(depth.min(4)) + &label;
-            if ui.selectable_row(&label, self.selected == Some(e)) {
+            let color = match (world.has::<Inactive>(e), world.has::<PrefabInstance>(e)) {
+                (true, _) => 0x6E7681,
+                (false, true) => 0x79C0FF,
+                (false, false) => 0xC9D1D9,
+            };
+            if ui.tinted_row(&label, self.selected == Some(e), Color::hex(color)) {
                 clicked = Some(e);
             }
         }
@@ -146,6 +188,35 @@ impl EditorState {
         if clicked.is_some() {
             self.select(clicked);
             self.tool = Tool::Select;
+        }
+    }
+
+    /// Below the components of an object: what can be done with it and a prefab.
+    pub(crate) fn draw_prefab_buttons(&mut self, ui: &mut UiContext, selected: Entity) {
+        if let Some((component, field)) = self.text_state.revert.take() {
+            let result = self.revert_value(selected, &component, field.as_deref());
+            self.report(result);
+        }
+        // The list of components takes their place.
+        if self.text_state.adding_component {
+            return;
+        }
+        let grey = Color::hex(0x212832);
+        if self.instance_of(selected).is_none() {
+            if ui.button("Make prefab", grey) {
+                let key = self.free_prefab_key(selected);
+                let result = self.make_prefab(selected, &key);
+                self.report(result);
+            }
+            return;
+        }
+        if ui.button("Revert to prefab", grey) {
+            let result = self.revert_prefab(selected);
+            self.report(result);
+        }
+        if ui.button("Apply to prefab", grey) {
+            let result = self.apply_prefab(selected);
+            self.report(result);
         }
     }
 

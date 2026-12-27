@@ -256,7 +256,8 @@ impl Reflect for u32 {
     fn apply_dynamic(&mut self, value: &DynamicValue) -> Result<(), ReflectError> {
         let mut tmp = *self as u64;
         tmp.apply_dynamic(value)?;
-        *self = tmp as u32;
+        let small = u32::try_from(tmp);
+        *self = small.map_err(|_| ReflectError::TypeMismatch("expected at most 4294967295"))?;
         Ok(())
     }
 }

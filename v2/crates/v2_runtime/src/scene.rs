@@ -1,3 +1,4 @@
+use crate::prefab::{LINKED_VERSION, Library, Linked, ReadText};
 use std::collections::BTreeMap;
 use v2_ecs::{
     JsonValue, TypeRegistry, World, WorldSnapshot, capture_scene_snapshot, parse_json,
@@ -44,6 +45,55 @@ impl SceneDocument {
             (v, _) => return Err(format!("unsupported scene version {v}")),
         };
         Ok(Self { entities, voxels })
+    }
+
+    /// Reads a scene that may have links to prefabs. Those are looked up in `library` first.
+    pub fn open(
+        text: &str,
+        library: &mut Library,
+        types: &TypeRegistry,
+        read: ReadText,
+    ) -> Result<Self, String> {
+        let root = parse_json(text).map_err(|e| e.to_string())?;
+        let version = root.get("version").and_then(JsonValue::as_f64);
+        if version != Some(LINKED_VERSION as f64) {
+            return Self::from_json(text);
+        }
+        let voxels = root.get("voxels");
+        let voxels = voxels.ok_or("scene is missing its `voxels` section")?;
+        Ok(Self {
+            voxels: Some(voxels_from_value(voxels)?),
+            entities: library.expand(&Linked::from_value(&root)?, types, read)?,
+        })
+    }
+
+    /// Text of the scene with links to its prefabs.
+    pub fn save(
+        &self,
+        library: &mut Library,
+        types: &TypeRegistry,
+        read: ReadText,
+    ) -> Result<String, String> {
+        let linked = library.collapse(&self.entities, &BTreeMap::new(), types, read)?;
+        self.save_linked(linked)
+    }
+
+    /// The same with links that are known already.
+    pub fn save_linked(&self, linked: Linked) -> Result<String, String> {
+        let voxels = self.voxels.as_ref().ok_or("a scene needs voxels")?;
+        if linked.instances.is_empty() {
+            let version = self.entities.version;
+            let entities = linked.entities;
+            let entities = WorldSnapshot { version, entities };
+            return Self {
+                entities,
+                voxels: Some(voxels.clone()),
+            }
+            .to_json();
+        }
+        let mut root = linked.to_value();
+        root.insert("voxels".into(), voxels_to_value(voxels)?);
+        Ok(to_json_pretty(&JsonValue::Object(root)))
     }
 }
 

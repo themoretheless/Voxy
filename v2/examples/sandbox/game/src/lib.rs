@@ -1,17 +1,22 @@
 //! Sandbox game demonstrating 3D PBR + Voxel World + Reflect + Physics
 //! with ZERO dependency on `v2_editor`.
 
-use v2_audio::{AudioListener, AudioSource, spawn_sfx};
+use std::sync::OnceLock;
+use v2_assets::{AudioClip, Generator, encode_wav_adpcm};
+use v2_audio::{AudioBus, AudioBuses, AudioListener, AudioSource, ReverbZone, Rolloff, spawn_sfx};
 use v2_ecs::{
-    Camera3D, DirectionalLight, Entity, MeshRenderer, Name, Parent, Reflect, TransformComponent,
-    TypeRegistry, World,
+    Active, Camera3D, DirectionalLight, Entity, MeshRenderer, Name, Parent, Reflect,
+    TransformComponent, TypeRegistry, World,
 };
 use v2_math::{Color, DVec3, Quat, Ray, Vec3};
 use v2_physics::{
-    BoxCollider, CapsuleCollider, CharacterController, Joint, JointKind, MeshCollider, RigidBody,
-    SphereCollider, Trigger,
+    BoxCollider, CapsuleCollider, CharacterController, Joint, JointKind, MeshCollider, Mover,
+    RigidBody, SceneGroup, SceneSwitch, SphereCollider, Surface, Trigger,
 };
-use v2_runtime::{FrameStats, GamePlugin, InputKey, InputState, MouseBtn};
+use v2_runtime::{
+    EmbeddedFiles, FrameStats, GamePlugin, InputAction, InputKey, InputState, MAIN_SCENE, MouseBtn,
+    load_scene,
+};
 use v2_ui::UiDrawList;
 use v2_world::{BlockId, VoxelWorld, raycast_voxels};
 
@@ -68,6 +73,85 @@ impl Default for Welcome {
             times: 5.0,
         }
     }
+}
+
+#[derive(Reflect, Clone, Copy, Debug)]
+#[reflect(
+    id = "sandbox.lift",
+    category = "Sandbox",
+    persist,
+    validate = Self::validate,
+    doc = "Takes a platform up and down between two heights"
+)]
+pub struct Lift {
+    #[reflect(speed = 0.1)]
+    pub low: f32,
+    #[reflect(speed = 0.1)]
+    pub high: f32,
+    #[reflect(range = 1.0..=60.0, speed = 0.5, doc = "Seconds up and down again")]
+    pub period: f32,
+    #[reflect(read_only, doc = "Seconds since it was at the bottom")]
+    pub time: f32,
+}
+
+impl Default for Lift {
+    fn default() -> Self {
+        Self {
+            low: 0.0,
+            high: 3.0,
+            period: 8.0,
+            time: 0.0,
+        }
+    }
+}
+
+impl Lift {
+    fn validate(&mut self) -> Result<(), String> {
+        if self.period > 0.0 {
+            return Ok(());
+        }
+        Err("period must be > 0".into())
+    }
+}
+
+#[derive(Reflect, Clone, Debug)]
+#[reflect(
+    id = "sandbox.door",
+    category = "Sandbox",
+    persist,
+    doc = "Next to a Trigger: a character that comes in goes on in another scene"
+)]
+pub struct Door {
+    #[reflect(doc = "Name of the scene, `main` for the first one")]
+    pub scene: String,
+}
+
+impl Default for Door {
+    fn default() -> Self {
+        Self {
+            scene: MAIN_SCENE.into(),
+        }
+    }
+}
+
+/// Two arrows on a pole. A test of the sandbox editor makes this file.
+pub const SIGNPOST: &str = "models/signpost.glb";
+
+fn spawn_signpost(world: &mut World) {
+    let e = world.spawn();
+    world.insert(e, Name::new("Signpost"));
+    let place = TransformComponent {
+        rotation: Quat::from_rotation_y(0.35),
+        ..TransformComponent::from_position(DVec3::new(-1.6, 6.0, 1.2))
+    };
+    world.insert(e, place);
+    let look = MeshRenderer {
+        mesh: SIGNPOST.into(),
+        base_color: Color::WHITE,
+        ..MeshRenderer::default()
+    };
+    world.insert(e, look);
+    world.insert(e, MeshCollider::default());
 }
 
 fn spawn_box(world: &mut World, name: &str, position: DVec3, scale: Vec3, color: u32) -> Entity {
@@ -145,6 +229,7 @@ fn spawn_lantern(world: &mut World) {
         let link = spawn_box(world, name, position, scale, 0xF6C453);
         let body = RigidBody {
             mass: if last { 2.0 } else { 0.5 },
+            linear_damping: 0.2,
             angular_damping: 0.8,
             ..RigidBody::default()
         };
@@ -208,23 +293,245 @@ fn spawn_log(world: &mut World) {
     }
 }
 
-/// Zone around the beacon in which it notices the player.
-fn spawn_welcome_zone(world: &mut World, beacon: Entity) {
+/// Two pads that feel different under the same crate: ice and a trampoline.
+fn spawn_pads(world: &mut World) {
+    let pads = [
+        ("Ice", -5.8, 0xBFE3EE, 0.02, 0.0),
+        ("Trampoline", 5.8, 0x4B5A8A, 0.6, 0.9),
+    ];
+    for (name, x, color, friction, restitution) in pads {
+        let (at, size) = (DVec3::new(x, 6.1, 4.4), Vec3::new(2.6, 0.2, 2.6));
+        let pad = spawn_box(world, name, at, size, color);
+        let surface = Surface {
+            friction,
+            restitution,
+        };
+        world.insert(pad, surface);
+        let above = at + DVec3::new(0.0, 2.4, 0.0);
+        let label = format!("{name}Crate");
+        let load = spawn_box(world, &label, above, Vec3::splat(0.6), 0xB98A55);
+        make_dynamic(world, load, RigidBody::default());
+    }
+}
+
+/// Things to climb and to ride on: stairs, a lift and a carousel.
+fn spawn_rides(world: &mut World) {
+    for i in 1..=4 {
+        let high = 0.25 * i as f32;
+        let at = DVec3::new(-1.0 + 0.5 * i as f64, 6.0 + 0.5 * high as f64, -3.6);
+        spawn_box(world, "Stair", at, Vec3::new(0.5, high, 1.6), 0x8C8375);
+    }
+    let (low, size) = (6.1, Vec3::new(2.0, 0.2, 2.0));
+    let lift = spawn_box(world, "Lift", DVec3::new(6.4, low, -0.6), size, 0xC98A2B);
+    let swing = Lift {
+        low: low as f32,
+        high: 9.0,
+        ..Lift::default()
+    };
+    world.insert(lift, swing);
+    let (at, size) = (DVec3::new(-5.2, 6.1, -0.4), Vec3::new(2.8, 0.2, 2.8));
+    let carousel = spawn_box(world, "Carousel", at, size, 0x7C5AA6);
+    let mover = Mover {
+        turn: 30.0,
+        ..Mover::default()
+    };
+    world.insert(carousel, mover);
+}
+
+fn spawn_zone(world: &mut World, name: &str, at: DVec3, half_extents: Vec3) -> Entity {
     let zone = world.spawn();
-    world.insert(zone, Name::new("BeaconZone"));
-    let at = DVec3::new(0.5, 8.0, 0.5);
+    world.insert(zone, Name::new(name));
     world.insert(zone, TransformComponent::from_position(at));
     let collider = BoxCollider {
-        half_extents: Vec3::new(3.6, 2.0, 3.6),
+        half_extents,
         is_static: true,
     };
     world.insert(zone, collider);
     world.insert(zone, Trigger::default());
+    zone
+}
+
+/// Sign that goes round with the post it hangs on.
+fn spawn_sign(world: &mut World) {
+    let at = DVec3::new(-5.0, 7.2, 4.6);
+    let post = spawn_box(world, "SignPost", at, Vec3::new(0.16, 2.4, 0.16), 0x6B4A2E);
+    let speed_deg = Vec3::new(0.0, 24.0, 0.0);
+    world.insert(post, Rotator { speed_deg });
+    let at = at + DVec3::new(0.52, 0.85, 0.0);
+    let sign = spawn_box(world, "Sign", at, Vec3::new(0.9, 0.5, 0.06), 0xE8B954);
+    world.insert(sign, Parent { entity: post });
+}
+
+/// Night falls for a player who walks to the east end of the island, and day breaks on the way
+/// back.
+fn spawn_night(world: &mut World, sun: Entity) {
+    let group = |name: &str| SceneGroup { name: name.into() };
+    let moon = world.spawn();
+    world.insert(moon, Name::new("MoonLight"));
+    let light = DirectionalLight {
+        direction: Vec3::new(-0.45, 0.8, 0.3).normalize(),
+        color: Color::rgb(0.45, 0.6, 1.0),
+        intensity: 0.7,
+        cast_shadows: true,
+    };
+    world.insert(moon, light);
+    world.insert(moon, Active { on: false });
+    world.insert(moon, group("night"));
+    world.insert(sun, group("day"));
+    for (name, x, enable, disable) in [
+        ("DayZone", 12.0, "day", "night"),
+        ("NightZone", 17.0, "night", "day"),
+    ] {
+        let half = Vec3::new(1.5, 8.0, 20.0);
+        let zone = spawn_zone(world, name, DVec3::new(x, 8.0, 0.0), half);
+        let switch = SceneSwitch {
+            actor: "player".into(),
+            enable: vec![enable.into()],
+            disable: vec![disable.into()],
+        };
+        world.insert(zone, switch);
+    }
+}
+
+/// Way down to the other scene of the project.
+fn spawn_cellar_door(world: &mut World) {
+    let at = DVec3::new(-7.9, 7.1, 0.5);
+    spawn_box(world, "CellarDoor", at, Vec3::new(0.2, 2.2, 1.6), 0x3A2A1C);
+    let half = Vec3::new(0.35, 1.1, 0.8);
+    let zone = spawn_zone(
+        world,
+        "CellarEntrance",
+        at + DVec3::new(0.5, 0.0, 0.0),
+        half,
+    );
+    let scene = "cellar".to_string();
+    world.insert(zone, Door { scene });
+}
+
+/// Zone around the beacon in which it notices the player.
+fn spawn_welcome_zone(world: &mut World, beacon: Entity) {
+    let half = Vec3::new(3.6, 2.0, 3.6);
+    let zone = spawn_zone(world, "BeaconZone", DVec3::new(0.5, 8.0, 0.5), half);
     let welcome = Welcome {
         target: beacon,
         ..Welcome::default()
     };
     world.insert(zone, welcome);
+}
+
+/// Everything the player can do. The keys can be changed in the inspector, in the game with F2.
+fn spawn_actions(world: &mut World) {
+    let stick = |name, positive, negative| InputAction {
+        dead_zone: 0.05,
+        ..InputAction::new(name, positive, negative)
+    };
+    let actions = [
+        stick("move_x", "D, Pad LX", "A"),
+        stick("move_z", "S, Pad LY", "W"),
+        stick("look_x", "Right, Pad RX", "Left"),
+        stick("look_y", "Down, Pad RY", "Up"),
+        InputAction::new("jump", "Space, Pad South", ""),
+        InputAction::new("dig", "Mouse Left, Pad RT", ""),
+        InputAction::new("place", "Mouse Right, Pad LT", ""),
+        InputAction::new("slot_1", "1, Pad Left", ""),
+        InputAction::new("slot_2", "2, Pad Up", ""),
+        InputAction::new("slot_3", "3, Pad Right", ""),
+        InputAction::new("slot_4", "4, Pad Down", ""),
+    ];
+    for action in actions {
+        let e = world.spawn();
+        world.insert(e, Name::new(format!("Input {}", action.name)));
+        world.insert(e, action);
+    }
+}
+
+/// Long enough to be read from its file while it plays.
+pub const WIND: &str = "sounds/wind.wav";
+
+/// Wind and a low hum, 20 s that end as they begin.
+fn wind() -> Vec<u8> {
+    static FILE: OnceLock<Vec<u8>> = OnceLock::new();
+    let file = FILE.get_or_init(|| {
+        const RATE: usize = 22_050;
+        const LENGTH: usize = 20 * RATE;
+        const FADE: usize = 2 * RATE;
+        let mut seed = 7u32;
+        let (mut low, mut lower) = (0.0f32, 0.0f32);
+        let noise: Vec<f32> = (0..LENGTH + FADE)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let x = seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
+                low += (x - low) * 0.08;
+                lower += (low - lower) * 0.08;
+                lower
+            })
+            .collect();
+        // What waves in it has to fit in a whole number of times.
+        let wave = |i: usize, times: f32| {
+            let turn = i as f32 * times / LENGTH as f32;
+            (turn.fract() * std::f32::consts::TAU).sin()
+        };
+        let sample = |i: usize| {
+            // The end of the noise fades into what comes before its beginning.
+            let back = (FADE.saturating_sub(i)) as f32 / FADE as f32;
+            let noise = noise[i] * (1.0 - back).sqrt()
+                + noise.get(LENGTH + i).unwrap_or(&0.0) * back.sqrt();
+            let gust = 0.55 + 0.25 * wave(i, 3.0) + 0.2 * wave(i, 7.0);
+            2.2 * noise * gust + 0.02 * wave(i, 1_100.0)
+        };
+        encode_wav_adpcm(&AudioClip {
+            sample_rate: RATE as u32,
+            channels: 1,
+            samples: (0..LENGTH).map(|i| sample(i).clamp(-1.0, 1.0)).collect(),
+        })
+    });
+    file.clone()
+}
+
+/// The arch in the north echoes, and a chime behind one of its pillars is hard to hear from the
+/// front.
+fn spawn_sounds(world: &mut World) {
+    let place = |world: &mut World, name: &str, at: DVec3| {
+        let e = world.spawn();
+        world.insert(e, Name::new(name));
+        world.insert(e, TransformComponent::from_position(at));
+        e
+    };
+    let echo = place(world, "ArchEcho", DVec3::new(0.5, 9.5, -11.5));
+    let zone = ReverbZone {
+        size: Vec3::new(10.0, 7.0, 8.0),
+        absorption: 0.12,
+        wet: 0.4,
+        ..ReverbZone::default()
+    };
+    world.insert(echo, zone);
+    let chime = place(world, "ArchChime", DVec3::new(-3.5, 9.7, -13.5));
+    let source = AudioSource {
+        gain: 0.4,
+        pitch: 0.75,
+        looping: true,
+        playing: true,
+        max_distance: 18.0,
+        rolloff: Rolloff::Linear,
+        min_distance: 2.0,
+        ..AudioSource::default()
+    };
+    world.insert(chime, source);
+    let wind = place(world, "Wind", DVec3::new(0.0, 14.0, 0.0));
+    let source = AudioSource {
+        clip: WIND.into(),
+        gain: 0.35,
+        looping: true,
+        playing: true,
+        spatial: false,
+        reverb: 0.0,
+        bus: AudioBus::Ambience,
+        ..AudioSource::default()
+    };
+    world.insert(wind, source);
+    let volume = world.spawn();
+    world.insert(volume, Name::new("Volume"));
+    world.insert(volume, AudioBuses::default());
 }
 
 #[derive(Default)]
@@ -239,6 +546,16 @@ impl GamePlugin for SandboxGame {
         types.register::<Rotator>();
         types.register::<BuilderState>();
         types.register::<Welcome>();
+        types.register::<Lift>();
+        types.register::<Door>();
+    }
+
+    fn assets(&self) -> EmbeddedFiles {
+        &[(SIGNPOST, include_bytes!("../assets/models/signpost.glb"))]
+    }
+
+    fn generated_assets(&self) -> Vec<(&'static str, Generator)> {
+        vec![(WIND, wind)]
     }
 
     fn setup_world(&mut self, world: &mut World, voxels: &mut VoxelWorld) {
@@ -282,6 +599,7 @@ impl GamePlugin for SandboxGame {
             CharacterController {
                 yaw: 0.0,
                 pitch: 0.08,
+                step_height: 1.01,
                 ..CharacterController::default()
             },
         );
@@ -308,6 +626,7 @@ impl GamePlugin for SandboxGame {
                 metallic: 0.35,
                 emissive: Vec3::new(0.18, 0.95, 0.88),
                 cast_shadows: true,
+                ..MeshRenderer::default()
             },
         );
         world.insert(
@@ -333,6 +652,7 @@ impl GamePlugin for SandboxGame {
                 spatial: true,
                 max_distance: 24.0,
                 playing: true,
+                ..AudioSource::default()
             },
         );
 
@@ -409,6 +729,7 @@ impl GamePlugin for SandboxGame {
                     metallic: p.metal,
                     emissive: Vec3::ZERO,
                     cast_shadows: true,
+                    ..MeshRenderer::default()
                 },
             );
             let is_static = p.is_static;
@@ -437,10 +758,13 @@ impl GamePlugin for SandboxGame {
             }
         }
 
+        spawn_signpost(world);
         spawn_vane(world);
         spawn_lantern(world);
         spawn_stool(world);
         spawn_log(world);
+        spawn_pads(world);
+        spawn_rides(world);
         spawn_welcome_zone(world, beacon);
 
         // A pile of crates to walk into.
@@ -475,6 +799,18 @@ impl GamePlugin for SandboxGame {
                 world.insert(e, RigidBody::default());
             }
         }
+
+        world.insert(
+            player,
+            SceneGroup {
+                name: "player".into(),
+            },
+        );
+        spawn_sign(world);
+        spawn_night(world, sun);
+        spawn_cellar_door(world);
+        spawn_sounds(world);
+        spawn_actions(world);
     }
 
     fn fixed_update(
@@ -505,6 +841,23 @@ impl GamePlugin for SandboxGame {
             spawn_sfx(world, "chime", 0.6, 1.5, Some(at));
         }
 
+        let doors: Vec<String> = (world.iter::<Door>())
+            .filter(|(zone, _)| {
+                let entered = world.get::<Trigger>(*zone).map(|t| t.entered.iter());
+                let mut entered = entered.into_iter().flatten();
+                entered.any(|&e| world.has::<CharacterController>(e))
+            })
+            .map(|(_, door)| door.scene.clone())
+            .collect();
+        for scene in doors {
+            load_scene(world, scene);
+        }
+        // Where nothing can be built the key for the fourth block leads back to the island.
+        let can_build = world.iter::<BuilderState>().next().is_some();
+        if !can_build && input.key_pressed(InputKey::Digit4) {
+            load_scene(world, MAIN_SCENE);
+        }
+
         // Rotate animated entities.
         let rotators: Vec<_> = world.iter::<Rotator>().map(|(e, &r)| (e, r)).collect();
         for (e, rot) in rotators {
@@ -517,6 +870,16 @@ impl GamePlugin for SandboxGame {
             }
         }
 
+        let lifts: Vec<_> = world.iter::<Lift>().map(|(e, &l)| (e, l)).collect();
+        for (e, mut lift) in lifts {
+            lift.time = (lift.time + dt) % lift.period;
+            let up = 0.5 - 0.5 * (std::f32::consts::TAU * lift.time / lift.period).cos();
+            if let Some(tr) = world.get_mut::<TransformComponent>(e) {
+                tr.position.y = (lift.low + (lift.high - lift.low) * up) as f64;
+            }
+            world.insert(e, lift);
+        }
+
         // Update player movement & voxel editing.
         let Some(player) = world.iter::<CharacterController>().next().map(|(e, _)| e) else {
             return;
@@ -527,55 +890,33 @@ impl GamePlugin for SandboxGame {
             .copied()
             .unwrap_or_default();
 
-        if input.key_down(InputKey::Left) {
-            cc.yaw += 1.8 * dt;
-        }
-        if input.key_down(InputKey::Right) {
-            cc.yaw -= 1.8 * dt;
-        }
-        if input.key_down(InputKey::Up) {
-            cc.pitch = (cc.pitch + 1.3 * dt).clamp(-1.45, 1.45);
-        }
-        if input.key_down(InputKey::Down) {
-            cc.pitch = (cc.pitch - 1.3 * dt).clamp(-1.45, 1.45);
-        }
+        cc.yaw -= input.action("look_x").value * 1.8 * dt;
+        cc.pitch = (cc.pitch - input.action("look_y").value * 1.3 * dt).clamp(-1.45, 1.45);
         if input.mouse_down(MouseBtn::Right) {
             cc.yaw -= input.mouse_delta.x * 0.005;
             cc.pitch = (cc.pitch - input.mouse_delta.y * 0.005).clamp(-1.45, 1.45);
         }
 
         let yaw_q = Quat::from_rotation_y(cc.yaw);
-        let fwd = yaw_q.rotate_vec3(Vec3::NEG_Z);
-        let right = yaw_q.rotate_vec3(Vec3::X);
-        let mut wish = Vec3::ZERO;
-        if input.key_down(InputKey::W) {
-            wish += fwd;
-        }
-        if input.key_down(InputKey::S) {
-            wish -= fwd;
-        }
-        if input.key_down(InputKey::D) {
-            wish += right;
-        }
-        if input.key_down(InputKey::A) {
-            wish -= right;
-        }
-        let wish = wish.normalize_or_zero();
+        let (x, z) = (input.action("move_x").value, input.action("move_z").value);
+        let wish = yaw_q.rotate_vec3(Vec3::new(x, 0.0, z));
+        // Half a stick is half the speed, and a diagonal is not faster.
+        let wish = wish / wish.length().max(1.0);
         cc.velocity.x = wish.x * cc.move_speed;
         cc.velocity.z = wish.z * cc.move_speed;
-        if input.key_pressed(InputKey::Space) && cc.grounded {
+        if input.action("jump").pressed && cc.grounded {
             cc.velocity.y = cc.jump_speed;
             spawn_sfx(world, "jump", 0.55, 1.0, None);
         }
 
-        if input.key_pressed(InputKey::Digit1) {
-            builder.selected_block = BlockId::GRASS.0 as u32;
-        } else if input.key_pressed(InputKey::Digit2) {
-            builder.selected_block = BlockId::STONE.0 as u32;
-        } else if input.key_pressed(InputKey::Digit3) {
-            builder.selected_block = BlockId::BRICK.0 as u32;
-        } else if input.key_pressed(InputKey::Digit4) {
-            builder.selected_block = BlockId::GLOW_AMBER.0 as u32;
+        let slots = [
+            ("slot_1", BlockId::GRASS),
+            ("slot_2", BlockId::STONE),
+            ("slot_3", BlockId::BRICK),
+            ("slot_4", BlockId::GLOW_AMBER),
+        ];
+        if let Some((_, block)) = slots.iter().find(|s| input.action(s.0).pressed) {
+            builder.selected_block = block.0 as u32;
         }
 
         let rot = Quat::from_euler_yxz(cc.yaw, cc.pitch, 0.0);
@@ -584,14 +925,14 @@ impl GamePlugin for SandboxGame {
             .map(|t| t.position + DVec3::new(0.0, 0.45, 0.0))
             .unwrap_or(DVec3::ZERO);
 
-        if input.mouse_pressed(MouseBtn::Left) {
+        if input.action("dig").pressed && can_build {
             let ray = Ray::new(eye, rot.rotate_vec3(Vec3::NEG_Z));
             if let Some(hit) = raycast_voxels(voxels, ray.origin, ray.dir, 14.0) {
                 voxels.set_block(hit.block, BlockId::AIR);
                 spawn_sfx(world, "dig", 0.65, 1.0, Some(hit.block.as_dvec3()));
             }
         }
-        if input.mouse_pressed(MouseBtn::Right) && input.mouse_delta.length_sq() < 4.0 {
+        if input.action("place").pressed && can_build && input.mouse_delta.length_sq() < 4.0 {
             let ray = Ray::new(eye, rot.rotate_vec3(Vec3::NEG_Z));
             if let Some(hit) = raycast_voxels(voxels, ray.origin, ray.dir, 14.0) {
                 let place = hit.block + hit.normal;
@@ -665,11 +1006,13 @@ impl GamePlugin for SandboxGame {
         ui.text(26.0, 25.0, &hud_text, 1.25, Color::hex(0xE6EDF3));
 
         // Bottom block selector bar
-        let selected = world
-            .iter::<BuilderState>()
-            .next()
-            .map(|(_, b)| b.selected_block)
-            .unwrap_or(BlockId::BRICK.0 as u32);
+        let Some((_, builder)) = world.iter::<BuilderState>().next() else {
+            let text = "4  BACK TO THE ISLAND";
+            let x = (fw - UiDrawList::text_width(text, 1.25)) * 0.5;
+            ui.text(x, fh - 40.0, text, 1.25, Color::hex(0xF0F6FC));
+            return;
+        };
+        let selected = builder.selected_block;
         let slots = [
             (BlockId::GRASS.0 as u32, "1 GRASS", Color::hex(0x4D8B46)),
             (BlockId::STONE.0 as u32, "2 STONE", Color::hex(0x7F868F)),

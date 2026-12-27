@@ -1,6 +1,7 @@
 use crate::{UiContext, UiTextState};
 use v2_ecs::{
-    DynamicValue, EditorCommand, Entity, TypeRegistry, ValueKind, World, clear_dead_refs,
+    DynamicValue, EditorCommand, Entity, FieldInfo, PrefabInstance, PrefabPart, Reflect, TypeInfo,
+    TypeRegistry, ValueKind, World, clear_dead_refs,
 };
 use v2_math::{DVec3, Vec3};
 
@@ -38,6 +39,22 @@ fn brief(value: &DynamicValue) -> String {
     }
 }
 
+/// Text of a list of names, as it can be edited. References are no names.
+fn names(field: &FieldInfo, items: &[DynamicValue]) -> Option<String> {
+    let names = items.iter().map(|item| match item {
+        DynamicValue::String(name) => Some(name.as_str()),
+        _ => None,
+    });
+    let names: Option<Vec<_>> = names.collect();
+    let is_text = field.kind == ValueKind::List && !field.meta.entity_ref;
+    names.filter(|_| is_text).map(|names| names.join(", "))
+}
+
+fn names_from(text: &str) -> DynamicValue {
+    let names = text.split(',').map(str::trim).filter(|n| !n.is_empty());
+    DynamicValue::List(names.map(|n| DynamicValue::String(n.into())).collect())
+}
+
 /// Automatically draws every reflected component on `entity` and returns the edits made this frame.
 pub fn draw_entity_inspector(
     ui: &mut UiContext,
@@ -69,13 +86,22 @@ pub fn draw_entity_inspector(
             continue;
         };
 
+        let mark = |ui: &mut UiContext, state: &mut UiTextState, field: Option<&str>, top| {
+            let is_this = |c: &&(String, Option<String>)| c.0 == comp_id && c.1.as_deref() == field;
+            let change = state.changed.iter().find(is_this).cloned();
+            if change.is_some() && ui.change_mark(top) {
+                state.revert = change;
+            }
+        };
         let tag = if info.persist { " [P]" } else { "" };
+        let top = ui.cursor_y();
         if ui.removable_header(&format!("{}{}", short_name(info.name), tag)) {
             pending.push(EditorCommand::RemoveComponent {
                 entity,
                 component_id: comp_id.to_string(),
             });
         }
+        mark(ui, text_state, None, top);
 
         for field in &info.fields {
             let Some(val) = map.get(field.name) else {
@@ -83,6 +109,7 @@ pub fn draw_entity_inspector(
             };
             let step = field.meta.speed.unwrap_or(0.1);
             let ro = field.meta.read_only;
+            let top = ui.cursor_y();
 
             match val {
                 DynamicValue::Bool(b) => {
@@ -157,6 +184,20 @@ pub fn draw_entity_inspector(
                             component_id: comp_id.to_string(),
                             field: field.name.to_string(),
                             new_value: DynamicValue::I64(nv.round() as i64),
+                            merge_key: Some(id),
+                        });
+                    }
+                }
+                // Dragging would lose the last digits, and in a set of bits every one counts.
+                DynamicValue::U64(v) if *v > 1 << 24 => {
+                    let id = field_widget_id(entity, comp_id, field.name, "");
+                    let edited = ui.text_edit_row(id, field.name, &v.to_string(), ro, text_state);
+                    if let Some(new) = edited.and_then(|text| text.trim().parse().ok()) {
+                        pending.push(EditorCommand::SetField {
+                            entity,
+                            component_id: comp_id.to_string(),
+                            field: field.name.to_string(),
+                            new_value: DynamicValue::U64(new),
                             merge_key: Some(id),
                         });
                     }
@@ -326,8 +367,22 @@ pub fn draw_entity_inspector(
                 DynamicValue::Color(c) => {
                     ui.color_swatch_row(field.name, *c);
                 }
+                DynamicValue::List(items) if !ro && names(field, items).is_some() => {
+                    let id = field_widget_id(entity, comp_id, field.name, "");
+                    let now = names(field, items).unwrap_or_default();
+                    if let Some(text) = ui.text_edit_row(id, field.name, &now, ro, text_state) {
+                        pending.push(EditorCommand::SetField {
+                            entity,
+                            component_id: comp_id.to_string(),
+                            field: field.name.to_string(),
+                            new_value: names_from(&text),
+                            merge_key: None,
+                        });
+                    }
+                }
                 other => ui.kv_row(field.name, &brief(other)),
             }
+            mark(ui, text_state, Some(field.name), top);
         }
         ui.space(4.0);
     }
@@ -336,8 +391,11 @@ pub fn draw_entity_inspector(
     if ui.button("Add component", green) {
         text_state.adding_component = !text_state.adding_component;
     } else if text_state.adding_component {
-        // Registered enums are field types, not components of their own.
-        let structs = types.all_infos().filter(|i| i.kind == ValueKind::Struct);
+        // Registered enums are field types, not components of their own, and only the editor makes
+        // links to prefabs.
+        let links = [PrefabInstance::type_info().id, PrefabPart::type_info().id];
+        let is_made = |i: &&TypeInfo| i.kind == ValueKind::Struct && !links.contains(&i.id);
+        let structs = types.all_infos().filter(is_made);
         for info in structs {
             let present = world.get_reflected(types, entity, info.id).is_some();
             if present || !ui.button(short_name(info.name), v2_math::Color::hex(0x212832)) {
@@ -377,5 +435,25 @@ mod tests {
         let gone = DynamicValue::Entity(None);
         let list = DynamicValue::List(vec![entity(3), entity(17), gone]);
         assert_eq!(brief(&list), "3: #3 #17 None");
+    }
+
+    #[test]
+    fn names_are_typed_with_commas() {
+        let list = names_from(" day ,, night,");
+        let DynamicValue::List(items) = &list else {
+            panic!("{list:?}");
+        };
+        let field = |entity_ref| FieldInfo {
+            name: "groups",
+            kind: ValueKind::List,
+            variants: &[],
+            meta: v2_ecs::FieldMeta {
+                entity_ref,
+                ..Default::default()
+            },
+        };
+        assert_eq!(names(&field(false), items).unwrap(), "day, night");
+        assert_eq!(names(&field(true), &[]), None);
+        assert_eq!(names(&field(false), &[DynamicValue::I64(1)]), None);
     }
 }

@@ -1,17 +1,36 @@
-//! Self-written audio engine: reflected components, procedural SFX synthesis,
-//! safe polyphonic stereo 3D mixer, and optional `cpal` output with headless fallback.
+//! Self-written audio engine: reflected components, procedural SFX synthesis, a safe polyphonic
+//! mixer with hearing in space, rooms and streamed clips, and optional `cpal` output with headless
+//! fallback.
 
 mod components;
 mod device;
+mod filter;
 mod mixer;
+mod reverb;
+mod ring;
+mod space;
+mod stream;
 mod synth;
+mod voice;
 
 pub use components::{
-    AudioBus, AudioListener, AudioSource, PlaySoundEvent, register_audio_types, spawn_sfx,
+    AudioBus, AudioBuses, AudioListener, AudioSource, Occlusion, PlaySoundEvent, ReverbZone,
+    Rolloff, register_audio_types, spawn_sfx,
 };
 pub use device::AudioEngine;
-pub use mixer::{AudioMixer, is_builtin_clip, sync_audio_world};
+pub use mixer::{AudioMixer, active_listener, is_builtin_clip, sync_audio_world};
+pub use reverb::Room;
+pub use space::{occlusion, room_at};
+pub use stream::Sound;
 pub use synth::{synth_chime, synth_dig, synth_jump, synth_place};
+
+/// Samples that are made at once.
+const BLOCK: usize = 64;
+
+/// `x` within bounds, and the lower one for what is not a number.
+fn bounded(x: f32, low: f32, high: f32) -> f32 {
+    if x >= low { x.min(high) } else { low }
+}
 
 #[cfg(test)]
 mod tests {

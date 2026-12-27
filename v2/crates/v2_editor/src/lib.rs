@@ -8,6 +8,8 @@ mod input;
 mod mcp;
 mod pack;
 mod panels;
+mod prefabs;
+mod scenes;
 
 pub use app::{EditorMode, EditorState, run_editor, run_editor_screenshot};
 pub use camera::EditorCamera;

@@ -42,6 +42,66 @@ impl Default for Parent {
 
 #[derive(Reflect, Clone, Copy, Debug, PartialEq)]
 #[reflect(
+    id = "core.active",
+    category = "Core",
+    persist,
+    doc = "Switches an object off together with everything below it: it is not drawn, not solid, not simulated and not heard"
+)]
+pub struct Active {
+    pub on: bool,
+}
+
+impl Default for Active {
+    fn default() -> Self {
+        Self { on: true }
+    }
+}
+
+/// On every object that is off itself or below one that is. `World::sync_active` puts it there,
+/// the runtime calls it. It is not saved.
+#[derive(Clone, Copy, Debug)]
+pub struct Inactive;
+
+#[derive(Reflect, Clone, Debug, Default, PartialEq)]
+#[reflect(
+    id = "core.prefab",
+    category = "Core",
+    persist,
+    doc = "Copy of a prefab file. A scene stores only how it differs from the file"
+)]
+pub struct PrefabInstance {
+    #[reflect(read_only)]
+    pub asset: String,
+}
+
+#[derive(Reflect, Clone, Debug, PartialEq)]
+#[reflect(
+    id = "core.prefab_part",
+    category = "Core",
+    persist,
+    doc = "Tells which object of the prefab file this one is"
+)]
+pub struct PrefabPart {
+    #[reflect(entity, read_only)]
+    pub root: Entity,
+    #[reflect(
+        read_only,
+        doc = "Id in the file, for prefabs inside of prefabs with the ids of the copies before it"
+    )]
+    pub path: String,
+}
+
+impl Default for PrefabPart {
+    fn default() -> Self {
+        Self {
+            root: Entity::INVALID,
+            path: String::new(),
+        }
+    }
+}
+
+#[derive(Reflect, Clone, Copy, Debug, PartialEq)]
+#[reflect(
     id = "core.transform",
     category = "Core",
     persist,
@@ -176,6 +236,16 @@ impl DirectionalLight {
     }
 }
 
+/// Who tells how metallic and rough a model is and what glows on it.
+#[derive(Reflect, Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum MaterialSource {
+    /// Its file, if that has a material.
+    #[default]
+    Model,
+    /// The object.
+    Own,
+}
+
 #[derive(Reflect, Clone, Debug, PartialEq)]
 #[reflect(
     id = "core.mesh_renderer",
@@ -186,10 +256,16 @@ impl DirectionalLight {
 )]
 pub struct MeshRenderer {
     #[reflect(
-        doc = "Built-in shape (cube, sphere, capsule, cylinder, plane, pyramid) or .obj asset path"
+        doc = "Built-in shape (cube, sphere, capsule, cylinder, plane, pyramid) or path of an .obj, .glb or .gltf asset, with #3 behind it for its node 3 alone"
     )]
     pub mesh: String,
-    #[reflect(color)]
+    #[reflect(doc = "Path of a .png or .jpg asset, or nothing for what the model has")]
+    pub texture: String,
+    #[reflect(
+        doc = "Whether roughness, metallic and glow come from the file of the model or from here"
+    )]
+    pub material: MaterialSource,
+    #[reflect(color, doc = "Multiplies texture and colours of the model")]
     pub base_color: Color,
     #[reflect(range = 0.04..=1.0, speed = 0.02)]
     pub roughness: f32,
@@ -197,6 +273,8 @@ pub struct MeshRenderer {
     pub metallic: f32,
     #[reflect(speed = 0.1)]
     pub emissive: Vec3,
+    #[reflect(doc = "Without it the colour is shown as it is, whatever the light")]
+    pub lit: bool,
     pub cast_shadows: bool,
 }
 
@@ -204,10 +282,13 @@ impl Default for MeshRenderer {
     fn default() -> Self {
         Self {
             mesh: "cube".into(),
+            texture: String::new(),
+            material: MaterialSource::Model,
             base_color: Color::hex(0xD8DEE9),
             roughness: 0.45,
             metallic: 0.0,
             emissive: Vec3::ZERO,
+            lit: true,
             cast_shadows: true,
         }
     }
@@ -224,6 +305,9 @@ impl MeshRenderer {
 pub fn register_core_types(registry: &mut TypeRegistry) {
     registry.register::<Name>();
     registry.register::<Parent>();
+    registry.register::<Active>();
+    registry.register::<PrefabInstance>();
+    registry.register::<PrefabPart>();
     registry.register::<TransformComponent>();
     registry.register::<Camera3D>();
     registry.register::<DirectionalLight>();

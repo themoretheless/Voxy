@@ -6,17 +6,17 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 use v2_assets::{AssetSource, AudioClip, FilesystemSource, encode_wav_pcm16};
-use v2_audio::{AudioBus, AudioSource, spawn_sfx};
+use v2_audio::{AudioBus, AudioSource, Occlusion, ReverbZone, room_at, spawn_sfx};
 use v2_ecs::{EditorCommand, Entity, MeshRenderer, TransformComponent, World};
 use v2_editor::{EditorState, McpServer};
 use v2_math::{DVec3, IVec3, Ray, Vec3};
 use v2_physics::{
-    CharacterController, CollisionMesh, Joint, JointKind, MeshCollider, RigidBody, SphereCollider,
-    Trigger, body_of, pick_entity_or_voxel,
+    CharacterController, CollisionMesh, Joint, JointKind, Layers, MeshCollider, Mover, RigidBody,
+    SphereCollider, Surface, Trigger, body_of, pick_entity_or_voxel,
 };
 use v2_runtime::{
-    EngineContext, EngineRuntime, GamePlugin, GameSource, InputKey, InputState, SceneDocument,
-    capture_frame, load_game,
+    EngineContext, EngineRuntime, GamePlugin, GameSource, InputKey, InputState, PadControl,
+    SceneDocument, capture_frame, load_game,
 };
 use v2_sandbox_game::SandboxGame;
 use v2_world::{BlockId, VoxelWorld};
@@ -93,6 +93,18 @@ fn patch(state: &mut EditorState, entity: &str, component: &str, field: &str, va
     call_ok(state, "entity.patch", &args);
 }
 
+/// Request that writes a number or list to `component.field` of a named object.
+fn setting(state: &EditorState, entity: &str, path: &str, value: &str) -> String {
+    let e = named(&state.edit_runtime.world, entity).index;
+    let (component, field) = path.rsplit_once('.').unwrap();
+    format!(r#"{{"entity":{e},"component":"{component}","field":"{field}","value":{value}}}"#)
+}
+
+fn set(state: &mut EditorState, entity: &str, path: &str, value: &str) {
+    let args = setting(state, entity, path, value);
+    call_ok(state, "entity.patch", &args);
+}
+
 /// World state, terrain and pixels after identical input.
 fn play(ctx: &mut EngineContext, runtime: &mut EngineRuntime) -> (String, Vec<u8>) {
     let mut game = SandboxGame;
@@ -164,6 +176,20 @@ fn edited_project_plays_identically_from_its_pak() {
         call_ok(&mut editor, "component.remove", &args);
         let args = format!(r#"{{"entity":{cube},"component":"physics.mesh_collider"}}"#);
         call_ok(&mut editor, "component.add", &args);
+        // The trampoline turns into a slide and one of the crates loses its speed.
+        set(&mut editor, "Trampoline", "physics.surface.friction", "0.1");
+        let damping = "physics.rigid_body.linear_damping";
+        set(&mut editor, "Crate10", damping, "0.7");
+        // The carousel turns the other way, and one crate does not meet the player.
+        set(&mut editor, "Carousel", "physics.mover.turn", "-40");
+        let climbs = "physics.character.step_height";
+        set(&mut editor, "Player", climbs, "0.6");
+        let args = format!(
+            r#"{{"entity":{},"component":"physics.layers","value":{{"mask":4294967293}}}}"#,
+            named(&editor.edit_runtime.world, "Crate00").index
+        );
+        call_ok(&mut editor, "component.add", &args);
+        set(&mut editor, "Crate00", "physics.layers.membership", "4");
         // A crate becomes a part of another one.
         let args = format!(r#"{{"entity":{part},"to":{body}}}"#);
         call_ok(&mut editor, "entity.attach", &args);
@@ -204,6 +230,24 @@ fn edited_project_plays_identically_from_its_pak() {
     assert!(moved.length() < 1e-3, "the crates came apart by {moved:?}");
     let world = &in_editor.world;
     assert_eq!(triangles(world, "CeramicCube"), Some(4));
+    let materials = |world: &World| {
+        let pad = world.get::<Surface>(named(world, "Trampoline")).unwrap();
+        let load = world.get::<RigidBody>(named(world, "Crate10")).unwrap();
+        (pad.friction, pad.restitution, load.linear_damping)
+    };
+    assert_eq!(materials(world), (0.1, 0.9, 0.7));
+    let moves = |world: &World| {
+        let mover = world.get::<Mover>(named(world, "Carousel")).unwrap();
+        let place = world.get::<TransformComponent>(named(world, "Carousel"));
+        let player = world.get::<CharacterController>(named(world, "Player"));
+        let layers = Layers::of(world, named(world, "Crate00"));
+        let numbers = (mover.turn, player.unwrap().step_height);
+        (numbers, layers, place.unwrap().rotation)
+    };
+    let (numbers, layers, turn) = moves(world);
+    assert_eq!(numbers, (-40.0, 0.6));
+    assert_eq!((layers.membership, layers.mask), (4, !2));
+    assert!(turn.y < -0.2, "{turn:?}");
     let zone = world.get::<Trigger>(named(world, "BeaconZone")).unwrap();
     assert!(zone.inside.contains(&named(world, "Player")));
 
@@ -219,6 +263,8 @@ fn edited_project_plays_identically_from_its_pak() {
     let actual = play(&mut ctx, &mut shipped);
     assert_eq!(expected.0, actual.0, "world state differs");
     assert_eq!(triangles(&shipped.world, "CeramicCube"), Some(4));
+    assert_eq!(materials(&shipped.world), (0.1, 0.9, 0.7));
+    assert_eq!(moves(&shipped.world), (numbers, layers, turn));
     assert!(expected.1 == actual.1, "rendered frame differs");
 
     // One damaged asset byte is an error at startup, not a silent start of the built-in world.
@@ -719,6 +765,162 @@ fn a_character_that_cannot_exist_is_refused() {
     assert_eq!(player(&editor), before);
 }
 
+#[test]
+fn surfaces_are_checked_undone_and_felt_in_the_game() {
+    let tmp = TempDir::new("surfaces");
+    let mut editor = open_editor(&tmp.0);
+    let pad = |editor: &EditorState| {
+        let world = &editor.edit_runtime.world;
+        *world.get::<Surface>(named(world, "Trampoline")).unwrap()
+    };
+    let before = pad(&editor);
+    let (rough, bouncy) = (
+        "friction must be >= 0",
+        "restitution must be between 0 and 1",
+    );
+    for (path, value, why) in [
+        ("physics.surface.friction", "-1", rough),
+        ("physics.surface.friction", "1e99", "non-finite"),
+        ("physics.surface.restitution", "1.1", bouncy),
+        ("physics.surface.restitution", "-0.1", bouncy),
+    ] {
+        let args = setting(&editor, "Trampoline", path, value);
+        let reply = call(&mut editor, "entity.patch", &args);
+        assert!(reply.contains(why), "{path} {value}: {reply}");
+        assert_eq!(pad(&editor), before);
+    }
+    let args = setting(
+        &editor,
+        "IceCrate",
+        "physics.rigid_body.linear_damping",
+        "-1",
+    );
+    let reply = call(&mut editor, "entity.patch", &args);
+    assert!(reply.contains("damping must be >= 0"), "{reply}");
+    let bounce = "physics.surface.restitution";
+    set(&mut editor, "Trampoline", bounce, "0");
+    assert_eq!(pad(&editor).restitution, 0.0);
+    call_ok(&mut editor, "editor.undo", "{}");
+    assert_eq!(pad(&editor), before);
+
+    // How high a crate gets after it has hit its pad.
+    let mut play = |name: &str| {
+        editor.enter_play(&mut SandboxGame).unwrap();
+        let load = named(&editor.active_runtime().world, name);
+        let place = |editor: &EditorState| {
+            let world = &editor.active_runtime().world;
+            world.get::<TransformComponent>(load).unwrap().position
+        };
+        let mut top = 0.0f64;
+        for i in 0..100 {
+            editor.step_once(&mut SandboxGame);
+            top = top.max(if i > 40 { place(&editor).y } else { 0.0 });
+        }
+        editor.stop_play();
+        top
+    };
+    let (ice, trampoline) = (play("IceCrate"), play("TrampolineCrate"));
+    assert!(ice < 6.6 && trampoline > 7.8, "{ice} {trampoline}");
+}
+
+#[test]
+fn movers_steps_and_layers_are_checked_and_undone() {
+    let tmp = TempDir::new("movers");
+    let mut editor = open_editor(&tmp.0);
+    let state = |editor: &EditorState| {
+        let world = &editor.edit_runtime.world;
+        let mover = *world.get::<Mover>(named(world, "Carousel")).unwrap();
+        let player = named(world, "Player");
+        let player = world.get::<CharacterController>(player).unwrap();
+        (mover, player.step_height, player.stepped, player.squeezed)
+    };
+    let before = state(&editor);
+    let climbs = "physics.character.step_height";
+    let height = "step_height must be between 0 and 2";
+    for (entity, path, value, why) in [
+        ("Player", climbs, "-0.1", height),
+        ("Player", climbs, "2.1", height),
+        ("Player", climbs, "1e99", "non-finite"),
+        ("Carousel", "physics.mover.turn", "1e99", "non-finite"),
+        // It would be nowhere after the first step.
+        ("Lift", "sandbox.lift.period", "0", "period must be > 0"),
+        (
+            "Carousel",
+            "physics.mover.velocity",
+            "[0,1e99,0]",
+            "non-finite",
+        ),
+    ] {
+        let args = setting(&editor, entity, path, value);
+        let reply = call(&mut editor, "entity.patch", &args);
+        assert!(reply.contains(why), "{path} {value}: {reply}");
+        assert_eq!(state(&editor), before);
+    }
+    set(&mut editor, "Carousel", "physics.mover.velocity", "[0,2,0]");
+    set(&mut editor, "Player", climbs, "0.5");
+    assert_eq!(state(&editor).0.velocity, Vec3::Y * 2.0);
+    assert_eq!(state(&editor).1, 0.5);
+    (0..2).for_each(|_| call_ok(&mut editor, "editor.undo", "{}"));
+    assert_eq!(state(&editor), before);
+    // More bits than there are.
+    let carousel = named(&editor.edit_runtime.world, "Carousel").index;
+    let args = format!(r#"{{"entity":{carousel},"component":"physics.layers"}}"#);
+    call_ok(&mut editor, "component.add", &args);
+    let args = setting(&editor, "Carousel", "physics.layers.mask", "4294967296");
+    let reply = call(&mut editor, "entity.patch", &args);
+    assert!(reply.contains("at most 4294967295"), "{reply}");
+    // What a step finds out is not a part of the scene.
+    call_ok(&mut editor, "scene.save", "{}");
+    let runtime = &editor.edit_runtime;
+    let scene = SceneDocument::capture(&runtime.world, &runtime.voxels, &editor.ctx.types);
+    let scene = scene.to_json().unwrap();
+    assert!(scene.contains("step_height"));
+    assert!(!scene.contains("squeezed") && !scene.contains("stepped"));
+}
+
+#[test]
+fn the_player_climbs_and_rides_in_the_sandbox() {
+    let tmp = TempDir::new("rides");
+    let mut editor = open_editor(&tmp.0);
+    // Puts the player somewhere, holds a key for a while and tells the way it has gone.
+    let mut go = |from: DVec3, keys: &[InputKey], steps: usize| {
+        editor.enter_play(&mut SandboxGame).unwrap();
+        let player = named(&editor.active_runtime().world, "Player");
+        let world = &mut editor.play_runtime.as_mut().unwrap().world;
+        let tr = world.get_mut::<TransformComponent>(player).unwrap();
+        tr.position = from;
+        let input = &mut editor.play_runtime.as_mut().unwrap().input;
+        keys.iter().for_each(|&key| input.on_key(key, true));
+        for _ in 0..steps {
+            editor.step_once(&mut SandboxGame);
+        }
+        let world = &editor.active_runtime().world;
+        let at = world.get::<TransformComponent>(player).unwrap().position;
+        let cc = *world.get::<CharacterController>(player).unwrap();
+        editor.stop_play();
+        (at - from, cc)
+    };
+    // Up the stairs, which are a metre high together.
+    let (way, cc) = go(DVec3::new(-1.6, 6.86, -3.6), &[InputKey::D], 20);
+    assert!(way.x > 1.9 && (way.y - 1.0).abs() < 0.02, "{way:?}");
+    assert!(cc.grounded);
+    // A diagonal is not faster.
+    let (way, _) = go(DVec3::new(-1.0, 6.86, 7.0), &[InputKey::A, InputKey::W], 12);
+    let long = way.x.hypot(way.z);
+    assert!((long - 6.5 * 0.2).abs() < 0.02, "{long}");
+    // Half a period of the lift.
+    let (way, cc) = go(DVec3::new(6.4, 7.07, -0.6), &[], 238);
+    assert!((way.y - 2.9).abs() < 0.03 && cc.grounded, "{way:?}");
+    // A sixth of a turn on the carousel.
+    let (way, cc) = go(DVec3::new(-4.2, 7.07, -0.4), &[], 122);
+    let arm = way + DVec3::new(1.0, 0.0, 0.0);
+    assert!(
+        (arm.x - 0.5).abs() < 0.05 && (arm.z + 0.866).abs() < 0.05,
+        "{way:?}"
+    );
+    assert!((cc.yaw - 1.05).abs() < 0.05, "{}", cc.yaw);
+}
+
 /// Looks down on a mesh in every tick.
 #[derive(Default)]
 struct Looker(Vec<bool>);
@@ -1096,4 +1298,234 @@ fn mcp_refuses_misspelled_arguments() {
     let list = McpServer.handle_line(&mut state, &mut SandboxGame, line);
     let needed = r#""required":["entity","component","field","value"]"#;
     assert!(list.unwrap().contains(needed));
+}
+
+#[test]
+fn actions_survive_save_and_pak() {
+    let tmp = TempDir::new("actions");
+    let keys = |state: &mut EditorState, action: &str, field: &str, value: &str| {
+        let object = format!("Input {action}");
+        patch(state, &object, "core.input_action", field, value);
+    };
+    let mut editor = open_editor(&tmp.0);
+    keys(&mut editor, "move_z", "negative", "I, Pad LY*0.5");
+    // Told at once, and refused when the game is made.
+    let reply = call(&mut editor, "project.pack", "{}");
+    assert!(reply.contains("Pad LY") && reply.contains("Input move_z"));
+    assert!(!editor.pak_path().exists());
+    let reply = call(&mut editor, "world.query", "{}");
+    assert!(reply.contains("input_error") && reply.contains("twice"));
+    keys(&mut editor, "move_z", "negative", "I");
+    let reply = call(&mut editor, "world.query", "{}");
+    assert!(!reply.contains("input_error"), "{reply}");
+    call_ok(&mut editor, "scene.save", "{}");
+    drop(editor);
+
+    let mut editor = open_editor(&tmp.0);
+    call_ok(&mut editor, "project.pack", "{}");
+    let refused = call(&mut editor, "input.press", r#"{"action":"move_z"}"#);
+    assert!(refused.contains("editor.play"), "{refused}");
+    let place = |world: &World| {
+        let player = named(world, "Player");
+        world.get::<TransformComponent>(player).unwrap().position
+    };
+    // Half a second with a key of the player.
+    let walk = |ctx: &mut EngineContext, runtime: &mut EngineRuntime, key| {
+        let start = place(&runtime.world);
+        runtime.input.on_key(key, true);
+        for _ in 0..30 {
+            runtime.step(ctx, &mut SandboxGame, 1.0 / 60.0);
+            runtime.input.end_step();
+        }
+        runtime.input.on_key(key, false);
+        place(&runtime.world) - start
+    };
+    editor.enter_play(&mut SandboxGame).unwrap();
+    let mut in_editor = editor.play_runtime.take().unwrap();
+    let source = GameSource::Pak(editor.pak_path());
+    let mut ctx = EngineContext::new_headless().unwrap();
+    let mut shipped = load_game(&mut ctx, &mut SandboxGame, &source).unwrap();
+    let expected = walk(&mut editor.ctx, &mut in_editor, InputKey::I);
+    let actual = walk(&mut ctx, &mut shipped, InputKey::I);
+    assert!(expected.z < -1.0, "{expected:?}");
+    assert_eq!(expected, actual);
+    let idle = walk(&mut ctx, &mut shipped, InputKey::W);
+    assert!(idle.z.abs() < 0.3, "{idle:?}");
+    assert_eq!(shipped.input.problem(), None);
+
+    // A tool walks just as far without any key.
+    editor.stop_play();
+    call_ok(&mut editor, "editor.play", "{}");
+    let start = place(&editor.active_runtime().world);
+    let press = r#"{"action":"move_z","value":-1,"steps":30}"#;
+    call_ok(&mut editor, "input.press", press);
+    call_ok(&mut editor, "editor.step", r#"{"ticks":30}"#);
+    let moved = place(&editor.active_runtime().world) - start;
+    assert_eq!(expected, moved);
+    let unknown = call(&mut editor, "input.press", r#"{"action":"fly"}"#);
+    assert!(unknown.contains("no input action `fly`"), "{unknown}");
+}
+
+/// The player can use a pad for everything, once a host tells what the pad does.
+#[test]
+fn the_sandbox_is_played_with_a_pad() {
+    let mut ctx = EngineContext::new_headless().unwrap();
+    let mut runtime = load_game(&mut ctx, &mut SandboxGame, &GameSource::Code).unwrap();
+    let mut step = |runtime: &mut EngineRuntime, count| {
+        for _ in 0..count {
+            runtime.step(&mut ctx, &mut SandboxGame, 1.0 / 60.0);
+            runtime.input.end_step();
+        }
+    };
+    let player = named(&runtime.world, "Player");
+    let state = |runtime: &EngineRuntime| {
+        let cc = runtime.world.get::<CharacterController>(player).unwrap();
+        (cc.yaw, cc.velocity)
+    };
+    step(&mut runtime, 30);
+    runtime.input.on_pad(0, PadControl::LeftY, -0.525);
+    runtime.input.on_pad(0, PadControl::RightX, 1.0);
+    runtime.input.on_pad(0, PadControl::South, 1.0);
+    step(&mut runtime, 1);
+    let (yaw, velocity) = state(&runtime);
+    assert!(yaw < 0.0 && velocity.y > 1.0 && velocity.z < 0.0);
+    let full = runtime
+        .world
+        .get::<CharacterController>(player)
+        .unwrap()
+        .move_speed;
+    assert!(
+        (velocity.z + full * 0.5).abs() < 0.05,
+        "half a push: {velocity:?}"
+    );
+    runtime.input.disconnect_pad(0);
+    step(&mut runtime, 60);
+    assert_eq!(state(&runtime).1.z, 0.0);
+    assert_eq!(runtime.input.problem(), None);
+}
+
+#[test]
+fn reverb_zone_undo_and_pak() {
+    let tmp = TempDir::new("reverb");
+    let mut editor = open_editor(&tmp.0);
+    editor.camera.target = DVec3::new(300.0, 40.0, 300.0);
+    let hall = editor.add_object("hall").unwrap();
+    let zone = |editor: &EditorState| {
+        let world = &editor.edit_runtime.world;
+        world.get::<ReverbZone>(hall).copied()
+    };
+    let made = zone(&editor).unwrap();
+    assert!(made.size.z > 15.0);
+    let change = |field: &str, value: &str| {
+        let i = hall.index;
+        format!(
+            r#"{{"entity":{i},"component":"audio.reverb_zone","field":"{field}","value":{value}}}"#
+        )
+    };
+    call_ok(&mut editor, "entity.patch", &change("falloff", "5"));
+    // What is too much becomes as much as possible.
+    call_ok(&mut editor, "entity.patch", &change("size", "[50,8,20]"));
+    let changed = ReverbZone {
+        falloff: 5.0,
+        size: Vec3::new(20.0, 8.0, 20.0),
+        ..made
+    };
+    assert_eq!(zone(&editor), Some(changed));
+    call_ok(&mut editor, "editor.undo", "{}");
+    call_ok(&mut editor, "editor.undo", "{}");
+    assert_eq!(zone(&editor), Some(made));
+    editor.undo().unwrap();
+    assert_eq!(zone(&editor), None);
+    for _ in 0..3 {
+        call_ok(&mut editor, "editor.redo", "{}");
+    }
+    assert_eq!(zone(&editor), Some(changed));
+
+    let world = &editor.edit_runtime.world;
+    let at = world.get::<TransformComponent>(hall).unwrap().position;
+    call_ok(&mut editor, "scene.save", "{}");
+    drop(editor);
+    let mut editor = open_editor(&tmp.0);
+    let room = |world: &World, off: f64| room_at(world, at + DVec3::new(off, 0.0, 0.0));
+    let inside = Some(changed.room());
+    assert_eq!(room(&editor.edit_runtime.world, 9.0), inside);
+    call_ok(&mut editor, "project.pack", "{}");
+    let mut ctx = EngineContext::new_headless().unwrap();
+    let source = GameSource::Pak(editor.pak_path());
+    let runtime = load_game(&mut ctx, &mut SandboxGame, &source).unwrap();
+    assert_eq!(room(&runtime.world, 9.0), inside);
+    assert!(room(&runtime.world, 13.0).unwrap().wet < changed.wet);
+    assert_eq!(room(&runtime.world, 15.5), None);
+}
+
+#[test]
+fn a_game_is_not_packed_without_its_long_sounds() {
+    let tmp = TempDir::new("long_sound");
+    let mut editor = open_editor(&tmp.0);
+    patch(
+        &mut editor,
+        "Wind",
+        "audio.source",
+        "clip",
+        "sounds/song.wav",
+    );
+    let reply = call(&mut editor, "project.pack", "{}");
+    assert!(reply.contains("sounds/song.wav") && reply.contains("Wind"));
+    assert!(reply.contains("no such file"), "{reply}");
+    let clip = AudioClip {
+        sample_rate: 8_000,
+        channels: 1,
+        samples: vec![0.1; 8_000 * 12],
+    };
+    let file = encode_wav_pcm16(&clip);
+    let path = tmp.0.join("assets/sounds/song.wav");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    // Cut off, so that the end would be missing.
+    fs::write(&path, &file[..file.len() / 2]).unwrap();
+    let reply = call(&mut editor, "project.pack", "{}");
+    assert!(reply.contains("truncated"), "{reply}");
+    fs::write(&path, &file).unwrap();
+    call_ok(&mut editor, "project.pack", "{}");
+}
+
+#[test]
+fn the_sandbox_has_wind_an_echo_and_a_hidden_chime() {
+    let tmp = TempDir::new("wind");
+    let mut editor = open_editor(&tmp.0);
+    call_ok(&mut editor, "project.pack", "{}");
+    let reader = v2_assets::PakReader::open(editor.pak_path()).unwrap();
+    let wind = format!("assets/{}", v2_sandbox_game::WIND);
+    let size = reader.stream(&wind).unwrap().len();
+    assert!(size > 100_000 && size < 2 << 20, "{size}");
+
+    let mut ctx = EngineContext::new_headless().unwrap();
+    let source = GameSource::Pak(editor.pak_path());
+    let mut game = SandboxGame;
+    let mut runtime = load_game(&mut ctx, &mut game, &source).unwrap();
+    let player = named(&runtime.world, "Player");
+    let chime = named(&runtime.world, "ArchChime");
+    let hear = |runtime: &mut EngineRuntime, ctx: &mut EngineContext, at: DVec3| {
+        let tr = runtime.world.get_mut::<TransformComponent>(player);
+        tr.unwrap().position = at;
+        runtime.step(ctx, &mut SandboxGame, 1.0 / 60.0);
+        let mut out = vec![0.0; 2 * 735];
+        let mut mixer = runtime.audio.mixer.lock().unwrap();
+        mixer.render_stereo(&mut out);
+        assert!(out.iter().any(|&x| x != 0.0));
+        let gain = runtime.world.get::<Occlusion>(chime).map(|o| o.0);
+        (gain, room_at(&runtime.world, at).is_some())
+    };
+    let start = DVec3::new(0.5, 7.6, 7.2);
+    assert_eq!(hear(&mut runtime, &mut ctx, start), (None, false));
+    let mixer = runtime.audio.mixer.lock().unwrap();
+    assert!(!mixer.clip(v2_sandbox_game::WIND).unwrap().is_loaded());
+    drop(mixer);
+    let (gain, has_echo) = hear(&mut runtime, &mut ctx, DVec3::new(-3.5, 9.7, -9.5));
+    assert!(
+        gain.unwrap() < 0.2 && has_echo,
+        "behind the pillar {gain:?}"
+    );
+    let (gain, has_echo) = hear(&mut runtime, &mut ctx, DVec3::new(0.5, 9.9, -13.5));
+    assert!(gain.unwrap() == 1.0 && has_echo, "in sight {gain:?}");
+    assert_eq!(ctx.asset_error(), None);
 }

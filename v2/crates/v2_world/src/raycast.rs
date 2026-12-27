@@ -22,7 +22,7 @@ pub fn raycast_voxels(
     raycast_blocks(world, origin, dir, max_dist, |id| world.blocks.is_solid(id))
 }
 
-/// Amanatides-Woo 3D DDA traversal up to the first block accepted by `hits`.
+/// Traversal up to the first block accepted by `hits`.
 pub fn raycast_blocks(
     world: &VoxelWorld,
     origin: DVec3,
@@ -30,9 +30,42 @@ pub fn raycast_blocks(
     max_dist: f32,
     hits: impl Fn(BlockId) -> bool,
 ) -> Option<VoxelHit> {
+    let mut hit = None;
+    walk(origin, dir, max_dist, |block, normal, t| {
+        let block_id = world.get_block(block);
+        if hits(block_id) && t > 0.0 {
+            hit = Some(VoxelHit {
+                block,
+                normal,
+                distance: t as f32,
+                block_id,
+            });
+        }
+        hit.is_none()
+    });
+    hit
+}
+
+/// How many solid blocks a straight line goes through, up to 8. Those that hold its ends do not
+/// count.
+pub fn blocks_between(world: &VoxelWorld, from: DVec3, to: DVec3) -> u32 {
+    let ends = [from.floor(), to.floor()];
+    let mut count = 0;
+    let way = (to - from).as_vec3();
+    walk(from, way, way.length(), |cell, _, _| {
+        let is_solid = world.blocks.is_solid(world.get_block(cell));
+        count += (is_solid && !ends.contains(&cell)) as u32;
+        count < 8
+    });
+    count
+}
+
+/// Amanatides-Woo 3D DDA: visits cells, with the face where the ray enters and how far away that
+/// is, until `visit` has seen enough.
+fn walk(origin: DVec3, dir: Vec3, max_dist: f32, mut visit: impl FnMut(IVec3, IVec3, f64) -> bool) {
     let dir = dir.normalize_or_zero();
     if dir.length_sq() < 1e-8 || max_dist <= 0.0 {
-        return None;
+        return;
     }
 
     let mut cell = origin.floor();
@@ -59,14 +92,8 @@ pub fn raycast_blocks(
     let limit = max_dist as f64;
 
     for _ in 0..CELLS {
-        let id = world.get_block(cell);
-        if hits(id) && t > 0.0 {
-            return Some(VoxelHit {
-                block: cell,
-                normal,
-                distance: t as f32,
-                block_id: id,
-            });
+        if !visit(cell, normal, t) {
+            return;
         }
         if t_max_x < t_max_y && t_max_x < t_max_z {
             t = t_max_x;
@@ -85,8 +112,7 @@ pub fn raycast_blocks(
             normal = IVec3::new(0, 0, -step_z);
         }
         if t > limit {
-            break;
+            return;
         }
     }
-    None
 }

@@ -60,11 +60,18 @@ impl McpServer {
                 let runtime = state.play_runtime.as_mut();
                 let runtime = runtime.unwrap_or(&mut state.edit_runtime);
                 runtime.sync_assets(&mut state.ctx);
+                let problem = state.play_runtime.as_ref().and_then(|p| p.problem());
                 done.map(|mut payload| {
-                    if let JsonValue::Object(map) = &mut payload
-                        && let Some(problem) = state.ctx.asset_error()
-                    {
-                        map.insert("asset_error".into(), JsonValue::String(problem.into()));
+                    let text = |s: &str| s.to_string();
+                    let problems = [
+                        ("asset_error", state.ctx.asset_error().map(text)),
+                        ("input_error", state.input_problem()),
+                        ("problem", problem.map(text)),
+                    ];
+                    for (key, problem) in problems {
+                        if let (JsonValue::Object(map), Some(problem)) = (&mut payload, problem) {
+                            map.insert(key.into(), JsonValue::String(problem));
+                        }
                     }
                     json_obj([(
                         "content",
@@ -103,12 +110,17 @@ impl McpServer {
                 | "entity.despawn"
                 | "entity.join"
                 | "entity.attach"
+                | "model.expand"
                 | "component.add"
                 | "component.remove"
                 | "voxel.set"
                 | "editor.undo"
                 | "editor.redo"
                 | "scene.load"
+                | "prefab.create"
+                | "prefab.place"
+                | "prefab.revert"
+                | "prefab.apply"
         );
         if edits && state.mode != EditorMode::Edit {
             return Err(format!("`{name}` edits the scene: call editor.stop first"));
@@ -261,6 +273,19 @@ impl McpServer {
                 state.attach(entity, to)?;
                 Ok(json_obj([("status", JsonValue::String("ok".into()))]))
             }
+            "asset.list" => {
+                let files = state.ctx.list_assets()?.into_iter();
+                let files = files.map(JsonValue::String).collect();
+                Ok(json_obj([("assets", JsonValue::Array(files))]))
+            }
+            "model.expand" => {
+                let entity = req_entity(&state.edit_runtime.world, args, "entity")?;
+                let count = state.expand_model(entity)?;
+                Ok(json_obj([
+                    ("status", JsonValue::String("ok".into())),
+                    ("objects", JsonValue::Number(count as f64)),
+                ]))
+            }
             "component.add" | "component.remove" => {
                 let entity = req_entity(&state.edit_runtime.world, args, "entity")?;
                 let component_id = req_str(args, "component")?.to_string();
@@ -344,21 +369,88 @@ impl McpServer {
                 }
                 Ok(json_obj([("stepped", JsonValue::Number(ticks as f64))]))
             }
-            "scene.save" => {
-                let path = path_arg(args).unwrap_or_else(|| state.scene_path());
-                state.save_scene(&path)?;
+            "input.press" => {
+                let play = state
+                    .play_runtime
+                    .as_mut()
+                    .ok_or("call editor.play first")?;
+                let number = |key: &str| args.and_then(|a| a.get(key))?.as_f64();
+                let value = number("value").unwrap_or(1.0) as f32;
+                let steps = number("steps").unwrap_or(1.0).clamp(1.0, 100_000.0) as u32;
+                play.input
+                    .press_action(req_str(args, "action")?, value, steps)?;
+                Ok(json_obj([("status", JsonValue::String("ok".into()))]))
+            }
+            "scene.list" => {
+                let texts = |names: Vec<String>| {
+                    JsonValue::Array(names.into_iter().map(JsonValue::String).collect())
+                };
+                Ok(json_obj([
+                    ("scenes", texts(state.scene_names())),
+                    ("prefabs", texts(state.prefab_keys())),
+                    ("open", JsonValue::String(state.scene.clone())),
+                    ("unsaved", JsonValue::Bool(state.dirty)),
+                    (
+                        "running",
+                        JsonValue::String(state.shown_scene().to_string()),
+                    ),
+                ]))
+            }
+            "scene.save" | "scene.load" => {
+                let scene = args.and_then(|a| a.get("scene")?.as_str());
+                let path = path_arg(args);
+                if scene.is_some() && path.is_some() {
+                    return Err("give either `scene` or `path`".into());
+                }
+                let path = path.unwrap_or_else(|| state.scene_path());
+                let path = match (scene, name) {
+                    (Some(scene), "scene.save") => state.save_scene_as(scene)?,
+                    (Some(scene), _) => {
+                        state.open_scene(plugin, scene)?;
+                        state.scene_path()
+                    }
+                    (None, "scene.save") => state.save_scene(&path).map(|()| path)?,
+                    (None, _) => state.load_scene(&path).map(|()| path)?,
+                };
                 Ok(json_obj([
                     ("status", JsonValue::String("ok".into())),
                     ("path", JsonValue::String(path.display().to_string())),
                 ]))
             }
-            "scene.load" => {
-                let path = path_arg(args).unwrap_or_else(|| state.scene_path());
-                state.load_scene(&path)?;
-                Ok(json_obj([
-                    ("status", JsonValue::String("ok".into())),
-                    ("path", JsonValue::String(path.display().to_string())),
-                ]))
+            "prefab.place" => {
+                let mut position = None;
+                let given = args.and_then(|a| a.get("position"));
+                if let Some(v) = given.filter(|v| !matches!(v, JsonValue::Null)) {
+                    let mut at = DVec3::ZERO;
+                    at.apply_dynamic(&dynamic_from_json(v))
+                        .map_err(|e| format!("`position`: {e}"))?;
+                    position = Some(at);
+                }
+                let root = state.place_prefab(req_str(args, "path")?, position)?;
+                Ok(entity_reply(root))
+            }
+            "prefab.create" => {
+                let entity = req_entity(&state.edit_runtime.world, args, "entity")?;
+                let root = state.make_prefab(entity, req_str(args, "path")?)?;
+                Ok(entity_reply(root))
+            }
+            "prefab.apply" => {
+                let entity = req_entity(&state.edit_runtime.world, args, "entity")?;
+                Ok(entity_reply(state.apply_prefab(entity)?))
+            }
+            "prefab.revert" => {
+                let entity = req_entity(&state.edit_runtime.world, args, "entity")?;
+                state.revert_prefab(entity)?;
+                Ok(json_obj([("status", JsonValue::String("ok".into()))]))
+            }
+            "prefab.overrides" => {
+                let entity = req_entity(&state.edit_runtime.world, args, "entity")?;
+                let changes = state.overrides(entity)?.into_iter();
+                let changes = changes.map(|(path, change)| (path, change.to_value()));
+                Ok(json_obj([(
+                    "overrides",
+                    JsonValue::Object(changes.collect()),
+                )]))
             }
             "project.pack" => {
                 let path = path_arg(args).unwrap_or_else(|| state.pak_path());
@@ -492,6 +584,10 @@ fn json_obj<const N: usize>(pairs: [(&str, JsonValue); N]) -> JsonValue {
     JsonValue::Object(map)
 }
 
+fn entity_reply(entity: Entity) -> JsonValue {
+    json_obj([("entity", JsonValue::Number(entity.index as f64))])
+}
+
 fn error_reply(id: JsonValue, code: i32, msg: &str) -> String {
     to_json_string(&json_obj([
         ("jsonrpc", JsonValue::String("2.0".into())),
@@ -507,7 +603,7 @@ fn error_reply(id: JsonValue, code: i32, msg: &str) -> String {
 }
 
 /// Name, description and arguments. A `?` marks an argument that may be left out.
-const TOOLS: [(&str, &str, &str); 21] = [
+const TOOLS: [(&str, &str, &str); 30] = [
     ("schema.list", "List all reflected component IDs.", ""),
     (
         "schema.describe",
@@ -550,6 +646,16 @@ const TOOLS: [(&str, &str, &str); 21] = [
         "entity:integer to:integer",
     ),
     (
+        "asset.list",
+        "List the files that components can name: models, pictures and sounds.",
+        "",
+    ),
+    (
+        "model.expand",
+        "Turn an object that shows a model file into a tree with one object for each node (undoable).",
+        "entity:integer",
+    ),
+    (
         "component.add",
         "Add or replace a component; omitted fields take defaults (undoable).",
         "entity:integer component:string value?:any",
@@ -583,18 +689,53 @@ const TOOLS: [(&str, &str, &str); 21] = [
         "ticks?:integer",
     ),
     (
+        "input.press",
+        "Hold an input action of the running game at `value` (-1..1, default 1) for the next `steps` ticks (default 1). Advance them with editor.step.",
+        "action:string value?:number steps?:integer",
+    ),
+    (
+        "scene.list",
+        "List the scenes and prefabs of the project, and which scene is open.",
+        "",
+    ),
+    (
         "scene.save",
-        "Save the Edit scene (entities and voxels) to JSON. Default: project scene file.",
-        "path?:string",
+        "Save the Edit scene (entities and voxels) to its file, to `path`, or as a new `scene` of the project, which then is the open one.",
+        "path?:string scene?:string",
     ),
     (
         "scene.load",
-        "Load a scene JSON into the Edit world. Default: project scene file.",
-        "path?:string",
+        "Load the file of the open scene again, another file into it, or open another `scene` of the project. Unsaved changes are lost.",
+        "path?:string scene?:string",
+    ),
+    (
+        "prefab.create",
+        "Write an entity and everything below it to a new prefab file like prefabs/chair.prefab.json and make it an instance of that (undoable).",
+        "entity:integer path:string",
+    ),
+    (
+        "prefab.place",
+        "Add an instance of a prefab at a position, or in the middle of the view (undoable).",
+        "path:string position?:any",
+    ),
+    (
+        "prefab.overrides",
+        "Show how the instance that an entity belongs to differs from its prefab, by paths of its parts.",
+        "entity:integer",
+    ),
+    (
+        "prefab.revert",
+        "Make the instance that an entity belongs to equal to its prefab again (undoable).",
+        "entity:integer",
+    ),
+    (
+        "prefab.apply",
+        "Write what differs in an instance into its prefab, for all scenes. Entities get new indices and Undo starts afresh.",
+        "entity:integer",
     ),
     (
         "project.pack",
-        "Pack the scene and the assets folder into a playable .pak. Default: project pak file.",
+        "Pack all scenes and the assets folder into a playable .pak. Default: project pak file.",
         "path?:string",
     ),
 ];

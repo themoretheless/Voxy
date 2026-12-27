@@ -25,6 +25,10 @@ pub struct UiTextState {
     pub buffer: String,
     /// The inspector shows the list of components that can be added.
     pub adding_component: bool,
+    /// Values that get a mark in the inspector: component and field, or no field for all of it.
+    pub changed: Vec<(String, Option<String>)>,
+    /// The one of `changed` whose mark was clicked.
+    pub revert: Option<(String, Option<String>)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -214,6 +218,11 @@ impl UiContext {
     }
 
     pub fn selectable_row(&mut self, label: &str, selected: bool) -> bool {
+        self.tinted_row(label, selected, Color::hex(0xC9D1D9))
+    }
+
+    /// A row whose text has a colour of its own until it is selected.
+    pub fn tinted_row(&mut self, label: &str, selected: bool, color: Color) -> bool {
         let r = Rect::new(
             self.cursor_x - 2.0,
             self.cursor_y,
@@ -233,10 +242,20 @@ impl UiContext {
         let fg = if selected {
             Color::hex(0xFFFFFF)
         } else {
-            Color::hex(0xC9D1D9)
+            color
         };
         self.draw.text(r.x + 8.0, r.y + 6.0, label, 1.25, fg);
         self.cursor_y += 23.0;
+        hovered && self.input.mouse_pressed
+    }
+
+    /// Bar to the left of everything drawn since `top`. Returns whether it was clicked.
+    pub fn change_mark(&mut self, top: f32) -> bool {
+        let r = Rect::new(self.cursor_x - 9.0, top, 6.0, self.cursor_y - top - 2.0);
+        let hovered = r.contains(self.input.mouse_pos);
+        self.any_widget_hovered |= hovered;
+        let color = if hovered { 0xF6C453 } else { 0x58A6FF };
+        self.draw.rect(r.x, r.y, r.w, r.h, Color::hex(color));
         hovered && self.input.mouse_pressed
     }
 

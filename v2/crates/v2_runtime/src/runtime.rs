@@ -1,13 +1,17 @@
-use crate::{EngineContext, InputState};
+use crate::carry::Carrier;
+use crate::hearing::Hearing;
+use crate::{EngineContext, InputState, MAIN_SCENE};
 use std::collections::HashMap;
 use std::sync::Arc;
-use v2_assets::AudioClip;
-use v2_audio::{AudioEngine, AudioSource, PlaySoundEvent, is_builtin_clip, sync_audio_world};
+use v2_assets::{EmbeddedFiles, Generator};
+use v2_audio::{
+    AudioEngine, AudioSource, PlaySoundEvent, Sound, is_builtin_clip, sync_audio_world,
+};
 use v2_ecs::{
     BlockEdit, EditTarget, Entity, MeshRenderer, TypeRegistry, World, WorldSnapshot,
     restore_snapshot,
 };
-use v2_physics::{CollisionMesh, MeshCollider, Physics};
+use v2_physics::{CollisionMesh, MeshCollider, Physics, step_switches};
 use v2_render::{FrameStats, Outline, RenderCamera, WorldRenderer};
 use v2_ui::UiDrawList;
 use v2_world::{BlockId, VoxelWorld};
@@ -16,6 +20,16 @@ use v2_world::{BlockId, VoxelWorld};
 pub trait GamePlugin {
     fn name(&self) -> &'static str;
     fn register_types(&mut self, _types: &mut TypeRegistry) {}
+    /// Assets of the default world, for `include_bytes!`. A project can replace each of them with a
+    /// file of the same name, and they are packed like all others.
+    fn assets(&self) -> EmbeddedFiles {
+        &[]
+    }
+    /// Asset files that the game makes itself. They are packed like those of the asset folder; a
+    /// file there with the same name replaces them.
+    fn generated_assets(&self) -> Vec<(&'static str, Generator)> {
+        Vec::new()
+    }
     /// Builds the default world when there is no authored scene. It is not called for a world
     /// loaded from a scene or `.pak`, so gameplay state must live in components, not in `self`.
     fn setup_world(&mut self, world: &mut World, voxels: &mut VoxelWorld);
@@ -79,8 +93,15 @@ pub struct EngineRuntime {
     pub input: InputState,
     pub clock: FixedClock,
     pub last_stats: FrameStats,
+    /// Name of the running scene.
+    pub scene: String,
+    /// How often another scene took the place of the running one.
+    pub transitions: u64,
+    pub(crate) carrier: Carrier,
+    pub(crate) problems: Vec<String>,
     /// Every clip asset already handed to this runtime's mixer.
-    mixer_clips: HashMap<String, Arc<AudioClip>>,
+    mixer_clips: HashMap<String, Sound>,
+    hearing: Hearing,
 }
 
 impl EditTarget for EngineRuntime {
@@ -115,7 +136,12 @@ impl EngineRuntime {
             input: InputState::default(),
             clock: FixedClock::default(),
             last_stats: FrameStats::default(),
+            scene: MAIN_SCENE.into(),
+            transitions: 0,
+            carrier: Carrier::default(),
+            problems: Vec::new(),
             mixer_clips: HashMap::new(),
+            hearing: Hearing::default(),
         })
     }
 
@@ -128,29 +154,67 @@ impl EngineRuntime {
         let mut runtime = Self::new(ctx)?;
         restore_snapshot(entities, &mut runtime.world, &ctx.types).map_err(|e| e.to_string())?;
         runtime.voxels = voxels;
-        runtime.sync_colliders(ctx);
+        runtime.start(ctx);
         Ok(runtime)
     }
 
+    /// Has to follow when the world was filled or replaced as a whole.
+    pub fn start(&mut self, ctx: &mut EngineContext) {
+        self.carrier = Carrier::default();
+        self.carrier.learn(&self.world);
+        self.hearing = Hearing::default();
+        self.input.start_over(&self.world);
+        self.sync_derived(ctx);
+    }
+
+    /// The last thing that went wrong in the game, for display in tools.
+    pub fn problem(&self) -> Option<&str> {
+        self.problems.last().map(String::as_str)
+    }
+
     /// Runs the steps that are due after `frame_dt` seconds. A press, a scroll or a mouse motion
-    /// reaches exactly one step, also when a frame has none or several of them.
+    /// reaches exactly one step, also when a frame has none or several of them. The time stands
+    /// still while the player changes keys.
     pub fn advance(&mut self, ctx: &mut EngineContext, plugin: &mut dyn GamePlugin, frame_dt: f32) {
+        if self.input.panel_open() {
+            return;
+        }
         for _ in 0..self.clock.accumulate(frame_dt) {
             self.step(ctx, plugin, self.clock.fixed_dt);
             self.input.end_step();
         }
     }
 
+    /// One step of the game. Whatever it moves takes along what hangs on it. A scene that it asks
+    /// for is there when the step is over.
     pub fn step(&mut self, ctx: &mut EngineContext, plugin: &mut dyn GamePlugin, dt: f32) {
+        self.carrier.learn(&self.world);
         self.world.advance_tick();
+        self.input.sync_actions(&self.world);
         plugin.fixed_update(&mut self.world, &mut self.voxels, &self.input, dt);
+        self.world.sync_active();
+        for problem in step_switches(&mut self.world) {
+            self.report(problem);
+        }
+        self.carrier.carry(&mut self.world);
         self.sync_colliders(ctx);
         self.physics.step(&mut self.world, &self.voxels, dt);
+        self.carrier.carry(&mut self.world);
         self.sync_clips(ctx);
-        if let Ok(mut mixer) = self.audio.mixer.try_lock() {
+        self.hearing.update(&mut self.world, &self.voxels);
+        if let Ok(mut mixer) = self.audio.mixer.lock() {
+            mixer.step_seconds = dt;
             sync_audio_world(&mut self.world, &mut mixer);
         }
         self.clock.ticks += 1;
+        self.change_scene(ctx, plugin);
+    }
+
+    /// Brings everything up to date that is derived from the components: what is switched off and
+    /// the geometry of colliders. Has to follow any change made outside of a step.
+    pub fn sync_derived(&mut self, ctx: &mut EngineContext) {
+        self.world.sync_active();
+        self.sync_colliders(ctx);
     }
 
     /// Gives mesh colliders their geometry. Has to follow any change to them before the next ray
@@ -181,26 +245,31 @@ impl EngineRuntime {
     /// Loads everything that the world uses. Drawing includes it; a tool that draws nothing calls
     /// it to hear of missing files.
     pub fn sync_assets(&mut self, ctx: &mut EngineContext) {
-        let mut last = "";
+        let mut last = ("", "");
         for (_, renderer) in self.world.iter::<MeshRenderer>() {
             // Neighbours are often alike, and this runs for every frame and tool call.
-            if renderer.mesh != last {
+            if renderer.mesh != last.0 {
                 ctx.ensure_mesh(&renderer.mesh);
-                last = &renderer.mesh;
             }
+            if renderer.texture != last.1 {
+                ctx.ensure_texture(&renderer.texture);
+            }
+            last = (&renderer.mesh, &renderer.texture);
         }
-        self.sync_colliders(ctx);
+        self.sync_derived(ctx);
         self.sync_clips(ctx);
     }
 
     /// Loads sounds referenced by components, including events spawned during this tick.
     fn sync_clips(&mut self, ctx: &mut EngineContext) {
-        let sources = self.world.iter::<AudioSource>().map(|(_, s)| &s.clip);
-        let events = self.world.iter::<PlaySoundEvent>().map(|(_, e)| &e.clip);
-        for key in sources.chain(events).filter(|k| !is_builtin_clip(k)) {
-            let known = self.mixer_clips.get(key).map(Arc::as_ptr);
-            if let Some(clip) = ctx.clip(key)
-                && known != Some(Arc::as_ptr(&clip))
+        let sources = self.world.iter::<AudioSource>();
+        let sources = sources.map(|(_, s)| (&s.clip, s.stream));
+        let events = self.world.iter::<PlaySoundEvent>();
+        let events = events.map(|(_, e)| (&e.clip, false));
+        for (key, stream) in sources.chain(events).filter(|(k, _)| !is_builtin_clip(k)) {
+            let known = self.mixer_clips.get(key);
+            if let Some(clip) = ctx.clip(key, stream)
+                && !known.is_some_and(|known| known.is_same(&clip))
                 && let Ok(mut mixer) = self.audio.mixer.lock()
             {
                 mixer.register_clip(key.as_str(), clip.clone());

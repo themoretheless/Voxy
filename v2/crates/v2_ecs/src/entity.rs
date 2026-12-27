@@ -25,6 +25,10 @@ pub(crate) struct EntityAllocator {
 }
 
 impl EntityAllocator {
+    pub(crate) fn slots(&self) -> usize {
+        self.generations.len()
+    }
+
     pub(crate) fn spawn(&mut self) -> Entity {
         if let Some(index) = self.free.pop() {
             self.alive[index as usize] = true;

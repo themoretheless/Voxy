@@ -1,17 +1,18 @@
 use crate::edit::Stroke;
-use crate::pack::{build_pak, scene_text};
+use crate::pack::build_pak;
 use crate::panels::Menu;
 use crate::{EditorCamera, Tool, run_mcp_stdio};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 use v2_assets::{FilesystemSource, replace_file};
-use v2_ecs::{CommandBus, Entity, Name, capture_scene_snapshot};
+use v2_ecs::{CommandBus, Entity, Name, World, capture_scene_snapshot, restore_snapshot};
 use v2_math::{Color, Ray, Vec2};
 use v2_render::{GpuContext, read_texture_rgba, write_png_rgba};
+use v2_runtime::prefab::Library;
 use v2_runtime::{
-    ASSET_DIR, EngineContext, EngineRuntime, GamePlugin, PAK_FILE, SCENE_FILE, SceneDocument,
-    map_mouse_btn,
+    ASSET_DIR, EngineContext, EngineRuntime, GamePlugin, MAIN_SCENE, Overrides, PAK_FILE,
+    SCENE_FILE, SceneDocument, check_actions, map_mouse_btn,
 };
 use v2_ui::{Rect, UiContext, UiDrawList, UiInput, UiTextState, draw_entity_inspector};
 use winit::application::ApplicationHandler;
@@ -60,7 +61,11 @@ pub struct EditorState {
     pub(crate) shift: bool,
     pub(crate) command: bool,
     pub(crate) menu: Option<Menu>,
+    /// Model files that the open "Add" menu offers.
+    pub(crate) models: Vec<String>,
     pub(crate) scene_rect: Rect,
+    /// Where the scene or the running game is drawn.
+    pub(crate) viewport_rect: Rect,
     pub(crate) scene_scroll: f32,
     pub(crate) inspector_rect: Rect,
     /// Pixels hidden above the top of the inspector.
@@ -71,6 +76,20 @@ pub struct EditorState {
     pub(crate) play_bus: CommandBus,
     /// Selection in the edited scene, restored on Stop.
     pub(crate) edit_selection: Option<Entity>,
+    /// Name of the scene that is edited.
+    pub scene: String,
+    /// The prefabs that it was built with.
+    pub(crate) library: Library,
+    /// It differs from its file.
+    pub(crate) dirty: bool,
+    pub(crate) scene_menu: bool,
+    /// Opening another scene has been refused once because of `dirty`.
+    pub(crate) discard: bool,
+    pub(crate) seen_transitions: u64,
+    /// Prefabs offered by the "Add" menu, read when it opens.
+    pub(crate) prefabs: Vec<String>,
+    /// Keys changed during Play. They last until the editor closes and never get into the scene.
+    pub(crate) controls: Overrides,
 }
 
 impl std::fmt::Debug for EditorState {
@@ -84,7 +103,7 @@ impl std::fmt::Debug for EditorState {
 
 impl EditorState {
     pub fn new(mut ctx: EngineContext, plugin: &mut dyn GamePlugin) -> Result<Self, String> {
-        plugin.register_types(&mut ctx.types);
+        ctx.register_game(plugin);
         let mut edit_runtime = EngineRuntime::new(&ctx)?;
         plugin.setup_world(&mut edit_runtime.world, &mut edit_runtime.voxels);
         let selected = edit_runtime
@@ -129,13 +148,23 @@ impl EditorState {
             shift: false,
             command: false,
             menu: None,
+            models: Vec::new(),
             scene_rect: Rect::default(),
+            viewport_rect: Rect::default(),
             scene_scroll: 0.0,
             inspector_rect: Rect::default(),
             inspector_scroll: 0.0,
             revealed: None,
             play_bus: CommandBus::new(),
             edit_selection: None,
+            scene: MAIN_SCENE.into(),
+            library: Library::default(),
+            dirty: false,
+            scene_menu: false,
+            discard: false,
+            seen_transitions: 0,
+            prefabs: Vec::new(),
+            controls: Overrides::default(),
         })
     }
 
@@ -155,7 +184,7 @@ impl EditorState {
         if scene.is_file() {
             state.load_scene(&scene)?;
         }
-        state.edit_runtime.sync_colliders(&mut state.ctx);
+        state.edit_runtime.sync_derived(&mut state.ctx);
         Ok(state)
     }
 
@@ -165,9 +194,12 @@ impl EditorState {
 
     /// Starts Play-in-Editor by cloning the authored `World` + `VoxelWorld` into an isolated runtime.
     pub fn enter_play(&mut self, _plugin: &mut dyn GamePlugin) -> Result<(), String> {
+        self.offer_scenes()?;
         let snap = capture_scene_snapshot(&self.edit_runtime.world, &self.ctx.types);
-        let play =
+        let mut play =
             EngineRuntime::from_scene(&mut self.ctx, &snap, self.edit_runtime.voxels.clone())?;
+        play.scene = self.scene.clone();
+        self.seen_transitions = 0;
         // Play gets fresh entity handles in the same order, so carry the selection over by row.
         self.edit_selection = self.selected;
         let row = self
@@ -180,6 +212,9 @@ impl EditorState {
         self.select(selected);
         self.play_bus.clear();
         self.stroke = None;
+        play.input.set_overrides(self.controls.clone());
+        play.input.viewport_size = Vec2::new(self.viewport_rect.w, self.viewport_rect.h);
+        play.input.on_pointer(self.pointer_in_viewport());
         self.play_runtime = Some(play);
         self.mode = EditorMode::Play;
         self.eject_camera = false;
@@ -189,9 +224,11 @@ impl EditorState {
 
     /// Drops the isolated Play runtime — authored `edit_runtime` is untouched down to the last bit!
     pub fn stop_play(&mut self) {
-        if self.play_runtime.take().is_some() {
+        if let Some(play) = self.play_runtime.take() {
+            self.controls = play.input.overrides().clone();
             let world = &self.edit_runtime.world;
             self.select(self.edit_selection.filter(|&e| world.is_alive(e)));
+            self.ctx.scenes.clear();
         }
         self.mode = EditorMode::Edit;
         self.eject_camera = false;
@@ -204,19 +241,34 @@ impl EditorState {
             play.input.end_step();
             self.last_status = format!("Tick {}", play.clock.ticks);
         }
+        self.follow_scene();
     }
 
     pub fn save_scene(&mut self, path: &Path) -> Result<(), String> {
-        let text = scene_text(&self.ctx, &self.edit_runtime)?;
+        let linked = self.links()?;
+        let EngineRuntime { world, voxels, .. } = &self.edit_runtime;
+        let text = SceneDocument::capture(world, voxels, &self.ctx.types).save_linked(linked)?;
+        // Game code can put anything into a world, so make sure that it opens again.
+        let (ctx, mut library) = (&self.ctx, self.library.clone());
+        let again = SceneDocument::open(&text, &mut library, &ctx.types, &|k| ctx.read_text(k))?;
+        restore_snapshot(&again.entities, &mut World::new(), &ctx.types)
+            .map_err(|e| format!("the scene could not be opened again: {e}"))?;
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        }
         replace_file(path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.dirty &= path != self.scene_path();
         self.last_status = format!("Saved {}", path.display());
         Ok(())
     }
 
+    /// Loads a file into the edited scene.
     pub fn load_scene(&mut self, path: &Path) -> Result<(), String> {
         let fail = |e: String| format!("{}: {e}", path.display());
         let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
-        let scene = SceneDocument::from_json(&text).map_err(fail)?;
+        let (ctx, mut library) = (&self.ctx, Library::default());
+        let scene = SceneDocument::open(&text, &mut library, &ctx.types, &|k| ctx.read_text(k));
+        let scene = scene.map_err(fail)?;
         let note = if scene.voxels.is_none() {
             " (old format: terrain kept, save to upgrade)"
         } else {
@@ -225,21 +277,17 @@ impl EditorState {
         let voxels = scene
             .voxels
             .unwrap_or_else(|| self.edit_runtime.voxels.clone());
-        self.edit_runtime =
+        let runtime =
             EngineRuntime::from_scene(&mut self.ctx, &scene.entities, voxels).map_err(fail)?;
-        self.bus.clear();
-        self.stroke = None;
-        // The new scene may have another object under the same handle.
-        self.select(None);
-        self.select(self.edit_runtime.world.entities().into_iter().next());
+        self.show(runtime, library);
+        self.dirty = path != self.scene_path();
         self.last_status = format!("Loaded {}{note}", path.display());
         Ok(())
     }
 
     /// Writes a self-contained game archive and returns its number of entries.
     pub fn export_pak(&mut self, path: &Path) -> Result<usize, String> {
-        let assets = self.project_dir.join(ASSET_DIR);
-        let writer = build_pak(&self.ctx, &self.edit_runtime, &assets)?;
+        let writer = build_pak(&self.ctx, self.scenes_to_pack()?)?;
         writer
             .write_to_file(path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -247,8 +295,10 @@ impl EditorState {
         Ok(writer.len())
     }
 
+    /// File of the scene that is edited.
     pub fn scene_path(&self) -> PathBuf {
-        self.project_dir.join(SCENE_FILE)
+        let file = self.scene_file(&self.scene);
+        file.unwrap_or_else(|_| self.project_dir.join(SCENE_FILE))
     }
 
     pub fn pak_path(&self) -> PathBuf {
@@ -295,10 +345,21 @@ impl EditorState {
         }
     }
 
+    pub(crate) fn pointer_in_viewport(&self) -> Vec2 {
+        self.ui_mouse_pos - Vec2::new(self.viewport_rect.x, self.viewport_rect.y)
+    }
+
     fn pointer_ray(&self, viewport: Rect) -> Ray {
-        let local = self.ui_mouse_pos - Vec2::new(viewport.x, viewport.y);
-        self.camera
-            .screen_ray(local, Vec2::new(viewport.w, viewport.h))
+        let size = Vec2::new(viewport.w, viewport.h);
+        self.camera.screen_ray(self.pointer_in_viewport(), size)
+    }
+
+    /// What is wrong with the input actions of the scene or of the running game.
+    pub fn input_problem(&self) -> Option<String> {
+        match &self.play_runtime {
+            Some(play) => play.input.problem(),
+            None => check_actions(&self.edit_runtime.world).err(),
+        }
     }
 
     /// Renders one editor frame off screen and returns its RGBA8 pixels.
@@ -340,6 +401,7 @@ impl EditorState {
         format: wgpu::TextureFormat,
         plugin: &mut dyn GamePlugin,
     ) {
+        self.follow_scene();
         let fw = width as f32;
         let fh = height as f32;
         let top_h = 40.0;
@@ -352,6 +414,11 @@ impl EditorState {
             (fw - left_w - right_w).max(64.0),
             (fh - top_h - bot_h).max(64.0),
         );
+
+        self.viewport_rect = vp_rect;
+        if let Some(play) = self.play_runtime.as_mut() {
+            play.input.viewport_size = Vec2::new(vp_rect.w, vp_rect.h);
+        }
 
         self.ensure_viewport_tex(vp_rect.w as u32, vp_rect.h as u32, format);
         let (_, vp_view, vp_w, vp_h, _) = self.offscreen_viewport.as_ref().unwrap();
@@ -451,6 +518,11 @@ impl EditorState {
             },
             Color::hex(0x212832),
         );
+        let scene_clicked = ui.button_at(
+            Rect::new(fw - 444.0, 7.0, 60.0, 26.0),
+            "Scene",
+            Color::hex(0x212832),
+        );
         let undo_clicked = ui.button_at(
             Rect::new(fw - 378.0, 7.0, 60.0, 26.0),
             "Undo",
@@ -481,9 +553,26 @@ impl EditorState {
 
         // Center 3D Viewport
         ui.viewport_slot(vp_rect);
-        let vp_hovered = ui.viewport_hovered;
+        let mut vp_hovered = ui.viewport_hovered;
         self.draw_joint(&mut ui, vp_rect);
         self.draw_tool_hint(&mut ui, vp_rect);
+        if let Some(play) = &self.play_runtime {
+            play.input.draw_panel(&mut ui.draw, vp_rect);
+        }
+        if scene_clicked {
+            self.scene_menu = !self.scene_menu;
+            self.discard = false;
+        }
+        if self.scene_menu {
+            // Inside the viewport, because the inspector is drawn later.
+            let area = self.draw_scene_menu(
+                &mut ui,
+                plugin,
+                (fw - right_w - 2.0, top_h + 2.0),
+                scene_clicked,
+            );
+            vp_hovered &= !area.contains(self.ui_mouse_pos);
+        }
 
         // Right auto-generated Reflect Inspector
         let panel = Rect::new(fw - right_w, top_h, right_w, fh - top_h - bot_h);
@@ -497,6 +586,10 @@ impl EditorState {
             ui.input.mouse_pos = Vec2::new(-1.0, -1.0);
         }
         if let Some(sel) = self.selected {
+            self.text_state.changed = match self.mode {
+                EditorMode::Edit => self.own_changes(sel),
+                _ => Vec::new(),
+            };
             let (text, types) = (&mut self.text_state, &self.ctx.types);
             if let Some(play) = self.play_runtime.as_mut() {
                 for cmd in draw_entity_inspector(&mut ui, text, &play.world, types, sel) {
@@ -508,6 +601,7 @@ impl EditorState {
                     let result = self.apply(cmd);
                     self.report(result);
                 }
+                self.draw_prefab_buttons(&mut ui, sel);
             }
         } else {
             ui.label("Click an entity to inspect", Color::hex(0x8B949E));
@@ -523,13 +617,27 @@ impl EditorState {
         ui.draw.rect(0.0, by, fw, 1.0, Color::hex(0x2E3846));
         // The end of a long line is cut off, so what matters most comes first.
         let mut x = 10.0;
-        if let Some(e) = self.ctx.asset_error() {
+        let asset_error = self.ctx.asset_error().map(str::to_string);
+        for e in asset_error.into_iter().chain(self.input_problem()) {
+            ui.draw.text(x, by + 7.0, &e, 1.15, Color::hex(0xFF7B72));
+            x += UiDrawList::text_width(&e, 1.15) + 20.0;
+        }
+        let missing = self.play_runtime.as_ref();
+        let missing = missing.map_or(0, |play| play.audio.missing_frames());
+        if missing > 0 {
+            let note = format!("sound: {missing} frames too late");
+            ui.draw.text(x, by + 7.0, &note, 1.15, Color::hex(0xD29922));
+            x += UiDrawList::text_width(&note, 1.15) + 20.0;
+        }
+        if let Some(e) = self.play_runtime.as_ref().and_then(|p| p.problem()) {
             ui.draw.text(x, by + 7.0, e, 1.15, Color::hex(0xFF7B72));
             x += UiDrawList::text_width(e, 1.15) + 20.0;
         }
         let status = format!(
-            "{:?} | {} | {:.2} ms | chunks {} | quads {} | draws {} | undo {}",
+            "{:?} | {}{} | {} | {:.2} ms | chunks {} | quads {} | draws {} | undo {}",
             self.mode,
+            self.shown_scene(),
+            if self.dirty { "*" } else { "" },
             self.last_status,
             stats.cpu_render_ms,
             stats.voxel_chunks,
@@ -799,14 +907,19 @@ impl ApplicationHandler for EditorWindowApp<'_> {
                 };
                 state.scroll(s);
             }
-            WindowEvent::Focused(false) => {
+            WindowEvent::Focused(focused) => {
                 if let Some(play) = state.play_runtime.as_mut() {
-                    play.input.release_all();
+                    play.input.set_focused(focused);
                 }
             }
             WindowEvent::KeyboardInput { event: kev, .. } => {
                 if let PhysicalKey::Code(code) = kev.physical_key {
                     let pressed = kev.state == ElementState::Pressed;
+                    // Only text and Undo go on while a key is held.
+                    let is_typed = state.text_state.focused_id.is_some();
+                    if kev.repeat && !is_typed && state.mode != EditorMode::Edit {
+                        return;
+                    }
                     state.key(code, pressed, kev.text.as_deref(), self.plugin);
                 }
             }
@@ -814,6 +927,17 @@ impl ApplicationHandler for EditorWindowApp<'_> {
                 let now = Instant::now();
                 let dt = now.duration_since(self.last_frame).as_secs_f32();
                 self.last_frame = now;
+                if let Some(play) = state.play_runtime.as_mut() {
+                    // Only a window makes sounds; tools and tests start the game in silence.
+                    if !play.audio.is_live() {
+                        let result = play.audio.try_start_output();
+                        state.last_status = match result {
+                            Ok(()) => std::mem::take(&mut state.last_status),
+                            Err(e) => format!("No sound: {e}"),
+                        };
+                    }
+                    play.audio.set_paused(state.mode == EditorMode::Paused);
+                }
                 if state.mode == EditorMode::Play
                     && let Some(play) = state.play_runtime.as_mut()
                 {

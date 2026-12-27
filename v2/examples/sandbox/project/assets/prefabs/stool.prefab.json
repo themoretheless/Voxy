@@ -1,0 +1,301 @@
+{
+  "entities": [
+    {
+      "components": {
+        "core.mesh_renderer": {
+          "base_color": [
+            0.39675530791282654,
+            0.16513222455978394,
+            0.04970656335353851,
+            1
+          ],
+          "cast_shadows": true,
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "mesh": "cube",
+          "metallic": 0,
+          "roughness": 0.6000000238418579
+        },
+        "core.name": {
+          "value": "Stool"
+        },
+        "core.transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.8999999761581421,
+            0.11999999731779099,
+            0.8999999761581421
+          ]
+        },
+        "physics.box_collider": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "is_static": false
+        },
+        "physics.rigid_body": {
+          "angular_damping": 0.30000001192092896,
+          "angular_velocity": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6000000238418579,
+          "gravity_scale": 1,
+          "grounded": false,
+          "mass": 4,
+          "restitution": 0.20000000298023224,
+          "sleeping": false,
+          "still_time": 0,
+          "velocity": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "id": 1
+    },
+    {
+      "components": {
+        "core.mesh_renderer": {
+          "base_color": [
+            0.14702728390693665,
+            0.06847818195819855,
+            0.027320891618728638,
+            1
+          ],
+          "cast_shadows": true,
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "mesh": "cube",
+          "metallic": 0,
+          "roughness": 0.6000000238418579
+        },
+        "core.name": {
+          "value": "StoolLeg"
+        },
+        "core.parent": {
+          "entity": {
+            "entity": 1
+          }
+        },
+        "core.transform": {
+          "position": [
+            -0.36000001430511475,
+            -0.4099999964237213,
+            -0.36000001430511475
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.11999999731779099,
+            0.699999988079071,
+            0.11999999731779099
+          ]
+        },
+        "physics.box_collider": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "is_static": true
+        }
+      },
+      "id": 2
+    },
+    {
+      "components": {
+        "core.mesh_renderer": {
+          "base_color": [
+            0.14702728390693665,
+            0.06847818195819855,
+            0.027320891618728638,
+            1
+          ],
+          "cast_shadows": true,
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "mesh": "cube",
+          "metallic": 0,
+          "roughness": 0.6000000238418579
+        },
+        "core.name": {
+          "value": "StoolLeg"
+        },
+        "core.parent": {
+          "entity": {
+            "entity": 1
+          }
+        },
+        "core.transform": {
+          "position": [
+            0.36000001430511475,
+            -0.4099999964237213,
+            -0.36000001430511475
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.11999999731779099,
+            0.699999988079071,
+            0.11999999731779099
+          ]
+        },
+        "physics.box_collider": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "is_static": true
+        }
+      },
+      "id": 3
+    },
+    {
+      "components": {
+        "core.mesh_renderer": {
+          "base_color": [
+            0.14702728390693665,
+            0.06847818195819855,
+            0.027320891618728638,
+            1
+          ],
+          "cast_shadows": true,
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "mesh": "cube",
+          "metallic": 0,
+          "roughness": 0.6000000238418579
+        },
+        "core.name": {
+          "value": "StoolLeg"
+        },
+        "core.parent": {
+          "entity": {
+            "entity": 1
+          }
+        },
+        "core.transform": {
+          "position": [
+            -0.36000001430511475,
+            -0.4099999964237213,
+            0.36000001430511475
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.11999999731779099,
+            0.699999988079071,
+            0.11999999731779099
+          ]
+        },
+        "physics.box_collider": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "is_static": true
+        }
+      },
+      "id": 4
+    },
+    {
+      "components": {
+        "core.mesh_renderer": {
+          "base_color": [
+            0.14702728390693665,
+            0.06847818195819855,
+            0.027320891618728638,
+            1
+          ],
+          "cast_shadows": true,
+          "emissive": [
+            0,
+            0,
+            0
+          ],
+          "mesh": "cube",
+          "metallic": 0,
+          "roughness": 0.6000000238418579
+        },
+        "core.name": {
+          "value": "StoolLeg"
+        },
+        "core.parent": {
+          "entity": {
+            "entity": 1
+          }
+        },
+        "core.transform": {
+          "position": [
+            0.36000001430511475,
+            -0.4099999964237213,
+            0.36000001430511475
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.11999999731779099,
+            0.699999988079071,
+            0.11999999731779099
+          ]
+        },
+        "physics.box_collider": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "is_static": true
+        }
+      },
+      "id": 5
+    }
+  ],
+  "instances": [],
+  "version": 3
+}

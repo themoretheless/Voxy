@@ -1,8 +1,9 @@
 use crate::mesh::{GpuMesh, build_frames};
+use crate::mesh_pass::MeshPass;
 use crate::{GpuContext, MeshPool, load_shader_source};
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
-use v2_ecs::{DirectionalLight, MeshRenderer, TransformComponent, World};
+use v2_ecs::{DirectionalLight, Inactive, TransformComponent, World};
 use v2_math::{ByteBuf, Color, DVec3, Mat4, Quat, Vec2, Vec3, Vec4};
 use v2_ui::{UiDrawList, UiTexture, build_font_atlas_rgba};
 use v2_world::{ChunkPos, VoxelWorld, mesh_chunk};
@@ -61,11 +62,6 @@ struct GpuChunk {
     origin_bind_group: wgpu::BindGroup,
 }
 
-struct MeshDrawSlot {
-    uniform_buffer: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
-}
-
 /// Unified Forward+ PBR renderer shared by Editor, Standalone Player, and Headless Capture.
 pub struct WorldRenderer {
     uniform_bgl: wgpu::BindGroupLayout,
@@ -88,10 +84,9 @@ pub struct WorldRenderer {
     tonemap_bg: wgpu::BindGroup,
     hdr_sampler: wgpu::Sampler,
 
-    shadow_mesh_pipe: wgpu::RenderPipeline,
     shadow_voxel_pipe: wgpu::RenderPipeline,
     sky_pipe: wgpu::RenderPipeline,
-    mesh_pbr_pipe: wgpu::RenderPipeline,
+    mesh_pass: MeshPass,
     voxel_pbr_pipe: wgpu::RenderPipeline,
     tonemap_pipes: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     ui_pipes: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
@@ -106,7 +101,6 @@ pub struct WorldRenderer {
     cached_viewport_bg: Option<(usize, wgpu::BindGroup)>,
 
     gpu_chunks: BTreeMap<ChunkPos, GpuChunk>,
-    mesh_slots: Vec<MeshDrawSlot>,
     /// Outlines of the last picture, those of one colour in one mesh.
     frames: Vec<(Vec<Outline>, GpuMesh)>,
 }
@@ -116,7 +110,6 @@ impl std::fmt::Debug for WorldRenderer {
         f.debug_struct("WorldRenderer")
             .field("hdr_size", &self.hdr_size)
             .field("gpu_chunks", &self.gpu_chunks.len())
-            .field("mesh_slots", &self.mesh_slots.len())
             .finish()
     }
 }
@@ -310,10 +303,8 @@ impl WorldRenderer {
             create_hdr_targets(device, &tonemap_bgl, &hdr_sampler, 1280, 720);
 
         // Compile all core shaders through our `#include` preprocessor.
-        let sh_shadow_mesh = compile_wgsl(device, "shadow_mesh.wgsl")?;
         let sh_shadow_voxel = compile_wgsl(device, "shadow_voxel.wgsl")?;
         let sh_sky = compile_wgsl(device, "sky.wgsl")?;
-        let sh_mesh = compile_wgsl(device, "mesh_pbr.wgsl")?;
         let sh_voxel = compile_wgsl(device, "voxel_pbr.wgsl")?;
 
         let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -332,15 +323,6 @@ impl WorldRenderer {
             immediate_size: 0,
         });
 
-        let mesh_pos_only = [Some(wgpu::VertexBufferLayout {
-            array_stride: 24,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x3,
-                offset: 0,
-                shader_location: 0,
-            }],
-        })];
         let voxel_pos_only = [Some(wgpu::VertexBufferLayout {
             array_stride: 60,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -349,22 +331,6 @@ impl WorldRenderer {
                 offset: 0,
                 shader_location: 0,
             }],
-        })];
-        let mesh_full_layout = [Some(wgpu::VertexBufferLayout {
-            array_stride: 24,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[
-                wgpu::VertexAttribute {
-                    format: wgpu::VertexFormat::Float32x3,
-                    offset: 0,
-                    shader_location: 0,
-                },
-                wgpu::VertexAttribute {
-                    format: wgpu::VertexFormat::Float32x3,
-                    offset: 12,
-                    shader_location: 1,
-                },
-            ],
         })];
         let voxel_full_layout = [Some(wgpu::VertexBufferLayout {
             array_stride: 60,
@@ -398,10 +364,15 @@ impl WorldRenderer {
             ],
         })];
 
-        let shadow_mesh_pipe =
-            make_shadow_pipeline(device, &shadow_layout, &sh_shadow_mesh, &mesh_pos_only);
-        let shadow_voxel_pipe =
-            make_shadow_pipeline(device, &shadow_layout, &sh_shadow_voxel, &voxel_pos_only);
+        let back = Some(wgpu::Face::Back);
+        let shadow_voxel_pipe = make_shadow_pipeline(
+            device,
+            &shadow_layout,
+            &sh_shadow_voxel,
+            None,
+            back,
+            &voxel_pos_only,
+        );
 
         let sky_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sky_pipe"),
@@ -435,9 +406,15 @@ impl WorldRenderer {
             cache: None,
         });
 
-        let mesh_pbr_pipe = make_pbr_pipeline(device, &scene_layout, &sh_mesh, &mesh_full_layout);
-        let voxel_pbr_pipe =
-            make_pbr_pipeline(device, &scene_layout, &sh_voxel, &voxel_full_layout);
+        let mesh_pass = MeshPass::new(gpu, &frame_bgl, &shadow_frame_bgl)?;
+        let voxel_pbr_pipe = make_pbr_pipeline(
+            device,
+            &scene_layout,
+            &sh_voxel,
+            "fs_main",
+            back,
+            &voxel_full_layout,
+        );
 
         // UI resources + persistent font atlas (uploaded ONCE!).
         let ui_params_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -513,10 +490,9 @@ impl WorldRenderer {
             depth_view,
             tonemap_bg,
             hdr_sampler,
-            shadow_mesh_pipe,
             shadow_voxel_pipe,
             sky_pipe,
-            mesh_pbr_pipe,
+            mesh_pass,
             voxel_pbr_pipe,
             tonemap_pipes: HashMap::new(),
             ui_pipes: HashMap::new(),
@@ -529,7 +505,6 @@ impl WorldRenderer {
             font_bg,
             cached_viewport_bg: None,
             gpu_chunks: BTreeMap::new(),
-            mesh_slots: Vec::new(),
             frames: Vec::new(),
         })
     }
@@ -646,6 +621,12 @@ impl WorldRenderer {
         self.ui_pipes.insert(format, pipe);
     }
 
+    /// Forgets the terrain drawn so far. Has to be called when another `VoxelWorld` takes its
+    /// place, because the chunks of both may have the same epochs.
+    pub fn forget_voxels(&mut self) {
+        self.gpu_chunks.clear();
+    }
+
     fn sync_voxel_chunks(&mut self, gpu: &GpuContext, voxels: &VoxelWorld, cam_origin: DVec3) {
         let positions: Vec<ChunkPos> = voxels.chunk_positions().collect();
         for pos in positions {
@@ -729,29 +710,6 @@ impl WorldRenderer {
         }
     }
 
-    fn ensure_mesh_slots(&mut self, device: &wgpu::Device, needed: usize) {
-        while self.mesh_slots.len() < needed {
-            let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("mesh_uniform"),
-                size: 112,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("mesh_bg"),
-                layout: &self.uniform_bgl,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform_buffer.as_entire_binding(),
-                }],
-            });
-            self.mesh_slots.push(MeshDrawSlot {
-                uniform_buffer,
-                bind_group,
-            });
-        }
-    }
-
     /// Every zone of a level has an outline, so they are built again only when something changes.
     fn sync_frames(&mut self, gpu: &GpuContext, outlines: &[Outline]) {
         let mut groups: Vec<Vec<Outline>> = Vec::new();
@@ -811,7 +769,7 @@ impl WorldRenderer {
         // Pick directional sun light.
         let sun = world
             .iter::<DirectionalLight>()
-            .next()
+            .find(|(e, _)| !world.has::<Inactive>(*e))
             .map(|(_, &l)| l)
             .unwrap_or_default();
         let sun_dir = sun.direction.normalize_or_zero();
@@ -845,46 +803,15 @@ impl WorldRenderer {
         // Sync voxel chunks incrementally by epoch.
         self.sync_voxel_chunks(gpu, voxels, cam.position);
 
-        // Prepare per-mesh uniform uploads.
+        // Crisp frames for tools are drawn through the exact same PBR pipeline.
         self.sync_frames(gpu, outlines);
-        let frames = std::mem::take(&mut self.frames);
-        let mut draw_list: Vec<(&GpuMesh, bool, Mat4, Color, Vec3, f32, f32)> = Vec::new();
-        for (entity, mr) in world.iter::<MeshRenderer>() {
-            let tr = world.get::<TransformComponent>(entity);
-            let (Some(tr), Some(mesh)) = (tr, meshes.get(&mr.mesh)) else {
-                continue;
-            };
-            let model = tr.to_transform().to_camera_relative_mat4(cam.position);
-            draw_list.push((
-                mesh,
-                mr.cast_shadows,
-                model,
-                mr.base_color,
-                mr.emissive,
-                mr.roughness,
-                mr.metallic,
-            ));
-        }
-
-        // Crisp frames for tools, rendered through the exact same PBR pipeline.
-        for (outlines, mesh) in &frames {
+        let frames = self.frames.iter().map(|(outlines, mesh)| {
             let (center, color) = (outlines[0].center, outlines[0].color);
-            let model = Mat4::from_translation((center - cam.position).as_vec3());
-            let glow = Vec3::new(color.r, color.g, color.b) * 4.5;
-            draw_list.push((mesh, false, model, color, glow, 0.2, 0.0));
-        }
-
-        self.ensure_mesh_slots(&gpu.device, draw_list.len());
-        for (i, (_, _, model, color, emissive, roughness, metallic)) in draw_list.iter().enumerate()
-        {
-            let mut ub = ByteBuf::with_capacity(112);
-            ub.push_mat4(*model);
-            ub.push_color(*color);
-            ub.push_vec4(emissive.extend(0.0));
-            ub.push_vec4(Vec4::new(*roughness, *metallic, 0.0, 0.0));
-            gpu.queue
-                .write_buffer(&self.mesh_slots[i].uniform_buffer, 0, ub.as_bytes());
-        }
+            let place = Mat4::from_translation((center - cam.position).as_vec3());
+            (mesh, place, color)
+        });
+        let pass = &mut self.mesh_pass;
+        let draws = pass.prepare(gpu, meshes, world, cam.position, frames);
 
         let mut encoder = gpu
             .device
@@ -893,7 +820,8 @@ impl WorldRenderer {
             });
 
         // Pass 1: ShadowMap (3D meshes + Voxel chunks share ONE shadow map!).
-        if sun.cast_shadows {
+        // A sun without shadows needs an empty map, not that of an earlier picture.
+        {
             let mut sp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow_pass"),
                 color_attachments: &[],
@@ -907,23 +835,16 @@ impl WorldRenderer {
                 }),
                 ..Default::default()
             });
-            sp.set_bind_group(0, &self.shadow_frame_bg, &[]);
-            sp.set_pipeline(&self.shadow_mesh_pipe);
-            for (i, (m, cast, ..)) in draw_list.iter().enumerate() {
-                if !cast {
-                    continue;
+            if sun.cast_shadows {
+                sp.set_bind_group(0, &self.shadow_frame_bg, &[]);
+                self.mesh_pass.draw_shadows(&mut sp, &draws);
+                sp.set_pipeline(&self.shadow_voxel_pipe);
+                for gc in self.gpu_chunks.values() {
+                    sp.set_bind_group(1, &gc.origin_bind_group, &[]);
+                    sp.set_vertex_buffer(0, gc.vertex_buffer.slice(..));
+                    sp.set_index_buffer(gc.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                    sp.draw_indexed(0..gc.index_count, 0, 0..1);
                 }
-                sp.set_bind_group(1, &self.mesh_slots[i].bind_group, &[]);
-                sp.set_vertex_buffer(0, m.vertex_buffer.slice(..));
-                sp.set_index_buffer(m.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                sp.draw_indexed(0..m.index_count, 0, 0..1);
-            }
-            sp.set_pipeline(&self.shadow_voxel_pipe);
-            for gc in self.gpu_chunks.values() {
-                sp.set_bind_group(1, &gc.origin_bind_group, &[]);
-                sp.set_vertex_buffer(0, gc.vertex_buffer.slice(..));
-                sp.set_index_buffer(gc.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                sp.draw_indexed(0..gc.index_count, 0, 0..1);
             }
         }
 
@@ -956,13 +877,7 @@ impl WorldRenderer {
             rp.set_pipeline(&self.sky_pipe);
             rp.draw(0..3, 0..1);
 
-            rp.set_pipeline(&self.mesh_pbr_pipe);
-            for (i, (m, ..)) in draw_list.iter().enumerate() {
-                rp.set_bind_group(1, &self.mesh_slots[i].bind_group, &[]);
-                rp.set_vertex_buffer(0, m.vertex_buffer.slice(..));
-                rp.set_index_buffer(m.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                rp.draw_indexed(0..m.index_count, 0, 0..1);
-            }
+            self.mesh_pass.draw(&mut rp, &draws);
 
             rp.set_pipeline(&self.voxel_pbr_pipe);
             for gc in self.gpu_chunks.values() {
@@ -997,11 +912,9 @@ impl WorldRenderer {
 
         gpu.queue.submit(Some(encoder.finish()));
 
-        let mesh_draws = draw_list.len() as u32;
-        self.frames = frames;
         FrameStats {
             cpu_render_ms: started.elapsed().as_secs_f32() * 1000.0,
-            mesh_draws,
+            mesh_draws: draws.count(),
             voxel_chunks: self.gpu_chunks.len() as u32,
             voxel_quads,
             ui_batches: 0,
@@ -1229,6 +1142,7 @@ pub fn read_texture_rgba(
 fn find_active_camera(world: &World) -> RenderCamera {
     for (entity, cam) in world.iter::<v2_ecs::Camera3D>() {
         if cam.active
+            && !world.has::<Inactive>(entity)
             && let Some(tr) = world.get::<TransformComponent>(entity)
         {
             return RenderCamera {
@@ -1243,7 +1157,10 @@ fn find_active_camera(world: &World) -> RenderCamera {
     RenderCamera::default()
 }
 
-fn compile_wgsl(device: &wgpu::Device, name: &str) -> Result<wgpu::ShaderModule, String> {
+pub(crate) fn compile_wgsl(
+    device: &wgpu::Device,
+    name: &str,
+) -> Result<wgpu::ShaderModule, String> {
     let src = load_shader_source(name)?;
     Ok(device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(name),
@@ -1311,10 +1228,13 @@ fn create_hdr_targets(
     (hdr_tex, hdr_view, depth_tex, depth_view, tonemap_bg)
 }
 
-fn make_shadow_pipeline(
+/// `fragment` is needed only by what has holes.
+pub(crate) fn make_shadow_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
+    fragment: Option<&str>,
+    cull_mode: Option<wgpu::Face>,
     buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1327,7 +1247,7 @@ fn make_shadow_pipeline(
             buffers,
         },
         primitive: wgpu::PrimitiveState {
-            cull_mode: Some(wgpu::Face::Back),
+            cull_mode,
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {
@@ -1342,16 +1262,23 @@ fn make_shadow_pipeline(
             },
         }),
         multisample: wgpu::MultisampleState::default(),
-        fragment: None,
+        fragment: fragment.map(|entry| wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(entry),
+            compilation_options: Default::default(),
+            targets: &[],
+        }),
         multiview_mask: None,
         cache: None,
     })
 }
 
-fn make_pbr_pipeline(
+pub(crate) fn make_pbr_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
+    fragment: &str,
+    cull_mode: Option<wgpu::Face>,
     buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1364,7 +1291,7 @@ fn make_pbr_pipeline(
             buffers,
         },
         primitive: wgpu::PrimitiveState {
-            cull_mode: Some(wgpu::Face::Back),
+            cull_mode,
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {
@@ -1377,7 +1304,7 @@ fn make_pbr_pipeline(
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module: shader,
-            entry_point: Some("fs_main"),
+            entry_point: Some(fragment),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: HDR_FORMAT,

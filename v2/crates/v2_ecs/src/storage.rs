@@ -34,6 +34,14 @@ impl<T: 'static + Send + Sync> ComponentStorage<T> {
         }
     }
 
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
     pub fn insert(&mut self, entity: Entity, value: T, tick: u64) -> Option<T> {
         let idx = entity.index as usize;
         if idx >= self.sparse.len() {
@@ -114,6 +122,11 @@ impl<T: 'static + Send + Sync> ComponentStorage<T> {
             .zip(self.added_ticks.iter())
             .filter_map(|(&e, &t)| (t >= since_tick).then_some(e))
             .collect()
+    }
+
+    /// Whether `changed_since` would find anything.
+    pub fn has_changes(&self, since_tick: u64) -> bool {
+        self.changed_ticks.iter().any(|&t| t >= since_tick)
     }
 
     pub fn changed_since(&self, since_tick: u64) -> Vec<Entity> {

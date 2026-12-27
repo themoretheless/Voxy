@@ -5,6 +5,7 @@ fn raw_shader(name: &str) -> Option<&'static str> {
         "frame_uniform.wgsl" => Some(include_str!("../shaders/frame_uniform.wgsl")),
         "common.wgsl" => Some(include_str!("../shaders/common.wgsl")),
         "pbr.wgsl" => Some(include_str!("../shaders/pbr.wgsl")),
+        "mesh_instance.wgsl" => Some(include_str!("../shaders/mesh_instance.wgsl")),
         "shadow_mesh.wgsl" => Some(include_str!("../shaders/shadow_mesh.wgsl")),
         "shadow_voxel.wgsl" => Some(include_str!("../shaders/shadow_voxel.wgsl")),
         "mesh_pbr.wgsl" => Some(include_str!("../shaders/mesh_pbr.wgsl")),

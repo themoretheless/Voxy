@@ -243,6 +243,13 @@ impl Vec3 {
     }
 }
 
+impl From<[f32; 3]> for Vec3 {
+    #[inline]
+    fn from([x, y, z]: [f32; 3]) -> Self {
+        Self::new(x, y, z)
+    }
+}
+
 impl Add for Vec3 {
     type Output = Self;
     #[inline]

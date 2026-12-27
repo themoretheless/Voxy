@@ -40,6 +40,7 @@ pub struct Body {
     /// Columns of the symmetric world-space inverse inertia.
     pub inv_inertia: [Vec3; 3],
     pub gravity: Vec3,
+    pub linear_damping: f32,
     pub angular_damping: f32,
     /// It lies so deep in the ground or a wall that a short way can take its centre to the other
     /// side.
@@ -196,7 +197,7 @@ pub fn pressed(cache: &[Cached], key: (u64, u64), n: Vec3) -> bool {
     old.any(|c| c.normal > 0.0 && c.along.dot(n) > SAME)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Material {
     pub friction: f32,
     pub restitution: f32,
@@ -562,6 +563,9 @@ pub fn solve(bodies: &mut [Body], contacts: &mut [Contact], links: &mut [Link], 
     for k in 0..SUBSTEPS {
         for b in bodies.iter_mut().filter(|b| b.inv_mass > 0.0) {
             b.v += b.gravity * h;
+            if b.linear_damping > 0.0 {
+                b.v *= (-h * b.linear_damping).exp();
+            }
             b.w *= 1.0 / (1.0 + h * b.angular_damping);
         }
         for l in links.iter().filter(|l| l.active) {

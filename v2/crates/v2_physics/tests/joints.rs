@@ -14,6 +14,7 @@ const FREE: RigidBody = RigidBody {
     gravity_scale: 1.0,
     friction: 0.6,
     restitution: 0.0,
+    linear_damping: 0.0,
     angular_damping: 0.0,
     grounded: false,
     sleeping: false,

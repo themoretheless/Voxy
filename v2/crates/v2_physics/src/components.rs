@@ -1,6 +1,6 @@
 use crate::TriMesh;
 use std::sync::Arc;
-use v2_ecs::{Entity, Reflect, TypeRegistry};
+use v2_ecs::{Entity, Reflect, TypeRegistry, World};
 use v2_math::{DVec3, Quat, Vec3};
 
 #[derive(Reflect, Clone, Copy, Debug, PartialEq)]
@@ -113,7 +113,7 @@ impl CapsuleCollider {
     doc = "Triangles as an immovable surface for floors, slopes and props, ignored next to any other collider"
 )]
 pub struct MeshCollider {
-    #[reflect(doc = "Built-in mesh or OBJ asset. When empty, the mesh of the MeshRenderer")]
+    #[reflect(doc = "Built-in mesh or model asset. When empty, the mesh of the MeshRenderer")]
     pub mesh: String,
     #[reflect(doc = "Stops things from behind too. Meant for thin sheets, not for closed meshes")]
     pub two_sided: bool,
@@ -152,6 +152,100 @@ pub struct Trigger {
 
 #[derive(Reflect, Clone, Copy, Debug, PartialEq)]
 #[reflect(
+    id = "physics.surface",
+    category = "Physics",
+    persist,
+    validate = Self::validate,
+    doc = "Friction and bounce of the collider next to it, instead of those of a RigidBody. A static decides alone how slippery it is. The larger bounce counts"
+)]
+pub struct Surface {
+    #[reflect(range = 0.0..=2.0, speed = 0.02)]
+    pub friction: f32,
+    #[reflect(range = 0.0..=1.0, speed = 0.02)]
+    pub restitution: f32,
+}
+
+impl Default for Surface {
+    fn default() -> Self {
+        Self {
+            friction: 0.6,
+            restitution: 0.0,
+        }
+    }
+}
+
+impl Surface {
+    pub(crate) fn validate(&mut self) -> Result<(), String> {
+        if !self.friction.is_finite() || self.friction < 0.0 {
+            return Err("friction must be >= 0".into());
+        }
+        if !(0.0..=1.0).contains(&self.restitution) {
+            return Err("restitution must be between 0 and 1".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Reflect, Clone, Copy, Debug, PartialEq)]
+#[reflect(
+    id = "physics.layers",
+    category = "Physics",
+    persist,
+    doc = "Two things meet only if the mask of each has a bit of the membership of the other. Without this component they are in layer 1 and meet all. The parts of a body follow the body"
+)]
+pub struct Layers {
+    #[reflect(doc = "Sum of the layers that it is in: 1, 2, 4, 8 and so on")]
+    pub membership: u32,
+    #[reflect(doc = "Sum of the layers that it meets")]
+    pub mask: u32,
+}
+
+impl Default for Layers {
+    fn default() -> Self {
+        Self {
+            membership: 1,
+            mask: u32::MAX,
+        }
+    }
+}
+
+impl Layers {
+    /// Those of an object, or what counts without them.
+    pub fn of(world: &World, entity: Entity) -> Self {
+        world.get::<Self>(entity).copied().unwrap_or_default()
+    }
+
+    pub fn interacts(self, other: Self) -> bool {
+        self.mask & other.membership != 0 && other.mask & self.membership != 0
+    }
+}
+
+#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq)]
+#[reflect(
+    id = "physics.mover",
+    category = "Physics",
+    persist,
+    validate = Self::validate,
+    doc = "Keeps the static collider next to it moving with everything on it. It stops where a static or a block is in the way or a character has no room. Does nothing on an object with a Parent"
+)]
+pub struct Mover {
+    #[reflect(speed = 0.1, doc = "Metres per second")]
+    pub velocity: Vec3,
+    #[reflect(speed = 1.0, doc = "Degrees per second about the vertical axis")]
+    pub turn: f32,
+}
+
+impl Mover {
+    pub(crate) fn validate(&mut self) -> Result<(), String> {
+        if !self.velocity.is_finite() || !self.turn.is_finite() {
+            return Err("velocity and turn must be finite".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Reflect, Clone, Copy, Debug, PartialEq)]
+#[reflect(
     id = "physics.rigid_body",
     category = "Physics",
     persist,
@@ -165,12 +259,22 @@ pub struct RigidBody {
     pub angular_velocity: Vec3,
     #[reflect(speed = 0.1, doc = "Mass in kg")]
     pub mass: f32,
-    #[reflect(range = 0.0..=5.0, speed = 0.05)]
+    #[reflect(
+        range = -10.0..=10.0,
+        speed = 0.05,
+        doc = "0 floats, below that it falls upwards. What lies under a ceiling is not grounded"
+    )]
     pub gravity_scale: f32,
     #[reflect(range = 0.0..=2.0, speed = 0.02)]
     pub friction: f32,
     #[reflect(range = 0.0..=1.0, speed = 0.02)]
     pub restitution: f32,
+    #[reflect(
+        range = 0.0..=10.0,
+        speed = 0.05,
+        doc = "Speed lost per second. A fall ends at 20 m/s times gravity_scale, divided by this"
+    )]
+    pub linear_damping: f32,
     #[reflect(range = 0.0..=10.0, speed = 0.05, doc = "Spin lost per second")]
     pub angular_damping: f32,
     #[reflect(read_only)]
@@ -190,6 +294,7 @@ impl Default for RigidBody {
             gravity_scale: 1.0,
             friction: 0.6,
             restitution: 0.2,
+            linear_damping: 0.0,
             angular_damping: 0.3,
             grounded: false,
             sleeping: false,
@@ -211,9 +316,10 @@ impl RigidBody {
         if !self.gravity_scale.is_finite() {
             return Err("gravity_scale must be finite".into());
         }
-        let amounts = [self.friction, self.restitution, self.angular_damping];
-        if amounts.iter().any(|x| !x.is_finite() || *x < 0.0) {
-            return Err("friction, restitution and angular_damping must be >= 0".into());
+        let damping = [self.linear_damping, self.angular_damping];
+        let amounts = [self.friction, self.restitution].into_iter().chain(damping);
+        if amounts.into_iter().any(|x| !x.is_finite() || x < 0.0) {
+            return Err("friction, restitution and damping must be >= 0".into());
         }
         Ok(())
     }
@@ -240,7 +346,16 @@ pub struct CharacterController {
         doc = "Force in newtons with which it pulls what is joined to it and pushes bodies, those at most with 20 times their weight"
     )]
     pub strength: f32,
-    #[reflect(read_only)]
+    #[reflect(
+        range = 0.0..=2.0,
+        speed = 0.05,
+        doc = "Highest edge that is climbed while walking, 0 is off"
+    )]
+    pub step_height: f32,
+    #[reflect(
+        read_only,
+        doc = "Own speed. That of what carries the character is not in it, not even after a jump"
+    )]
     pub velocity: Vec3,
     #[reflect(speed = 0.02)]
     pub yaw: f32,
@@ -248,6 +363,18 @@ pub struct CharacterController {
     pub pitch: f32,
     #[reflect(read_only)]
     pub grounded: bool,
+    #[reflect(
+        read_only,
+        skip_serialize,
+        doc = "Metres that it has climbed at once in the last step, for a camera that follows smoothly"
+    )]
+    pub stepped: f32,
+    #[reflect(
+        read_only,
+        skip_serialize,
+        doc = "In something that moves or has appeared, with no way out"
+    )]
+    pub squeezed: bool,
 }
 
 impl Default for CharacterController {
@@ -257,10 +384,13 @@ impl Default for CharacterController {
             move_speed: 6.5,
             jump_speed: 8.2,
             strength: 400.0,
+            step_height: 0.0,
             velocity: Vec3::ZERO,
             yaw: 0.0,
             pitch: 0.0,
             grounded: false,
+            stepped: 0.0,
+            squeezed: false,
         }
     }
 }
@@ -273,6 +403,9 @@ impl CharacterController {
         }
         if self.strength.is_nan() || self.strength < 0.0 {
             return Err("strength must be >= 0".into());
+        }
+        if !(0.0..=2.0).contains(&self.step_height) {
+            return Err("step_height must be between 0 and 2".into());
         }
         if !self.velocity.is_finite() {
             return Err("velocity must be finite".into());
@@ -416,7 +549,12 @@ pub fn register_physics_types(registry: &mut TypeRegistry) {
     registry.register::<CapsuleCollider>();
     registry.register::<MeshCollider>();
     registry.register::<Trigger>();
+    registry.register::<Surface>();
+    registry.register::<Layers>();
+    registry.register::<Mover>();
     registry.register::<RigidBody>();
     registry.register::<CharacterController>();
     registry.register::<Joint>();
+    registry.register::<crate::SceneGroup>();
+    registry.register::<crate::SceneSwitch>();
 }

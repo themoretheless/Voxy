@@ -1,5 +1,6 @@
 //! Scene editing driven the way a user does it: pointer positions and keys on rendered frames.
 
+use v2_audio::{AudioSource, ReverbZone};
 use v2_ecs::{
     DynamicValue, EditorCommand, Entity, MeshRenderer, Name, Parent, Reflect, TransformComponent,
     World,
@@ -8,9 +9,9 @@ use v2_editor::{EditorMode, EditorState, KeyCode, Tool};
 use v2_math::{DVec3, IVec3, Quat, Vec2, Vec3};
 use v2_physics::{
     BoxCollider, CharacterController, Joint, JointKind, MeshCollider, RigidBody, SphereCollider,
-    Trigger, body_of, collider_bounds,
+    Surface, Trigger, body_of, collider_bounds,
 };
-use v2_runtime::{EngineContext, GamePlugin, InputState, MouseBtn};
+use v2_runtime::{EngineContext, GamePlugin, InputAction, InputState, MouseBtn};
 use v2_world::{BlockId, VoxelWorld};
 
 const SIZE: (u32, u32) = (1280, 720);
@@ -472,6 +473,9 @@ fn a_body_is_made_and_joined_by_hand() {
     assert!(user.editor.last_status.contains("RigidBody"));
     user.press(KeyCode::Escape);
 
+    user.move_to(INSPECTOR);
+    user.editor.scroll(-66.0 / 24.0);
+    user.frame();
     user.click(Vec2::new(957.0, 640.0)); // is_static
     user.click(Vec2::new(1110.0, 669.0)); // Add component
     let types = &user.editor.ctx.types;
@@ -505,7 +509,7 @@ fn a_body_is_made_and_joined_by_hand() {
     assert!((pivot - Vec3::new(-1.5, 1.0, -9.5)).length() < 0.05);
     assert_eq!(user.editor.tool, Tool::Select);
     // Scrolled so that the joint starts at the top.
-    let to_joint = -614.0 / 24.0;
+    let to_joint = -680.0 / 24.0;
     user.move_to(INSPECTOR);
     user.editor.scroll(200.0);
     user.editor.scroll(to_joint);
@@ -711,6 +715,37 @@ fn inspector_moves_the_parts_too() {
         user.press(KeyCode::KeyZ);
     }
     assert_eq!(xs(&user), (0.5, 1.5));
+}
+
+/// Clicks the plus button in the inspector that has the wanted effect.
+fn plus(user: &mut User, wanted: impl Fn(&World) -> bool) {
+    let history = user.editor.bus.undo_len();
+    user.move_to(INSPECTOR);
+    user.editor.scroll(-100.0);
+    user.frame();
+    // From the button for new components upwards, as what is above moves when something goes.
+    let found = (80..656).rev().step_by(6).any(|y| {
+        user.click(Vec2::new(1260.0, y as f32));
+        let done = wanted(&user.editor.edit_runtime.world);
+        while !done && user.editor.bus.undo_len() > history {
+            user.press(KeyCode::KeyZ);
+        }
+        done
+    });
+    assert!(found, "no such field in the inspector");
+}
+
+#[test]
+fn a_surface_is_edited_in_the_inspector() {
+    let mut user = User::new();
+    let e = user.editor.add_object("cube").unwrap();
+    let world = &mut user.editor.edit_runtime.world;
+    world.insert(e, Surface::default());
+    user.frame();
+    let bounce = |world: &World| world.get::<Surface>(e).map(|s| s.restitution);
+    plus(&mut user, |world| bounce(world) == Some(0.02));
+    user.press(KeyCode::KeyZ);
+    assert_eq!(bounce(&user.editor.edit_runtime.world), Some(0.0));
 }
 
 #[test]
@@ -932,4 +967,214 @@ fn an_asset_error_is_seen_beside_a_long_status() {
     user.frame();
     assert!(user.editor.ctx.asset_error().is_some());
     assert!(red(&mut user) > 200);
+}
+
+#[test]
+fn an_input_action_is_made_by_hand() {
+    let mut user = User::new();
+    let actions = |user: &User| {
+        let world = &user.editor.edit_runtime.world;
+        let all = world.iter::<InputAction>();
+        all.map(|(_, a)| (a.name.clone(), a.positive.clone()))
+            .collect::<Vec<_>>()
+    };
+    let add = |user: &mut User| {
+        user.click(ADD);
+        user.click(Vec2::new(59.0, 226.0));
+        user.editor.selected.unwrap()
+    };
+    let e = add(&mut user);
+    add(&mut user);
+    assert_eq!(user.names(), ["Input action", "Input action 2", "Marker"]);
+    let made = actions(&user);
+    assert_eq!((&*made[0].0, &*made[1].0), ("action", "action_2"));
+    user.press(KeyCode::KeyZ);
+    user.editor.select(Some(e));
+    user.frame();
+
+    // Type a key into the fields of the inspector until the right one is found.
+    let is_set = |user: &User| actions(user)[0].1 == "K";
+    let field = (0..40).map(|i| Vec2::new(1180.0, 80.0 + 10.0 * i as f32));
+    let found = field.into_iter().any(|p| {
+        let steps = user.editor.bus.undo_len();
+        user.click(p);
+        user.key(KeyCode::KeyK, Some("K"));
+        user.press(KeyCode::Enter);
+        let done = is_set(&user);
+        while !done && user.editor.bus.undo_len() > steps {
+            user.editor.undo().unwrap();
+        }
+        done
+    });
+    assert!(found, "no field for the keys in the inspector");
+    user.press(KeyCode::KeyZ);
+    assert!(!is_set(&user));
+    user.press(KeyCode::KeyY);
+    assert!(is_set(&user));
+
+    user.press(KeyCode::F6);
+    user.editor.key(KeyCode::KeyK, true, None, &mut Flat);
+    let input = &user.editor.active_runtime().input;
+    assert!(input.action("action").pressed);
+}
+
+#[test]
+fn the_game_gets_the_pointer_of_its_viewport() {
+    let mut user = User::new();
+    let [x, y, w, h] = VIEWPORT;
+    let input = |user: &User| user.editor.active_runtime().input.clone();
+    user.move_to(Vec2::new(x + 100.0, y + 50.0));
+    user.press(KeyCode::F6);
+    assert_eq!(input(&user).viewport_size, Vec2::new(w, h));
+    assert_eq!(input(&user).mouse_pos, Vec2::new(100.0, 50.0));
+    user.move_to(Vec2::new(x + 130.0, y + 40.0));
+    assert_eq!(input(&user).mouse_pos, Vec2::new(130.0, 40.0));
+    assert_eq!(input(&user).mouse_delta, Vec2::new(30.0, -10.0));
+
+    // The wheel is for the game, unless the view is the editor's own.
+    let camera = user.editor.camera.position();
+    user.editor.scroll(2.0);
+    assert_eq!(input(&user).scroll_delta, 2.0);
+    assert_eq!(user.editor.camera.position(), camera);
+    user.editor.eject_camera = true;
+    user.editor.scroll(2.0);
+    assert_eq!(input(&user).scroll_delta, 2.0);
+    assert_ne!(user.editor.camera.position(), camera);
+
+    // A click beside the viewport is not for the game, but letting go is heard everywhere.
+    user.button(true);
+    assert!(input(&user).mouse_down(MouseBtn::Left));
+    user.move_to(INSPECTOR);
+    user.button(false);
+    assert!(!input(&user).mouse_down(MouseBtn::Left));
+    user.editor.step_once(&mut Flat);
+    user.click(INSPECTOR);
+    assert!(!input(&user).mouse_pressed(MouseBtn::Left));
+}
+
+#[test]
+fn keys_changed_during_play_stay_out_of_the_scene() {
+    let mut user = User::new();
+    let jumps = |user: &mut User, code: KeyCode| {
+        user.press(code);
+        let jump = user.editor.active_runtime().input.action("jump");
+        user.editor.step_once(&mut Flat);
+        jump.pressed
+    };
+    user.press(KeyCode::F2);
+    assert!(!user.editor.active_runtime().input.panel_open());
+    user.press(KeyCode::F6);
+    let middle = Vec2::new(
+        VIEWPORT[0] + VIEWPORT[2] * 0.5,
+        VIEWPORT[1] + VIEWPORT[3] * 0.5,
+    );
+    let count = |picture: Vec<u8>| {
+        let mut dark = 0;
+        for i in 0..40 {
+            let at = middle + Vec2::new(150.0 - 7.0 * i as f32, 80.0);
+            let [r, g, b] = User::color_at(&picture, at);
+            dark += (r + g + b < 300) as u32;
+        }
+        dark
+    };
+    let without = count(user.frame());
+    user.press(KeyCode::F2);
+    assert!(user.editor.active_runtime().input.panel_open());
+    let with = count(user.frame());
+    assert!(with > without + 15, "nothing is drawn: {without} {with}");
+    // jump is the first row.
+    user.press(KeyCode::Enter);
+    user.press(KeyCode::KeyJ);
+    user.press(KeyCode::Escape);
+    assert_eq!(user.editor.mode, EditorMode::Play);
+    assert!(jumps(&mut user, KeyCode::KeyJ));
+
+    let scene = user.editor.edit_runtime.world.iter::<InputAction>().count();
+    user.press(KeyCode::F6);
+    assert_eq!(scene, 0);
+    assert_eq!(user.editor.bus.undo_len(), 0);
+    user.press(KeyCode::F6);
+    assert!(jumps(&mut user, KeyCode::KeyJ), "the next Play has them");
+    assert!(jumps(&mut user, KeyCode::Space));
+}
+
+#[test]
+fn rooms_and_sounds_are_made_by_hand() {
+    let mut user = User::new();
+    let add = |user: &mut User, column: f32, row: f32| {
+        user.click(ADD);
+        user.click(ADD_CUBE + Vec2::new(column * 102.0, row * 27.0));
+        user.editor.selected.unwrap()
+    };
+    let sound = add(&mut user, 1.0, 4.0);
+    let source = user.editor.edit_runtime.world.get::<AudioSource>(sound);
+    assert!(source.is_some_and(|s| s.playing && s.looping));
+    let mut sizes = Vec::new();
+    for (column, row, name) in [(0.0, 5.0, "Room"), (1.0, 5.0, "Hall"), (0.0, 6.0, "Cave")] {
+        let e = add(&mut user, column, row);
+        let world = &user.editor.edit_runtime.world;
+        assert_eq!(world.get::<Name>(e).unwrap().value, name);
+        assert!(!world.has::<BoxCollider>(e), "nobody bumps into it");
+        let zone = *world.get::<ReverbZone>(e).unwrap();
+        let floor = world.get::<TransformComponent>(e).unwrap().position.y;
+        assert!(
+            (floor - 0.5 * zone.size.y as f64 - 1.0).abs() < 1e-3,
+            "on the floor"
+        );
+        sizes.push(zone.room().rt60);
+    }
+    assert!(
+        sizes[0] < 0.5 && sizes[1] > 1.2 && sizes[2] > 2.0,
+        "{sizes:?}"
+    );
+    for _ in 0..4 {
+        user.editor.undo().unwrap();
+    }
+    assert_eq!(user.editor.edit_runtime.world.entities().len(), 1);
+}
+
+#[test]
+fn a_room_is_framed_with_its_falloff() {
+    let mut user = User::new();
+    user.editor.camera.distance = 30.0;
+    let e = user.editor.add_object("room").unwrap();
+    // The frame of the selection goes around everything else.
+    user.editor.select(None);
+    let world = |user: &mut User, change: &dyn Fn(&mut World)| {
+        let before = user.frame();
+        change(&mut user.editor.edit_runtime.world);
+        let after = user.frame();
+        // Below the picture there is a line with times.
+        let view = 4 * SIZE.0 as usize * (VIEWPORT[1] + VIEWPORT[3]) as usize;
+        let points = before[..view].chunks(4).zip(after[..view].chunks(4));
+        points.filter(|(a, b)| a != b).count()
+    };
+    let falloff = |width: f32| {
+        move |world: &mut World| world.get_mut::<ReverbZone>(e).unwrap().falloff = width
+    };
+    let outer = world(&mut user, &falloff(0.0));
+    assert!(outer > 300, "{outer}");
+    let turned = world(&mut user, &|world| {
+        let tr = world.get_mut::<TransformComponent>(e).unwrap();
+        tr.rotation = Quat::from_rotation_y(0.7);
+    });
+    assert!(turned > 300, "{turned}");
+    // The scale of the object does not count.
+    let scaled = world(&mut user, &|world| {
+        let tr = world.get_mut::<TransformComponent>(e).unwrap();
+        tr.scale = Vec3::splat(3.0);
+    });
+    assert_eq!(scaled, 0);
+    user.editor.select(Some(e));
+    world(&mut user, &falloff(4.0));
+    assert!(world(&mut user, &falloff(0.0)) > 300, "also when selected");
+}
+
+#[test]
+fn tools_start_the_game_in_silence() {
+    let mut user = User::new();
+    user.editor.enter_play(&mut Flat).unwrap();
+    user.frame();
+    user.editor.step_once(&mut Flat);
+    assert!(!user.editor.active_runtime().audio.is_live());
 }

@@ -109,11 +109,22 @@ fn eval_pbr(
 
     var color = direct + diffuse_ibl + spec_ibl + emissive;
 
-    // Exponential aerial perspective fog.
-    let dist = length(rel_pos);
-    let fog_factor = 1.0 - exp(-pow(dist * frame.params.x, 1.6));
-    color = mix(color, frame.fog_color.rgb, clamp(fog_factor, 0.0, 0.88));
-    return color;
+    return mix(color, frame.fog_color.rgb, fog_amount(rel_pos));
+}
+
+// Exponential aerial perspective fog.
+fn fog_amount(rel_pos: vec3<f32>) -> f32 {
+    let fog_factor = 1.0 - exp(-pow(length(rel_pos) * frame.params.x, 1.6));
+    return clamp(fog_factor, 0.0, 0.88);
+}
+
+// Light that the tonemap pass turns into exactly this colour, apart from the fog before it.
+fn show_unlit(color: vec3<f32>, rel_pos: vec3<f32>) -> vec3<f32> {
+    let fog = tonemap_agx(frame.fog_color.rgb);
+    let y = mix(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)), fog, fog_amount(rel_pos));
+    let a = 2.51 - 2.43 * y;
+    let b = 0.03 - 0.59 * y;
+    return (sqrt(b * b + 4.0 * a * 0.14 * y) - b) / (2.0 * a);
 }
 
 // AgX-inspired curve for pleasing highlight roll-off without harsh channel clipping.

@@ -3,7 +3,7 @@ use crate::narrow::{Posed, UNIT, collide};
 use crate::{BoxCollider, CapsuleCollider, CollisionMesh, MeshCollider, SphereCollider, Trigger};
 use std::f32::consts::PI;
 use std::sync::Arc;
-use v2_ecs::{Entity, TransformComponent, World};
+use v2_ecs::{Entity, Inactive, TransformComponent, World};
 use v2_math::{Aabb, DVec3, Quat, Ray, Vec3};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -51,9 +51,10 @@ impl Shape {
         Some((mesh, true))
     }
 
-    /// The same for things that can be touched, which zones and shapes without a size cannot.
+    /// The same for things that can be touched, which zones, shapes without a size and what is
+    /// switched off cannot.
     pub(crate) fn solid(world: &World, entity: Entity, scale: Vec3) -> Option<(Self, bool)> {
-        if world.has::<Trigger>(entity) {
+        if world.has::<Trigger>(entity) || world.has::<Inactive>(entity) {
             return None;
         }
         Self::of(world, entity, scale).filter(|(shape, _)| {

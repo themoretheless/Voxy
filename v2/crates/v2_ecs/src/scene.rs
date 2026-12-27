@@ -78,7 +78,8 @@ pub fn capture_persist_snapshot(world: &World, types: &TypeRegistry) -> WorldSna
     capture_filtered(world, types, true)
 }
 
-/// Spawns entities from a snapshot and remaps all `#[reflect(entity)]` fields automatically.
+/// Spawns entities from a snapshot and remaps all `#[reflect(entity)]` fields automatically. A
+/// reference to something that is not in the snapshot becomes empty.
 pub fn restore_snapshot(
     snapshot: &WorldSnapshot,
     world: &mut World,
@@ -101,11 +102,8 @@ pub fn restore_snapshot(
         for info in types.all_infos() {
             if let Some(ops) = types.ops(info.id) {
                 (ops.visit_entities)(world, entity, &mut |target| {
-                    if target.is_valid()
-                        && let Some(&mapped) = id_map.get(&target.index)
-                    {
-                        *target = mapped;
-                    }
+                    let mapped = id_map.get(&target.index).copied();
+                    *target = mapped.unwrap_or(Entity::INVALID);
                 });
             }
         }
