@@ -2049,6 +2049,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
+name = "v2_animation"
+version = "0.1.0"
+dependencies = [
+ "v2_assets",
+ "v2_ecs",
+ "v2_math",
+ "v2_physics",
+ "v2_reflect_derive",
+ "v2_world",
+]
+
+[[package]]
 name = "v2_arch_guard"
 version = "0.1.0"
 
@@ -2084,6 +2096,7 @@ name = "v2_editor"
 version = "0.1.0"
 dependencies = [
  "pollster",
+ "v2_animation",
  "v2_assets",
  "v2_audio",
  "v2_ecs",
@@ -2133,6 +2146,7 @@ name = "v2_runtime"
 version = "0.1.0"
 dependencies = [
  "pollster",
+ "v2_animation",
  "v2_assets",
  "v2_audio",
  "v2_ecs",
@@ -2149,6 +2163,7 @@ dependencies = [
 name = "v2_sandbox_editor"
 version = "0.1.0"
 dependencies = [
+ "v2_animation",
  "v2_assets",
  "v2_audio",
  "v2_ecs",
@@ -2158,6 +2173,7 @@ dependencies = [
  "v2_render",
  "v2_runtime",
  "v2_sandbox_game",
+ "v2_ui",
  "v2_world",
 ]
 
@@ -2165,6 +2181,7 @@ dependencies = [
 name = "v2_sandbox_game"
 version = "0.1.0"
 dependencies = [
+ "v2_animation",
  "v2_assets",
  "v2_audio",
  "v2_ecs",

@@ -380,7 +380,7 @@ impl UiContext {
             text_state.buffer.pop();
         }
         for &ch in &self.input.typed_chars {
-            if ch.is_ascii_graphic() || ch == ' ' {
+            if !ch.is_control() {
                 text_state.buffer.push(ch);
             }
         }
@@ -455,11 +455,8 @@ impl UiContext {
             current.to_string()
         };
         let max_chars = ((val_rect.w - 8.0) / 9.2).max(3.0) as usize;
-        let disp: String = if shown.len() > max_chars {
-            shown.chars().skip(shown.len() - max_chars).collect()
-        } else {
-            shown
-        };
+        let hidden = shown.chars().count().saturating_sub(max_chars);
+        let disp: String = shown.chars().skip(hidden).collect();
         self.draw.text(
             val_rect.x + 5.0,
             val_rect.y + 5.0,
@@ -590,6 +587,30 @@ impl UiContext {
         next
     }
 
+    /// Bar for a share from 0 to 1 that is pulled with the mouse.
+    pub fn slider_row(&mut self, label: &str, value: f32) -> Option<f32> {
+        let y = self.cursor_y;
+        let label_w = (self.content_w * 0.46).clamp(80.0, 148.0);
+        let text = format!("{} {value:.2}", short_label(label));
+        self.draw
+            .text(self.cursor_x, y + 5.0, &text, 1.15, Color::hex(0xA6B2C2));
+        let bar = Rect::new(
+            self.cursor_x + label_w,
+            y + 2.0,
+            (self.content_w - label_w).max(40.0),
+            15.0,
+        );
+        let filled = bar.w * value.clamp(0.0, 1.0);
+        self.draw
+            .rect(bar.x, bar.y, bar.w, bar.h, Color::hex(0x0D1117));
+        self.draw
+            .rect(bar.x, bar.y, filled, bar.h, Color::hex(0x3FB9B0));
+        self.cursor_y += 22.0;
+        let at = self.input.mouse_pos;
+        let is_pulled = self.input.mouse_down && bar.contains(at);
+        is_pulled.then(|| ((at.x - bar.x) / bar.w).clamp(0.0, 1.0))
+    }
+
     pub fn kv_row(&mut self, label: &str, value: &str) {
         let y = self.cursor_y;
         let label_w = (self.content_w * 0.46).clamp(80.0, 148.0);
@@ -597,11 +618,7 @@ impl UiContext {
         self.draw
             .text(self.cursor_x, y + 4.0, short, 1.15, Color::hex(0xA6B2C2));
         let max_chars = ((self.content_w - label_w) / 9.2).max(4.0) as usize;
-        let disp: String = if value.len() > max_chars {
-            value.chars().take(max_chars).collect()
-        } else {
-            value.to_string()
-        };
+        let disp: String = value.chars().take(max_chars).collect();
         self.draw.text(
             self.cursor_x + label_w,
             y + 4.0,

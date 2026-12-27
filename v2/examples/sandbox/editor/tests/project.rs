@@ -8,14 +8,14 @@ use v2_ecs::{
     PrefabPart, Reflect, TransformComponent, World, parse_json, to_json_string,
 };
 use v2_editor::{EditorMode, EditorState, McpServer};
-use v2_math::{Color, DVec3, Quat, Vec2, Vec3};
+use v2_math::{Color, DVec3, IVec3, Quat, Vec2, Vec3};
 use v2_physics::{CharacterController, RigidBody, SceneSwitch};
 use v2_runtime::{
     EngineContext, EngineRuntime, GamePlugin, GameSource, InputKey, InputState, MouseBtn,
-    SceneDocument, load_game,
+    SceneDocument, Terrain, load_game,
 };
 use v2_sandbox_game::SandboxGame;
-use v2_world::VoxelWorld;
+use v2_world::{BlockId, VoxelWorld};
 
 struct TempDir(PathBuf);
 
@@ -702,9 +702,9 @@ fn scenes_and_prefabs_are_handled_with_the_pointer() {
     assert_eq!(state(&mut user), [r#""scene 2""#, r#""scene 2""#, "true"]);
     assert!(user.state.edit_runtime.world.entities().is_empty());
 
-    // The prefab comes after the thirteen kinds of objects.
+    // The prefab comes after the twenty kinds of objects.
     user.click(39.0, 88.0);
-    user.click(161.0, 118.0 + 6.0 * 27.0);
+    user.click(59.0, 118.0 + 10.0 * 27.0);
     let world = &user.state.edit_runtime.world;
     let table = one(world, "Table");
     assert_eq!(user.state.instance_of(table), Some(table));
@@ -903,6 +903,232 @@ fn all_scenes_play_from_the_pak() {
     }
 }
 
+/// Goes to the wild land, has the bridge built, digs, and comes back through the hut.
+fn cross(ctx: &mut EngineContext, runtime: &mut EngineRuntime) -> Vec<String> {
+    let mut game = SandboxGame;
+    let mut seen = Vec::new();
+    let mut run = |runtime: &mut EngineRuntime, steps: u32| {
+        for _ in 0..steps {
+            // Terrain takes its time, on which the game must not depend here.
+            runtime.finish_streaming(ctx);
+            runtime.step(ctx, &mut game, runtime.clock.fixed_dt);
+            runtime.input.end_step();
+        }
+        let scene = SceneDocument::capture(&runtime.world, &runtime.voxels, &ctx.types);
+        seen.push(runtime.scene.clone());
+        seen.push(scene.to_json().unwrap());
+    };
+    let put = |runtime: &mut EngineRuntime, to: DVec3, yaw: f32| {
+        let player = one(&runtime.world, "Player");
+        let place = runtime.world.get_mut::<TransformComponent>(player).unwrap();
+        place.position = to;
+        let cc = runtime.world.get_mut::<CharacterController>(player);
+        cc.unwrap().yaw = yaw;
+    };
+    run(runtime, 5);
+    put(runtime, DVec3::new(-3.0, 7.0, 8.0), std::f32::consts::PI);
+    runtime.input.on_key(InputKey::W, true);
+    run(runtime, 40);
+    assert_eq!(runtime.scene, "wilds");
+    assert!(runtime.voxels.window().is_some());
+
+    let bridge = |runtime: &EngineRuntime| {
+        let cells = (3..=15).map(|x| IVec3::new(x, 6, -32));
+        let wood = cells.filter(|&p| runtime.voxels.get_block(p) == BlockId::WOOD);
+        wood.count()
+    };
+    assert_eq!(bridge(runtime), 0);
+    put(runtime, DVec3::new(-3.0, 7.9, -32.0), -90f32.to_radians());
+    run(runtime, 150);
+    assert_eq!(bridge(runtime), 13);
+    let at = at(&runtime.world, one(&runtime.world, "Player"));
+    assert!(
+        at.x > 10.0 && at.y > 7.7,
+        "it walks over the bridge: {at:?}"
+    );
+
+    // Edits stay while one is away.
+    let hole = IVec3::new(20, 3, -60);
+    runtime.voxels.set_block(hole, BlockId::GLOW_AMBER);
+    put(runtime, DVec3::new(600.0, 60.0, 0.0), 0.0);
+    run(runtime, 5);
+    assert_eq!(bridge(runtime), 0);
+    put(runtime, DVec3::new(-13.0, 8.0, -26.0), 90f32.to_radians());
+    run(runtime, 1);
+    assert_eq!(bridge(runtime), 13);
+    assert_eq!(runtime.voxels.get_block(hole), BlockId::GLOW_AMBER);
+    run(runtime, 40);
+    assert_eq!((runtime.scene.as_str(), runtime.transitions), ("main", 2));
+    assert_eq!(runtime.problem(), None);
+    seen
+}
+
+#[test]
+fn the_wild_land_plays_the_same_from_its_pak() {
+    let tmp = TempDir::new("wilds_pak");
+    sandbox_project(&tmp);
+    let mut state = open_with(&tmp.0, &mut SandboxGame);
+    call(&mut state, "scene.load", r#"{"scene":"wilds"}"#).unwrap();
+    // One more edit, made in the editor.
+    let look = r#"{"x":0,"y":10,"z":-60}"#;
+    call(&mut state, "editor.look", look).unwrap();
+    let fill = r#"{"min":[-4,7,-64],"max":[-2,9,-62],"block":5}"#;
+    call(&mut state, "voxel.fill", fill).unwrap();
+    call(&mut state, "scene.save", "{}").unwrap();
+    let mut state = open_with(&tmp.0, &mut SandboxGame);
+    call(&mut state, "project.pack", "{}").unwrap();
+    state.enter_play(&mut SandboxGame).unwrap();
+    let mut play = state.play_runtime.take().unwrap();
+    let expected = cross(&mut state.ctx, &mut play);
+    assert!(expected[3].contains(r#""generated": true"#) && expected[3].len() < 60_000);
+
+    let pak = tmp.0.join("shipped.pak");
+    fs::rename(state.pak_path(), &pak).unwrap();
+    drop(state);
+    fs::remove_dir_all(tmp.0.join("assets")).unwrap();
+    let mut ctx = EngineContext::new_headless().unwrap();
+    let source = GameSource::Pak(pak);
+    let mut runtime = load_game(&mut ctx, &mut SandboxGame, &source).unwrap();
+    let actual = cross(&mut ctx, &mut runtime);
+    for (i, (a, b)) in expected.iter().zip(&actual).enumerate() {
+        assert!(a == b, "step {i} differs");
+    }
+}
+
+#[test]
+fn terrain_is_edited_like_everything_else() {
+    let tmp = TempDir::new("terrain");
+    let mut state = open_with(&tmp.0, &mut Room);
+    state.new_scene().unwrap();
+    let e = state.add_object("terrain").unwrap();
+    assert!(state.add_object("terrain").unwrap_err().contains("already"));
+    let number = |v: &JsonValue, key: &str| v.get(key).and_then(JsonValue::as_f64);
+    let inspect = r#"{"x":100,"z":40}"#;
+    let before = call(&mut state, "voxel.inspect", inspect);
+    assert!(before.unwrap_err().contains("editor.look"));
+    call(&mut state, "editor.look", r#"{"x":100,"y":20,"z":40}"#).unwrap();
+    let column = call(&mut state, "voxel.inspect", inspect).unwrap();
+    assert!(matches!(
+        column.get("biome").and_then(JsonValue::as_str),
+        Some("Ocean" | "Plains" | "Mountains")
+    ));
+    assert_eq!(number(&column, "sky_light"), Some(15.0));
+
+    // A box is one step of Undo.
+    let start = text(&state);
+    let blocks = |state: &EditorState| {
+        let cells = (0..4 * 4 * 4).map(|i| IVec3::new(100 + i % 4, 24 + i / 16, 40 + i / 4 % 4));
+        let voxels = &state.edit_runtime.voxels;
+        let glow = cells.filter(|&p| voxels.get_block(p) == BlockId::GLOW_AMBER);
+        glow.count()
+    };
+    let fill = r#"{"min":[103,27,43],"max":[100,24,40],"block":6}"#;
+    let reply = call(&mut state, "voxel.fill", fill).unwrap();
+    assert_eq!(
+        (number(&reply, "changed"), blocks(&state)),
+        (Some(64.0), 64)
+    );
+    let again = call(&mut state, "voxel.fill", fill).unwrap();
+    assert_eq!(number(&again, "changed"), Some(0.0));
+    let below = call(&mut state, "voxel.inspect", r#"{"x":99,"z":40}"#).unwrap();
+    assert_eq!(number(&below, "sky_light"), Some(15.0));
+    let on_top = call(&mut state, "voxel.inspect", inspect).unwrap();
+    assert_eq!(number(&on_top, "height"), Some(27.0));
+    assert_eq!(number(&on_top, "block_light"), Some(13.0));
+    assert!(state.undo().unwrap());
+    assert_eq!(blocks(&state), 0);
+    assert!(state.redo().unwrap());
+    let filled = text(&state);
+    assert_ne!(filled, start);
+
+    // Undo reaches what is out of sight.
+    call(&mut state, "editor.look", r#"{"x":2000,"y":20,"z":40}"#).unwrap();
+    call(&mut state, "voxel.get", r#"{"x":2000,"y":0,"z":40}"#).unwrap();
+    assert!(state.undo().unwrap());
+    call(&mut state, "editor.look", r#"{"x":100,"y":20,"z":40}"#).unwrap();
+    call(&mut state, "voxel.get", r#"{"x":100,"y":0,"z":40}"#).unwrap();
+    assert_eq!(blocks(&state), 0);
+    assert!(state.redo().unwrap());
+
+    // What cannot be done is refused as a whole.
+    for (args, word) in [
+        (r#"{"min":[100,0,40],"max":[120,20,60],"block":3}"#, "4096"),
+        (
+            r#"{"min":[100,0,40],"max":[100,40,40],"block":3}"#,
+            "loaded",
+        ),
+        (
+            r#"{"min":[100,0,40],"max":[101,0,40],"block":99}"#,
+            "unknown block",
+        ),
+        (r#"{"min":[100,0,40],"block":3}"#, "max"),
+    ] {
+        let error = call(&mut state, "voxel.fill", args).unwrap_err();
+        assert!(error.contains(word), "{error}");
+    }
+    assert!(
+        call(
+            &mut state,
+            "voxel.set",
+            r#"{"x":9000,"y":1,"z":0,"block":3}"#
+        )
+        .is_err()
+    );
+    assert_eq!(text(&state), filled);
+
+    // Values are checked, and another seed is a step of Undo like any other value.
+    let ground = |state: &mut EditorState| {
+        let columns = (90..110).map(|x| {
+            let at = format!(r#"{{"x":{x},"z":60}}"#);
+            number(&call(state, "voxel.inspect", &at).unwrap(), "ground")
+        });
+        columns.collect::<Vec<_>>()
+    };
+    let land = ground(&mut state);
+    let patch = |state: &mut EditorState, field: &str, value: &str| {
+        let e = e.index;
+        let args = format!(
+            r#"{{"entity":{e},"component":"world.terrain","field":"{field}","value":{value}}}"#
+        );
+        call(state, "entity.patch", &args)
+    };
+    for (field, value) in [("radius", "0"), ("height", "9"), ("far_radius", "5")] {
+        assert!(patch(&mut state, field, value).is_err(), "{field}");
+    }
+    patch(&mut state, "seed", "18446744073709551615").unwrap();
+    assert_ne!(ground(&mut state), land);
+    assert_eq!(blocks(&state), 64);
+    assert!(text(&state).contains("18446744073709551615"));
+    assert!(state.undo().unwrap());
+    assert_eq!(ground(&mut state), land);
+
+    // It is saved and opened again, and it plays.
+    let path = tmp.0.join("land.json");
+    let saved = text(&state);
+    state.save_scene(&path).unwrap();
+    state.load_scene(&path).unwrap();
+    assert_eq!(text(&state), saved);
+    assert_eq!((ground(&mut state), blocks(&state)), (land, 64));
+    call(&mut state, "editor.play", "{}").unwrap();
+    call(&mut state, "editor.step", r#"{"ticks":3}"#).unwrap();
+    assert!(
+        state
+            .play_runtime
+            .as_ref()
+            .unwrap()
+            .voxels
+            .window()
+            .is_some()
+    );
+    call(&mut state, "editor.stop", "{}").unwrap();
+    assert_eq!(text(&state), saved);
+    let last = state.edit_runtime.world.iter::<Terrain>().next().unwrap().0;
+    state.select(Some(last));
+    state.delete_selected().unwrap();
+    call(&mut state, "voxel.get", r#"{"x":0,"y":0,"z":0}"#).unwrap();
+    assert!(state.edit_runtime.voxels.window().is_none());
+}
+
 #[test]
 fn an_unknown_group_stops_packing() {
     let tmp = TempDir::new("groups");
@@ -961,7 +1187,10 @@ fn night_falls_at_the_end_of_the_island() {
         "between the zones nothing changes"
     );
     assert_eq!(stand(&mut runtime, 12.0), [true, false]);
-    assert_eq!(runtime.world.iter::<SceneSwitch>().count(), 2);
+    // The two others belong to buttons of the menu.
+    let switches = runtime.world.iter::<SceneSwitch>();
+    let zones = switches.filter(|(e, _)| runtime.world.has::<v2_physics::Trigger>(*e));
+    assert_eq!(zones.count(), 2);
 
     // The sign goes round its post.
     let world = &runtime.world;

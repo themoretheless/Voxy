@@ -45,6 +45,8 @@ pub struct Body {
     /// It lies so deep in the ground or a wall that a short way can take its centre to the other
     /// side.
     pub deep: bool,
+    /// It stays in the XY plane.
+    pub flat: bool,
 }
 
 impl Body {
@@ -52,11 +54,19 @@ impl Body {
     fn cap_speeds(&mut self) {
         self.v = limited(self.v, MAX_SPEED);
         self.w = limited(self.w, MAX_SPIN);
+        if self.flat {
+            self.v.z = 0.0;
+        }
     }
 
     /// Twice the energy that it has when it goes at the speed `v`.
     fn energy(&self, v: f32) -> f32 {
-        v * v / self.inv_mass + self.w.dot(solve3(&self.inv_inertia, self.w))
+        let spin = match self.flat {
+            true if self.w.z != 0.0 => self.w.z * self.w.z / self.inv_inertia[2].z,
+            true => 0.0,
+            false => self.w.dot(solve3(&self.inv_inertia, self.w)),
+        };
+        v * v / self.inv_mass + spin
     }
 
     /// Where a contact lies in the middle of the step. It does not go around with a rolling pole,
@@ -183,6 +193,18 @@ pub struct Cached {
     normal: f32,
     friction: Vec3,
 }
+
+v2_ecs::pack!(Cached {
+    key,
+    anchor,
+    along,
+    normal,
+    friction
+});
+v2_ecs::pack!(Material {
+    friction,
+    restitution
+});
 
 impl Cached {
     pub fn key(&self) -> (u64, u64) {

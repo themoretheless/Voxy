@@ -19,7 +19,9 @@ fn vs_fullscreen(@builtin(vertex_index) idx: u32) -> FullscreenOut {
 fn fs_sky(in: FullscreenOut) -> @location(0) vec4<f32> {
     let ndc = vec2<f32>(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
     let far_p = frame.inv_view_proj * vec4<f32>(ndc, 1.0, 1.0);
-    let dir = normalize(far_p.xyz / far_p.w);
+    // Without perspective the ray does not start at the camera.
+    let near_p = frame.inv_view_proj * vec4<f32>(ndc, 0.0, 1.0);
+    let dir = normalize(far_p.xyz / far_p.w - near_p.xyz / near_p.w);
     let h = clamp(dir.y, -1.0, 1.0);
     var sky = mix(frame.sky_horizon.rgb, frame.sky_zenith.rgb, pow(clamp(h, 0.0, 1.0), 0.55));
     if (h < 0.0) {

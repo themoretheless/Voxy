@@ -53,6 +53,16 @@ impl<const N: usize> Manifold<N> {
         self
     }
 
+    /// The same for a body that stays in the XY plane, or `None` when that cannot give way because
+    /// the other one lies before or behind it.
+    pub fn leveled(mut self) -> Option<Self> {
+        let Vec3 { x, y, z } = self.normal;
+        if z != 0.0 {
+            self.normal = Vec3::new(x, y, 0.0).normalize_or_zero();
+        }
+        (z.abs() <= 0.5).then_some(self)
+    }
+
     /// Separation of the deepest point.
     pub fn depth(&self) -> f32 {
         let least = |d: f32, p: &ContactPoint| d.min(p.separation);

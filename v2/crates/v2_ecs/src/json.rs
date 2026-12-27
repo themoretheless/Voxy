@@ -82,9 +82,19 @@ impl fmt::Display for JsonError {
 impl std::error::Error for JsonError {}
 
 pub fn parse_json(input: &str) -> Result<JsonValue, JsonError> {
+    parse(input, false)
+}
+
+/// The same, but a key that is in an object twice is an error. Otherwise the last one counts.
+pub fn parse_unique_json(input: &str) -> Result<JsonValue, JsonError> {
+    parse(input, true)
+}
+
+fn parse(input: &str, unique: bool) -> Result<JsonValue, JsonError> {
     let mut p = Parser {
         bytes: input.as_bytes(),
         pos: 0,
+        unique,
     };
     let val = p.parse_value(0)?;
     p.skip_ws();
@@ -97,6 +107,7 @@ pub fn parse_json(input: &str) -> Result<JsonValue, JsonError> {
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    unique: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -177,6 +188,9 @@ impl<'a> Parser<'a> {
         loop {
             self.skip_ws();
             let key = self.parse_string()?;
+            if self.unique && map.contains_key(&key) {
+                return Err(self.err(&format!("`{key}` is there twice")));
+            }
             self.skip_ws();
             self.expect_byte(b':')?;
             let val = self.parse_value(depth)?;

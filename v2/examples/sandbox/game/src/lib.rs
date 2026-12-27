@@ -1,23 +1,33 @@
 //! Sandbox game demonstrating 3D PBR + Voxel World + Reflect + Physics
 //! with ZERO dependency on `v2_editor`.
 
+mod arcade;
+mod figure;
+mod ui;
+
+pub use arcade::ARCADE;
+pub use figure::FIGURE;
+use figure::{SOLE, STANCE, WALK_SPEED, figure};
 use std::sync::OnceLock;
+pub use ui::WORDS;
+use v2_animation::{AnimationGraph, Animator, ContactKey, Foot, FootPlacement, Locomotion};
 use v2_assets::{AudioClip, Generator, encode_wav_adpcm};
 use v2_audio::{AudioBus, AudioBuses, AudioListener, AudioSource, ReverbZone, Rolloff, spawn_sfx};
 use v2_ecs::{
-    Active, Camera3D, DirectionalLight, Entity, MeshRenderer, Name, Parent, Reflect,
-    TransformComponent, TypeRegistry, World,
+    Active, Camera3D, Decal, DirectionalLight, Entity, FogVolume, Inactive, MeshRenderer, Name,
+    Parent, PointLight, Reflect, SpotLight, TransformComponent, TriggerDecal, TypeRegistry, World,
 };
-use v2_math::{Color, DVec3, Quat, Ray, Vec3};
+use v2_math::{Color, DVec3, Quat, Ray, Vec2, Vec3};
 use v2_physics::{
-    BoxCollider, CapsuleCollider, CharacterController, Joint, JointKind, MeshCollider, Mover,
-    RigidBody, SceneGroup, SceneSwitch, SphereCollider, Surface, Trigger,
+    BoxCollider, CapsuleCollider, CharacterController, Joint, JointKind, Layers, MeshCollider,
+    Mover, RigidBody, SceneGroup, SceneSwitch, SphereCollider, Surface, Trigger,
 };
 use v2_runtime::{
     EmbeddedFiles, FrameStats, GamePlugin, InputAction, InputKey, InputState, MAIN_SCENE, MouseBtn,
     load_scene,
 };
 use v2_ui::UiDrawList;
+use v2_ui::game::ui_clicked;
 use v2_world::{BlockId, VoxelWorld, raycast_voxels};
 
 #[derive(Reflect, Clone, Copy, Debug, Default)]
@@ -40,14 +50,17 @@ pub struct Rotator {
     doc = "Currently selected voxel block"
 )]
 pub struct BuilderState {
-    #[reflect(range = 1.0..=9.0, speed = 1.0)]
+    #[reflect(range = 1.0..=10.0, speed = 1.0)]
     pub selected_block: u32,
+    #[reflect(read_only, doc = "Blocks placed so far")]
+    pub placed: u32,
 }
 
 impl Default for BuilderState {
     fn default() -> Self {
         Self {
             selected_block: BlockId::BRICK.0 as u32,
+            placed: 0,
         }
     }
 }
@@ -132,6 +145,170 @@ impl Default for Door {
             scene: MAIN_SCENE.into(),
         }
     }
+}
+
+/// Goes from point to point and rests at each of them.
+#[derive(Reflect, Clone, Debug, Default)]
+#[reflect(
+    id = "sandbox.stroller",
+    category = "Sandbox",
+    persist,
+    doc = "Next to a CharacterController: walks through the points over and over"
+)]
+pub struct Stroller {
+    pub points: Vec<Vec3>,
+    #[reflect(range = 0.0..=10.0, speed = 0.1, doc = "Seconds at each point")]
+    pub rest: f32,
+    #[reflect(read_only)]
+    pub next: u32,
+    #[reflect(read_only)]
+    pub waited: f32,
+}
+
+/// The character that somebody plays.
+fn find_player(world: &World) -> Option<Entity> {
+    let mut all = world.iter::<CharacterController>().map(|(e, _)| e);
+    all.find(|&e| !world.has::<Stroller>(e))
+}
+
+fn stroll(world: &mut World, dt: f32) {
+    let strollers = world.iter::<Stroller>().map(|(e, s)| (e, s.clone()));
+    let strollers = strollers.filter(|(e, _)| !world.has::<Inactive>(*e));
+    for (e, mut stroller) in strollers.collect::<Vec<_>>() {
+        let Some(&goal) = stroller.points.get(stroller.next as usize) else {
+            continue;
+        };
+        let Some(place) = world.get::<TransformComponent>(e).copied() else {
+            continue;
+        };
+        let mut way = goal - place.position.as_vec3();
+        way.y = 0.0;
+        let left = way.length();
+        if left < 0.05 {
+            way = Vec3::ZERO;
+            stroller.waited += dt;
+            if stroller.waited >= stroller.rest {
+                stroller.waited = 0.0;
+                stroller.next = (stroller.next + 1) % stroller.points.len() as u32;
+            }
+        }
+        if let Some(cc) = world.get_mut::<CharacterController>(e) {
+            let wish = way.normalize_or_zero() * WALK_SPEED;
+            (cc.velocity.x, cc.velocity.z) = (wish.x, wish.z);
+        }
+        // Turns with the shoulder first, not at once.
+        if left > 0.05
+            && let Some(place) = world.get_mut::<TransformComponent>(e)
+        {
+            let look = Quat::from_rotation_y(way.x.atan2(way.z));
+            place.rotation = place.rotation.slerp(look, (6.0 * dt).min(1.0)).normalize();
+        }
+        world.insert(e, stroller);
+    }
+}
+
+/// State machine of the figure that waves.
+pub const GREETER: &str = "animations/greeter.graph.json";
+
+fn spawn_figure(world: &mut World, name: &str, at: DVec3, color: u32) -> Entity {
+    let e = world.spawn();
+    world.insert(e, Name::new(name));
+    world.insert(e, TransformComponent::from_position(at));
+    let look = MeshRenderer {
+        mesh: FIGURE.into(),
+        base_color: Color::hex(color),
+        ..MeshRenderer::default()
+    };
+    world.insert(e, look);
+    let animator = Animator {
+        offset: Vec3::new(0.0, -0.85, 0.0),
+        ..Animator::default()
+    };
+    world.insert(e, animator);
+    e
+}
+
+fn foot(side: &str, stands_from: f32) -> Foot {
+    let joint = |name: &str| format!("{name}_{side}");
+    let x = if side == "l" { 0.1 } else { -0.1 };
+    // It takes hold a little after it has come down and lets go a little before it lifts.
+    let weight = |phase: f32| {
+        let own = (phase - stands_from).rem_euclid(1.0) / STANCE;
+        if (0.05..=0.9).contains(&own) {
+            1.0
+        } else {
+            0.0
+        }
+    };
+    let phases = (0..=20).map(|i| i as f32 / 20.0);
+    let contacts = phases.map(|phase| ContactKey {
+        clip: "walk".into(),
+        phase,
+        weight: weight(phase),
+    });
+    let airborne = ["rise", "fall"].into_iter().flat_map(|clip| {
+        [0.0, 1.0].map(|phase| ContactKey {
+            clip: clip.into(),
+            phase,
+            weight: 0.0,
+        })
+    });
+    Foot {
+        hip: joint("thigh"),
+        knee: joint("shin"),
+        ankle: joint("foot"),
+        sole: Vec3::new(0.0, -SOLE, 0.0),
+        pole: Vec3::new(x, 0.5, 5.0),
+        plant_distance: 0.14,
+        contacts: contacts.chain(airborne).collect(),
+        ..Foot::default()
+    }
+}
+
+/// One who walks up and down over some steps, and one who waves to whoever comes to the beacon.
+fn spawn_figures(world: &mut World) {
+    for (x, high) in [(-6.0, 0.2), (-5.4, 0.4), (-4.8, 0.2)] {
+        let at = DVec3::new(x, 6.0 + 0.5 * f64::from(high), -3.2);
+        spawn_box(world, "Step", at, Vec3::new(0.6, high, 1.4), 0x8C8375);
+    }
+    let at = DVec3::new(-7.2, 6.86, -3.2);
+    let walker = spawn_figure(world, "Stroller", at, 0xFFFFFF);
+    let body = CharacterController {
+        half_extents: Vec3::new(0.25, 0.85, 0.25),
+        jump_speed: 4.0,
+        step_height: 0.3,
+        ..CharacterController::default()
+    };
+    world.insert(walker, body);
+    let ways = Locomotion {
+        idle: "idle".into(),
+        moving: "walk".into(),
+        rising: "rise".into(),
+        falling: "fall".into(),
+        ..Locomotion::default()
+    };
+    world.insert(walker, ways);
+    let feet = vec![foot("l", 0.0), foot("r", 0.5)];
+    world.insert(walker, FootPlacement { feet });
+    let points = [(-3.8, -3.2), (-7.2, -3.2)];
+    let stroller = Stroller {
+        points: points.map(|(x, z)| Vec3::new(x, 6.0, z)).to_vec(),
+        rest: 1.2,
+        ..Stroller::default()
+    };
+    world.insert(walker, stroller);
+
+    let greeter = spawn_figure(world, "Greeter", DVec3::new(2.6, 6.85, 1.6), 0xE8C9A0);
+    let collider = BoxCollider {
+        half_extents: Vec3::new(0.25, 0.85, 0.2),
+        is_static: true,
+    };
+    world.insert(greeter, collider);
+    let graph = AnimationGraph {
+        graph: GREETER.into(),
+        ..AnimationGraph::default()
+    };
+    world.insert(greeter, graph);
 }
 
 /// Two arrows on a pole. A test of the sandbox editor makes this file.
@@ -236,6 +413,12 @@ fn spawn_lantern(world: &mut World) {
         make_dynamic(world, link, body);
         if last && let Some(look) = world.get_mut::<MeshRenderer>(link) {
             look.emissive = Vec3::new(1.6, 1.0, 0.35);
+            let light = PointLight {
+                color: Color::rgb(1.0, 0.62, 0.22),
+                intensity: 6.0,
+                range: 6.0,
+            };
+            world.insert(link, light);
         }
         let pivot = DVec3::new(x, y, z);
         let joint = Joint::connect(world, link, Some(above), JointKind::Point, pivot, Vec3::Y);
@@ -372,7 +555,7 @@ fn spawn_night(world: &mut World, sun: Entity) {
         direction: Vec3::new(-0.45, 0.8, 0.3).normalize(),
         color: Color::rgb(0.45, 0.6, 1.0),
         intensity: 0.7,
-        cast_shadows: true,
+        ..DirectionalLight::default()
     };
     world.insert(moon, light);
     world.insert(moon, Active { on: false });
@@ -408,15 +591,46 @@ fn spawn_cellar_door(world: &mut World) {
     world.insert(zone, Door { scene });
 }
 
+/// Door to a land without an end, in which a bridge grows where somebody comes to the shore.
+fn spawn_wilds_door(world: &mut World) {
+    let at = DVec3::new(-3.0, 7.1, 9.9);
+    spawn_box(world, "WildsDoor", at, Vec3::new(1.6, 2.2, 0.2), 0x2F5D3A);
+    let half = Vec3::new(0.8, 1.1, 0.35);
+    let zone = spawn_zone(world, "WildsEntrance", at - DVec3::new(0.0, 0.0, 0.5), half);
+    let scene = "wilds".to_string();
+    world.insert(zone, Door { scene });
+}
+
+/// The player is in it besides the layer of everything else.
+const PLAYER_LAYER: u32 = 2;
+
 /// Zone around the beacon in which it notices the player.
 fn spawn_welcome_zone(world: &mut World, beacon: Entity) {
-    let half = Vec3::new(3.6, 2.0, 3.6);
-    let zone = spawn_zone(world, "BeaconZone", DVec3::new(0.5, 8.0, 0.5), half);
+    // Its xy plane lies on the ground, for the mark that it leaves there.
+    let half = Vec3::new(3.6, 3.6, 4.0);
+    let zone = spawn_zone(world, "BeaconZone", DVec3::new(0.5, 6.02, 0.5), half);
+    if let Some(tr) = world.get_mut::<TransformComponent>(zone) {
+        tr.rotation = Quat::from_axis_angle(Vec3::X, -std::f32::consts::FRAC_PI_2);
+    }
     let welcome = Welcome {
         target: beacon,
         ..Welcome::default()
     };
     world.insert(zone, welcome);
+    // The square on the ground is there as long as somebody is.
+    let square = TriggerDecal {
+        size: Vec2::new(7.2, 7.2),
+        color: Color::rgba(0.25, 0.85, 0.8, 0.35),
+        despawn_on_exit: true,
+        ..TriggerDecal::default()
+    };
+    world.insert(zone, square);
+    // Crates do not count.
+    let layers = Layers {
+        mask: PLAYER_LAYER,
+        ..Layers::default()
+    };
+    world.insert(zone, layers);
 }
 
 /// Everything the player can do. The keys can be changed in the inspector, in the game with F2.
@@ -443,6 +657,49 @@ fn spawn_actions(world: &mut World) {
         world.insert(e, Name::new(format!("Input {}", action.name)));
         world.insert(e, action);
     }
+}
+
+/// Burnt spot with clear edges.
+pub const SCORCH: &str = "textures/scorch.png";
+
+/// Light under the arch, fog over the shore and a burnt spot on the plaza.
+fn spawn_air(world: &mut World) {
+    let down = Quat::from_axis_angle(Vec3::X, -std::f32::consts::FRAC_PI_2);
+    let mut place = |name: &str, x, y, z, rotation| {
+        let e = world.spawn();
+        world.insert(e, Name::new(name));
+        let position = DVec3::new(x, y, z);
+        let tr = TransformComponent {
+            rotation,
+            ..TransformComponent::from_position(position)
+        };
+        world.insert(e, tr);
+        e
+    };
+    let spot = place("ArchSpot", 0.5, 11.4, -11.5, down);
+    let shore = place("ShoreFog", 15.0, 7.0, 8.0, Quat::IDENTITY);
+    let burnt = place("Scorch", 3.4, 6.01, 5.6, down);
+    let light = SpotLight {
+        color: Color::rgb(1.0, 0.82, 0.55),
+        intensity: 40.0,
+        range: 9.0,
+        ..SpotLight::default()
+    };
+    world.insert(spot, light);
+    let fog = FogVolume {
+        size: Vec3::new(12.0, 6.0, 12.0),
+        extinction: 0.08,
+        albedo: 0.75,
+        asymmetry: 0.15,
+        samples: 24,
+    };
+    world.insert(shore, fog);
+    let mark = Decal {
+        size: Vec2::new(1.8, 1.8),
+        texture: SCORCH.into(),
+        ..Decal::default()
+    };
+    world.insert(burnt, mark);
 }
 
 /// Long enough to be read from its file while it plays.
@@ -548,14 +805,23 @@ impl GamePlugin for SandboxGame {
         types.register::<Welcome>();
         types.register::<Lift>();
         types.register::<Door>();
+        types.register::<Stroller>();
     }
 
     fn assets(&self) -> EmbeddedFiles {
-        &[(SIGNPOST, include_bytes!("../assets/models/signpost.glb"))]
+        &[
+            (SIGNPOST, include_bytes!("../assets/models/signpost.glb")),
+            (WORDS, include_bytes!("../assets/text/sandbox.json")),
+            (SCORCH, include_bytes!("../assets/textures/scorch.png")),
+            (
+                GREETER,
+                include_bytes!("../assets/animations/greeter.graph.json"),
+            ),
+        ]
     }
 
     fn generated_assets(&self) -> Vec<(&'static str, Generator)> {
-        vec![(WIND, wind)]
+        vec![(WIND, wind), (ARCADE, arcade::sheet), (FIGURE, figure)]
     }
 
     fn setup_world(&mut self, world: &mut World, voxels: &mut VoxelWorld) {
@@ -570,7 +836,7 @@ impl GamePlugin for SandboxGame {
                 direction: Vec3::new(0.62, 0.68, 0.39).normalize(),
                 color: Color::rgb(1.0, 0.93, 0.80),
                 intensity: 3.8,
-                cast_shadows: true,
+                ..DirectionalLight::default()
             },
         );
 
@@ -589,9 +855,7 @@ impl GamePlugin for SandboxGame {
             player,
             Camera3D {
                 fov_deg: 62.0,
-                near: 0.1,
-                far: 400.0,
-                active: true,
+                ..Camera3D::default()
             },
         );
         world.insert(
@@ -800,6 +1064,11 @@ impl GamePlugin for SandboxGame {
             }
         }
 
+        let layers = Layers {
+            membership: 1 | PLAYER_LAYER,
+            ..Layers::default()
+        };
+        world.insert(player, layers);
         world.insert(
             player,
             SceneGroup {
@@ -809,8 +1078,14 @@ impl GamePlugin for SandboxGame {
         spawn_sign(world);
         spawn_night(world, sun);
         spawn_cellar_door(world);
+        spawn_wilds_door(world);
+        spawn_air(world);
         spawn_sounds(world);
+        spawn_figures(world);
         spawn_actions(world);
+        arcade::spawn_arcade(world);
+        arcade::spawn_signs(world);
+        ui::spawn(world);
     }
 
     fn fixed_update(
@@ -821,12 +1096,10 @@ impl GamePlugin for SandboxGame {
         dt: f32,
     ) {
         // Zones that notice the player.
+        let player = find_player(world);
         let (mut hurried, mut greeted) = (Vec::new(), Vec::new());
         for (zone, welcome) in world.iter::<Welcome>() {
-            let player = |list: &[Entity]| {
-                let mut list = list.iter();
-                list.any(|&e| world.has::<CharacterController>(e))
-            };
+            let player = |list: &[Entity]| list.iter().any(|&e| Some(e) == player);
             if let Some(trigger) = world.get::<Trigger>(zone) {
                 if player(&trigger.inside) {
                     hurried.push(*welcome);
@@ -839,13 +1112,22 @@ impl GamePlugin for SandboxGame {
         }
         for at in greeted {
             spawn_sfx(world, "chime", 0.6, 1.5, Some(at));
+            let graphs = world.iter::<AnimationGraph>();
+            let graphs = graphs.filter(|(_, g)| g.graph == GREETER).map(|(e, _)| e);
+            for e in graphs.collect::<Vec<_>>() {
+                if let Some(graph) = world.get_mut::<AnimationGraph>(e) {
+                    graph.trigger("greet");
+                }
+            }
         }
+        stroll(world, dt);
 
+        arcade::play_steps(world);
         let doors: Vec<String> = (world.iter::<Door>())
             .filter(|(zone, _)| {
                 let entered = world.get::<Trigger>(*zone).map(|t| t.entered.iter());
                 let mut entered = entered.into_iter().flatten();
-                entered.any(|&e| world.has::<CharacterController>(e))
+                entered.any(|&e| Some(e) == player)
             })
             .map(|(_, door)| door.scene.clone())
             .collect();
@@ -857,6 +1139,8 @@ impl GamePlugin for SandboxGame {
         if !can_build && input.key_pressed(InputKey::Digit4) {
             load_scene(world, MAIN_SCENE);
         }
+
+        ui::update_menu(world);
 
         // Rotate animated entities.
         let rotators: Vec<_> = world.iter::<Rotator>().map(|(e, &r)| (e, r)).collect();
@@ -881,7 +1165,7 @@ impl GamePlugin for SandboxGame {
         }
 
         // Update player movement & voxel editing.
-        let Some(player) = world.iter::<CharacterController>().next().map(|(e, _)| e) else {
+        let Some(player) = player else {
             return;
         };
         let mut cc = *world.get::<CharacterController>(player).unwrap();
@@ -909,13 +1193,8 @@ impl GamePlugin for SandboxGame {
             spawn_sfx(world, "jump", 0.55, 1.0, None);
         }
 
-        let slots = [
-            ("slot_1", BlockId::GRASS),
-            ("slot_2", BlockId::STONE),
-            ("slot_3", BlockId::BRICK),
-            ("slot_4", BlockId::GLOW_AMBER),
-        ];
-        if let Some((_, block)) = slots.iter().find(|s| input.action(s.0).pressed) {
+        let wanted = |action| input.action(action).pressed || ui_clicked(world, action).is_some();
+        if let Some((_, block, ..)) = ui::SLOTS.iter().find(|s| wanted(s.0)) {
             builder.selected_block = block.0 as u32;
         }
 
@@ -937,6 +1216,7 @@ impl GamePlugin for SandboxGame {
             if let Some(hit) = raycast_voxels(voxels, ray.origin, ray.dir, 14.0) {
                 let place = hit.block + hit.normal;
                 voxels.set_block(place, BlockId(builder.selected_block as u16));
+                builder.placed += 1;
                 spawn_sfx(world, "place", 0.6, 1.0, Some(place.as_dvec3()));
             }
         }
@@ -949,12 +1229,13 @@ impl GamePlugin for SandboxGame {
         }
         if let Some(dst) = world.get_mut::<BuilderState>(player) {
             *dst = builder;
+            ui::show_builder(world, &builder);
         }
     }
 
     fn draw_hud(
         &mut self,
-        world: &World,
+        _world: &World,
         _voxels: &VoxelWorld,
         stats: FrameStats,
         width: u32,
@@ -984,8 +1265,15 @@ impl GamePlugin for SandboxGame {
 
         // Top-left compact performance pill
         let hud_text = format!(
-            "VOXY V2  {:.2}ms  chunks:{}  quads:{}  draws:{}",
-            stats.cpu_render_ms, stats.voxel_chunks, stats.voxel_quads, stats.mesh_draws
+            "VOXY V2  {:.2}ms  chunks:{}  quads:{}  draws:{}  triangles:{}  culled:{}  lights:{}  decals:{}",
+            stats.cpu_render_ms,
+            stats.voxel_chunks,
+            stats.voxel_quads,
+            stats.mesh_draws,
+            stats.triangles,
+            stats.culled,
+            stats.lights,
+            stats.decals
         );
         let pill_w = UiDrawList::text_width(&hud_text, 1.25) + 24.0;
         ui.rect(
@@ -1004,54 +1292,5 @@ impl GamePlugin for SandboxGame {
             Color::rgba(0.30, 0.38, 0.48, 0.85),
         );
         ui.text(26.0, 25.0, &hud_text, 1.25, Color::hex(0xE6EDF3));
-
-        // Bottom block selector bar
-        let Some((_, builder)) = world.iter::<BuilderState>().next() else {
-            let text = "4  BACK TO THE ISLAND";
-            let x = (fw - UiDrawList::text_width(text, 1.25)) * 0.5;
-            ui.text(x, fh - 40.0, text, 1.25, Color::hex(0xF0F6FC));
-            return;
-        };
-        let selected = builder.selected_block;
-        let slots = [
-            (BlockId::GRASS.0 as u32, "1 GRASS", Color::hex(0x4D8B46)),
-            (BlockId::STONE.0 as u32, "2 STONE", Color::hex(0x7F868F)),
-            (BlockId::BRICK.0 as u32, "3 BRICK", Color::hex(0xA44D3D)),
-            (BlockId::GLOW_AMBER.0 as u32, "4 GLOW", Color::hex(0xF6C453)),
-        ];
-        let bw = 104.0;
-        let gap = 8.0;
-        let total_w = bw * 4.0 + gap * 3.0;
-        let start_x = (fw - total_w) * 0.5;
-        let y = fh - 52.0;
-        for (i, (id, label, swatch)) in slots.iter().enumerate() {
-            let x = start_x + i as f32 * (bw + gap);
-            let active = *id == selected;
-            ui.rect(
-                x,
-                y,
-                bw,
-                36.0,
-                if active {
-                    Color::rgba(0.14, 0.24, 0.26, 0.92)
-                } else {
-                    Color::rgba(0.06, 0.08, 0.11, 0.78)
-                },
-            );
-            ui.rect(x + 6.0, y + 6.0, 12.0, 24.0, *swatch);
-            ui.rect_outline(
-                x,
-                y,
-                bw,
-                36.0,
-                if active { 2.0 } else { 1.0 },
-                if active {
-                    Color::hex(0x3FB9B0)
-                } else {
-                    Color::rgba(0.30, 0.38, 0.48, 0.7)
-                },
-            );
-            ui.text(x + 24.0, y + 13.0, label, 1.15, Color::hex(0xF0F6FC));
-        }
     }
 }

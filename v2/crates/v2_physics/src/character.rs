@@ -1,3 +1,4 @@
+use crate::dynamics::is_loaded;
 use crate::mesh::{Finder, Tri};
 use crate::narrow::{Posed, UNIT, cast, clip};
 use crate::parts::{Bodies, MAX_DEPTH, body_of, moving_body};
@@ -6,7 +7,7 @@ use crate::shape::{Shape, axes_of, collider_box, colliders, middle};
 use crate::{CharacterController, GRAVITY, Joint, Layers, RigidBody, Trigger};
 use v2_ecs::{Entity, Inactive, Parent, TransformComponent, World};
 use v2_math::{Aabb, DVec3, IVec3, Quat, Ray, Vec3};
-use v2_world::{VoxelHit, VoxelWorld, raycast_voxels};
+use v2_world::{VoxelHit, VoxelWorld, loaded_way, raycast_blocks};
 
 const EPS: f32 = 1e-4;
 /// A support that rises by up to this much in one step still carries the character.
@@ -820,6 +821,10 @@ pub(crate) fn step_characters(
         if !pos.is_finite() || cc.validate().is_err() {
             continue;
         }
+        let near = cc.half_extents + Vec3::splat(1.0 + cc.velocity.length() * dt);
+        if !is_loaded(voxels, pos, near) {
+            continue;
+        }
         obstacles.attend(world, entity, &cc);
         cc.velocity.y = (cc.velocity.y + GRAVITY * dt).max(-MAX_FALL);
         let (wanted, half) = (cc.velocity, cc.half_extents);
@@ -869,14 +874,38 @@ pub(crate) fn step_characters(
 }
 
 /// Casts a ray against both ECS colliders and `VoxelWorld`, returning the closest hit. It goes
-/// through zones, for which there is `pick_zone`.
+/// through zones, for which there is `pick_zone`, and ends where terrain is not loaded.
 pub fn pick_entity_or_voxel(
     world: &World,
     voxels: &VoxelWorld,
     ray: Ray,
     max_dist: f32,
 ) -> Option<PickHit> {
-    pick(world, voxels, ray, max_dist, None)
+    pick_among(world, voxels, ray, max_dist, |_| true)
+}
+
+/// The same for a tool that looks at the world from outside: terrain that is not loaded hides
+/// nothing from it.
+pub fn pick_from_outside(
+    world: &World,
+    voxels: &VoxelWorld,
+    ray: Ray,
+    max_dist: f32,
+) -> Option<PickHit> {
+    pick(world, voxels, ray, max_dist, |_| true)
+}
+
+/// The same for a ray that only meets blocks and the colliders of objects that `is_met` lets
+/// through.
+pub fn pick_among(
+    world: &World,
+    voxels: &VoxelWorld,
+    ray: Ray,
+    max_dist: f32,
+    is_met: impl Fn(Entity) -> bool,
+) -> Option<PickHit> {
+    let way = loaded_way(voxels, ray.origin, ray.dir, max_dist);
+    pick(world, voxels, ray, way, is_met)
 }
 
 /// The same for a ray that meets blocks and whatever interacts with `layers`.
@@ -887,7 +916,10 @@ pub fn pick_on_layers(
     max_dist: f32,
     layers: Layers,
 ) -> Option<PickHit> {
-    pick(world, voxels, ray, max_dist, Some(layers))
+    pick_among(world, voxels, ray, max_dist, |entity| {
+        let body = body_of(world, entity).unwrap_or(entity);
+        layers.interacts(Layers::of(world, body))
+    })
 }
 
 fn pick(
@@ -895,17 +927,16 @@ fn pick(
     voxels: &VoxelWorld,
     ray: Ray,
     max_dist: f32,
-    layers: Option<Layers>,
+    is_met: impl Fn(Entity) -> bool,
 ) -> Option<PickHit> {
-    let voxel = raycast_voxels(voxels, ray.origin, ray.dir, max_dist);
+    let is_solid = |id| voxels.blocks.is_solid(id);
+    let voxel = raycast_blocks(voxels, ray.origin, ray.dir, max_dist, is_solid);
     let mut limit = voxel.map_or(max_dist, |v| v.distance);
     let mut best = voxel.map(PickHit::Voxel);
 
     for (entity, tr, shape, _) in colliders(world) {
         let hit = shape.raycast(middle(tr, &shape), tr.rotation, ray, limit);
-        let own = || Layers::of(world, body_of(world, entity).unwrap_or(entity));
-        let hit = hit.filter(|_| layers.is_none_or(|l| l.interacts(own())));
-        if let Some((distance, normal)) = hit {
+        if let Some((distance, normal)) = hit.filter(|_| is_met(entity)) {
             limit = distance;
             best = Some(PickHit::Entity {
                 entity,

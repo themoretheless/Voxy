@@ -10,10 +10,10 @@ struct VsOut {
     @location(3) color: vec4<f32>,
     @location(4) @interpolate(flat) emissive: vec4<f32>,
     @location(5) @interpolate(flat) more: vec4<f32>,
+    @location(6) @interpolate(flat) lights: vec2<u32>,
 };
 
-@vertex
-fn vs_main(in: MeshIn) -> VsOut {
+fn mesh_vertex(in: MeshIn) -> VsOut {
     // Cofactors turn normals right also when the object is squeezed or mirrored.
     let x = vec3<f32>(in.row_x.x, in.row_y.x, in.row_z.x);
     let y = vec3<f32>(in.row_x.y, in.row_y.y, in.row_z.y);
@@ -29,7 +29,13 @@ fn vs_main(in: MeshIn) -> VsOut {
     out.color = in.color * in.base_color;
     out.emissive = in.emissive;
     out.more = in.more;
+    out.lights = in.lights;
     return out;
+}
+
+@vertex
+fn vs_main(in: MeshIn) -> VsOut {
+    return mesh_vertex(in);
 }
 
 fn shade(in: VsOut, color: vec4<f32>, face: vec3<f32>) -> vec4<f32> {
@@ -53,6 +59,7 @@ fn shade(in: VsOut, color: vec4<f32>, face: vec3<f32>) -> vec4<f32> {
         in.more.x,
         1.0,
         in.emissive.rgb,
+        in.lights,
     );
     return vec4<f32>(lit, 1.0);
 }

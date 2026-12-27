@@ -102,6 +102,17 @@ impl<T: 'static + Send + Sync> ComponentStorage<T> {
         }
     }
 
+    /// Everything with the ticks at which it was added and changed.
+    pub(crate) fn iter_ticks(&self) -> impl Iterator<Item = (Entity, [u64; 2], &T)> {
+        let ticks = self.added_ticks.iter().zip(&self.changed_ticks);
+        let ticks = ticks.map(|(&added, &changed)| [added, changed]);
+        self.iter().zip(ticks).map(|((e, v), ticks)| (e, ticks, v))
+    }
+
+    pub(crate) fn mark_changed(&mut self, entity: Entity, tick: u64) {
+        self.get_mut(entity, tick);
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (Entity, &T)> {
         self.dense_entities.iter().copied().zip(self.values.iter())
     }

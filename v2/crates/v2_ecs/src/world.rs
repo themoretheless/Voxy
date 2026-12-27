@@ -68,6 +68,26 @@ impl World {
         self.tick = self.tick.wrapping_add(1).max(1);
     }
 
+    pub(crate) fn handles(&self) -> (&[u32], &[u32]) {
+        self.allocator.parts()
+    }
+
+    /// An empty world with the entities of another one.
+    pub(crate) fn with_handles(
+        (tick, generations, free): (u64, Vec<u32>, Vec<u32>),
+    ) -> Option<Self> {
+        let allocator = EntityAllocator::from_parts(generations, free)?;
+        Some(Self {
+            allocator,
+            tick,
+            ..Self::new()
+        })
+    }
+
+    pub(crate) fn living(&self, index: u32) -> Option<Entity> {
+        self.allocator.living(index)
+    }
+
     pub fn spawn(&mut self) -> Entity {
         self.allocator.spawn()
     }
@@ -104,7 +124,7 @@ impl World {
     }
 
     /// One more than the largest index an entity has ever had.
-    pub(crate) fn slots(&self) -> usize {
+    pub fn slots(&self) -> usize {
         self.allocator.slots()
     }
 
@@ -117,15 +137,28 @@ impl World {
             return None;
         }
         let tick = self.tick;
+        self.storage().insert(entity, value, tick)
+    }
+
+    /// Puts back what was there with its ticks. The last one that comes is the last in the order.
+    pub(crate) fn put<T: 'static + Send + Sync>(
+        &mut self,
+        entity: Entity,
+        value: T,
+        [added, changed]: [u64; 2],
+    ) {
+        let storage = self.storage();
+        storage.insert(entity, value, added);
+        storage.mark_changed(entity, changed);
+    }
+
+    fn storage<T: 'static + Send + Sync>(&mut self) -> &mut ComponentStorage<T> {
         let storage = self
             .storages
             .entry(TypeId::of::<T>())
             .or_insert_with(|| Box::new(ComponentStorage::<T>::new()));
-        storage
-            .as_any_mut()
-            .downcast_mut::<ComponentStorage<T>>()
-            .expect("storage type mismatch")
-            .insert(entity, value, tick)
+        let storage = storage.as_any_mut().downcast_mut();
+        storage.expect("storage type mismatch")
     }
 
     pub fn remove<T: 'static + Send + Sync>(&mut self, entity: Entity) -> Option<T> {

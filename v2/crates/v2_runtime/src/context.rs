@@ -1,6 +1,8 @@
-use crate::{GamePlugin, InputAction, SceneDocument};
+use crate::skins::{Rigs, make_rig};
+use crate::{GameKey, GamePlugin, InputAction, SceneDocument, SlotStore, Terrain, VoxelEdit};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use v2_animation::register_animation_types;
 use v2_assets::{
     AssetServer, AssetSource, FilesystemSource, Handle, ImageData, ModelData, split_node,
 };
@@ -8,13 +10,16 @@ use v2_audio::{Sound, register_audio_types};
 use v2_ecs::{TypeRegistry, register_core_types};
 use v2_physics::{TriMesh, register_physics_types};
 use v2_render::{GpuContext, GpuTexture, MeshPool, builtin_mesh};
+use v2_ui::game::register_ui_types;
+use v2_ui::locale::Translations;
+use v2_ui::text::Fonts;
 
 /// Seconds from which on a sound is read while it plays: always, and if its source wants it.
 const STREAMED: f32 = 10.0;
 const STREAMED_ON_REQUEST: f32 = 1.0;
 
 #[derive(Debug)]
-struct AssetFailure {
+pub(crate) struct AssetFailure {
     message: String,
     /// How often the files have been checked since somebody needed this one.
     checks: u32,
@@ -34,10 +39,21 @@ pub struct EngineContext {
     /// The version of each model file that everything in `meshes` or `solids` was made of.
     drawn: HashMap<String, Handle<ModelData>>,
     collided: HashMap<String, Handle<ModelData>>,
-    assets: AssetServer,
+    pub(crate) assets: AssetServer,
     /// Shared with the mixers of all games that play them.
     clips: HashMap<String, Sound>,
-    failures: BTreeMap<String, AssetFailure>,
+    pub(crate) failures: BTreeMap<String, AssetFailure>,
+    pub fonts: Fonts,
+    /// Tables of translations.
+    pub words: Translations,
+    /// Language of the player's system. Only a window asks for it, so that tools and tests see the
+    /// same everywhere.
+    pub language: Option<String>,
+    /// Which saves belong here.
+    pub game: GameKey,
+    /// Where the game keeps them. Without a store it cannot.
+    pub slots: Option<SlotStore>,
+    pub(crate) rigs: Rigs,
 }
 
 impl EngineContext {
@@ -50,7 +66,11 @@ impl EngineContext {
         register_core_types(&mut types);
         register_physics_types(&mut types);
         register_audio_types(&mut types);
+        register_ui_types(&mut types);
+        register_animation_types(&mut types);
         types.register::<InputAction>();
+        types.register::<Terrain>();
+        types.register::<VoxelEdit>();
         let meshes = MeshPool::with_builtins(&gpu);
         Self {
             gpu,
@@ -63,11 +83,18 @@ impl EngineContext {
             assets: AssetServer::new(Box::new(FilesystemSource::new(crate::ASSET_DIR))),
             clips: HashMap::new(),
             failures: BTreeMap::new(),
+            fonts: Fonts::default(),
+            words: Translations::default(),
+            language: None,
+            game: GameKey::default(),
+            slots: None,
+            rigs: Rigs::default(),
         }
     }
 
     /// Makes the types and files of a game known.
     pub fn register_game(&mut self, plugin: &mut dyn GamePlugin) {
+        self.game = GameKey::new(plugin.name(), "code");
         plugin.register_types(&mut self.types);
         self.assets.embedded = plugin.assets();
         self.assets.generated = plugin.generated_assets().into_iter().collect();
@@ -85,6 +112,9 @@ impl EngineContext {
         self.collided.clear();
         self.clips.clear();
         self.failures.clear();
+        self.fonts.clear();
+        self.words.clear();
+        self.rigs = Rigs::default();
     }
 
     /// Text of an asset as it is now.
@@ -124,8 +154,20 @@ impl EngineContext {
             if self.meshes.texture(&key).is_some() {
                 self.load_texture(&key);
             }
+            if self.fonts.has(&key) {
+                self.load_font(&key);
+            }
+            if self.words.get(&key).is_some() {
+                self.load_table(&key);
+            }
             if self.drawn.contains_key(&key) {
                 self.load_mesh(&key, None);
+            }
+            if self.rigs.has_graph(&key) {
+                self.load_graph(&key);
+            }
+            if self.rigs.has_map(&key) {
+                self.load_map(&key);
             }
             if self.collided.contains_key(&key) {
                 self.load_solid(&key, None);
@@ -138,7 +180,7 @@ impl EngineContext {
 
     /// Whether to read a file: nothing is known of it yet, or it was of no use the last time.
     /// What a changed file replaces stays in use until the file is good again.
-    fn is_wanted(&self, problem: &str, is_known: bool) -> bool {
+    pub(crate) fn is_wanted(&self, problem: &str, is_known: bool) -> bool {
         let failure = self.failures.get(problem);
         failure.map_or(!is_known, |f| f.checks > 0)
     }
@@ -268,7 +310,7 @@ impl EngineContext {
     }
 
     /// Uploads the mesh `wanted` of a file, and all others again if the file has changed.
-    fn load_mesh(&mut self, file: &str, wanted: Option<&str>) {
+    pub(crate) fn load_mesh(&mut self, file: &str, wanted: Option<&str>) {
         let handle = match self.assets.load_model(file) {
             Ok(handle) => handle,
             Err(e) => return self.note(file, Err(e)),
@@ -280,6 +322,7 @@ impl EngineContext {
         let mut names: Vec<_> = wanted.map(str::to_string).into_iter().collect();
         let picture = |i: usize| format!("{file} (picture {i})");
         let is_changed = self.drawn.insert(file.into(), handle) != Some(handle);
+        let rig = is_changed.then(|| make_rig(model));
         if is_changed {
             names.extend(self.meshes.names_of(file));
             for (i, image) in model.images.iter().enumerate() {
@@ -300,6 +343,9 @@ impl EngineContext {
         for (name, result) in done {
             self.note(&name, result);
         }
+        if let Some(rig) = rig {
+            self.keep_rig(file, rig);
+        }
     }
 
     fn load_texture(&mut self, key: &str) {
@@ -313,7 +359,7 @@ impl EngineContext {
     }
 
     /// Remembers what is wrong with an asset, or that nothing is any more.
-    fn note(&mut self, problem: &str, result: Result<(), String>) {
+    pub(crate) fn note(&mut self, problem: &str, result: Result<(), String>) {
         let Err(e) = result else {
             self.failures.remove(problem);
             return;

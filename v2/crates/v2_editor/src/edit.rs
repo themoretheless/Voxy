@@ -1,29 +1,31 @@
 //! Scene editing operations: objects, the block brush and Undo. Everything goes through the
 //! `CommandBus`, so entity and terrain edits share one history.
 
+use crate::ui::UI_KINDS;
 use crate::{EditorMode, EditorState};
 use std::collections::{HashMap, HashSet};
 use v2_assets::{decompose, is_model_key, split_node};
 use v2_audio::{AudioSource, ReverbZone};
 use v2_ecs::{
-    BlockEdit, EditorCommand, Entity, MeshRenderer, Name, Parent, PrefabPart, Reflect,
-    TransformComponent, TypeRegistry, World, capture_entity,
+    BlockEdit, Decal, EditorCommand, Entity, FogVolume, Inactive, MeshRenderer, Name, Parent,
+    PointLight, PrefabPart, Reflect, SpotLight, Sprite, Tilemap, TransformComponent, TypeRegistry,
+    World, capture_entity,
 };
 use v2_math::{Aabb, Color, DVec3, IVec3, Mat4, Quat, Ray, Vec2, Vec3};
 use v2_physics::{
     BoxCollider, CapsuleCollider, CharacterController, Joint, JointKind, MeshCollider, PickHit,
     RigidBody, SphereCollider, Trigger, collider_bounds, collider_box, moving_body, overlaps,
-    pick_entity_or_voxel, pick_zone,
+    pick_from_outside, pick_zone,
 };
 use v2_render::{MeshPool, Outline};
-use v2_runtime::InputAction;
+use v2_runtime::{InputAction, MAX_FILL, Terrain};
 use v2_ui::UiTextState;
 use v2_world::{BlockId, raycast_blocks};
 
 const REACH: f32 = 120.0;
 
 /// Objects offered by the "Add" menu. Up to "plane" they are built-in mesh names.
-pub(crate) const OBJECT_KINDS: [&str; 13] = [
+pub(crate) const OBJECT_KINDS: [&str; 20] = [
     "cube",
     "sphere",
     "cylinder",
@@ -37,6 +39,13 @@ pub(crate) const OBJECT_KINDS: [&str; 13] = [
     "room",
     "hall",
     "cave",
+    "terrain",
+    "sprite",
+    "tilemap",
+    "point light",
+    "spot light",
+    "fog",
+    "decal",
 ];
 
 /// Size, absorption, wet, damping and pre-delay of the zones among them.
@@ -124,8 +133,62 @@ fn unit_box(cell: IVec3) -> Aabb {
     Aabb::new(cell.as_vec3(), cell.as_vec3() + Vec3::ONE)
 }
 
+/// Box of something that has neither a mesh nor a shape to click on.
+struct BareFrame {
+    entity: Entity,
+    frame: Outline,
+    is_fog: bool,
+}
+
+impl BareFrame {
+    /// Distance at which a ray from outside meets it.
+    fn hit(&self, ray: Ray, limit: f32) -> Option<f32> {
+        let back = self.frame.rotation.conjugate();
+        let origin = back.rotate_vec3((ray.origin - self.frame.center).as_vec3());
+        let ray = Ray::new(origin.as_dvec3(), back.rotate_vec3(ray.dir));
+        let shape = Aabb::from_center_half(Vec3::ZERO, self.frame.half);
+        shape.intersect_ray(ray, limit).filter(|&t| t > 0.0)
+    }
+}
+
+/// Fog, decals and the lights that are not in a lamp.
+fn bare_frames(world: &World) -> impl Iterator<Item = BareFrame> {
+    let frame = |entity, half: Vec3, color, is_fog| {
+        let tr = world.get::<TransformComponent>(entity)?;
+        let frame = Outline {
+            center: tr.position,
+            rotation: tr.rotation,
+            half,
+            color,
+        };
+        Some(BareFrame {
+            entity,
+            frame,
+            is_fog,
+        })
+    };
+    let scaled = |entity, half: Vec3| {
+        let tr = world.get::<TransformComponent>(entity);
+        tr.map_or(half, |tr| (half * tr.scale).abs())
+    };
+    let points = world.iter::<PointLight>().map(|(e, l)| (e, l.color));
+    let spots = world.iter::<SpotLight>().map(|(e, l)| (e, l.color));
+    let is_bare = |&(e, _): &(Entity, Color)| !world.has::<MeshRenderer>(e);
+    let lights = points.chain(spots).filter(is_bare);
+    let lights = lights.filter_map(move |(e, color)| frame(e, Vec3::splat(0.125), color, false));
+    let decals = world.iter::<Decal>().filter_map(move |(e, decal)| {
+        let half = Vec3::new(decal.size.x * 0.5, decal.size.y * 0.5, 0.01);
+        frame(e, scaled(e, half), Color::hex(0x8B6FD6), false)
+    });
+    let fogs = world.iter::<FogVolume>().filter_map(move |(e, fog)| {
+        let color = Color::hex(0x7F8FA0);
+        frame(e, scaled(e, fog.size * 0.5), color, true)
+    });
+    lights.chain(decals).chain(fogs)
+}
+
 /// `Crate` -> `Crate 2` -> `Crate 3`: the first name not used in the scene.
-fn unique_name(world: &World, wanted: &str) -> String {
+pub(crate) fn unique_name(world: &World, wanted: &str) -> String {
     let used: HashSet<&str> = world
         .iter::<Name>()
         .map(|(_, n)| n.value.as_str())
@@ -149,11 +212,56 @@ pub(crate) fn model_name(file: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(name, _)| name)
 }
 
+/// Corners of a sprite or a map of tiles.
+fn flat_corners(world: &World, entity: Entity) -> Option<[DVec3; 4]> {
+    let tr = world.get::<TransformComponent>(entity)?;
+    let sprite = world.get::<Sprite>(entity).map(|s| s.corners(tr));
+    sprite.or_else(|| Some(world.get::<Tilemap>(entity)?.corners(tr)))
+}
+
+/// The sprite or tile seen under a ray, if nothing solid within `reach` hides it.
+fn pick_flat(world: &World, ray: Ray, reach: f32) -> Option<Entity> {
+    let hit = |entity: Entity| {
+        if world.has::<Inactive>(entity) {
+            return None;
+        }
+        let corners = flat_corners(world, entity)?;
+        let [a, right, _, up] = corners.map(|p| (p - ray.origin).as_vec3());
+        let (right, up) = (right - a, up - a);
+        let normal = right.cross(up);
+        let distance = a.dot(normal) / ray.dir.dot(normal);
+        let p = ray.dir * distance - a;
+        let (x, y) = (p.dot(right) / right.length_sq(), p.dot(up) / up.length_sq());
+        let is_inside = (0.0..1.0).contains(&x) && (0.0..1.0).contains(&y);
+        (is_inside && distance > 0.0 && distance <= reach).then_some((x, y))
+    };
+    let sprites = world.iter::<Sprite>().filter_map(|(e, s)| {
+        hit(e)?;
+        Some((s.layer, s.order, e))
+    });
+    let maps = world.iter::<Tilemap>().filter_map(|(e, m)| {
+        let (x, y) = hit(e)?;
+        let (x, y) = (x * m.width as f32, y * m.height as f32);
+        let cell = y as usize * m.width as usize + x as usize;
+        let is_there = m.cells().ok()?.get(cell)?.is_some();
+        is_there.then_some((m.layer, m.order, e))
+    });
+    sprites.chain(maps).max().map(|(_, _, e)| e)
+}
+
 /// Bounds of an object together with everything below it.
 pub(crate) fn assembly_bounds(world: &World, entity: Entity) -> Option<Aabb> {
     let mut all = world.descendants(entity);
     all.push(entity);
-    let bounds = all.into_iter().filter_map(|e| collider_bounds(world, e));
+    let of = |e| {
+        let flat = flat_corners(world, e).map(|corners| {
+            let around = corners.map(DVec3::as_vec3);
+            let min = around.into_iter().fold(around[0], Vec3::min);
+            Aabb::new(min, around.into_iter().fold(around[0], Vec3::max))
+        });
+        [collider_bounds(world, e), flat]
+    };
+    let bounds = all.into_iter().flat_map(of).flatten();
     bounds.reduce(|a, b| Aabb::new(a.min.min(b.min), a.max.max(b.max)))
 }
 
@@ -346,6 +454,9 @@ impl EditorState {
 
     pub fn select(&mut self, entity: Option<Entity>) {
         if self.selected != entity {
+            if let Some(old) = self.selected {
+                self.stop_pose(old);
+            }
             self.selected = entity;
             self.text_state = UiTextState::default();
             self.inspector_scroll = 0.0;
@@ -356,8 +467,12 @@ impl EditorState {
         }
     }
 
-    /// Creates one of `OBJECT_KINDS` on the surface in the middle of the view and selects it.
+    /// Creates one of `OBJECT_KINDS` on the surface in the middle of the view, or one of `UI_KINDS`
+    /// in front of it, and selects it.
     pub fn add_object(&mut self, kind: &str) -> Result<Entity, String> {
+        if UI_KINDS.contains(&kind) {
+            return self.add_ui(kind);
+        }
         if !OBJECT_KINDS.contains(&kind) {
             return Err(format!("unknown object kind `{kind}`"));
         }
@@ -366,30 +481,67 @@ impl EditorState {
             "plane" => half_extents.y = 0.02,
             "capsule" => half_extents.y = 1.0,
             "trigger" => half_extents = Vec3::ONE,
+            "tilemap" => half_extents.y = 1.0,
+            "fog" => half_extents.y = 1.5,
+            "decal" => half_extents.y = 0.0,
             _ => {}
         }
         let zone = reverb_zone(kind);
         if let Some(zone) = zone {
             half_extents.y = 0.5 * zone.size.y;
         }
-        if kind == "input action" {
-            return self.add_input_action();
+        match kind {
+            "input action" => return self.add_input_action(),
+            "terrain" => return self.add_terrain(),
+            _ => {}
         }
         let cell = self.free_cells_in_view((2.0 * half_extents.y).ceil() as i32);
-        let position = cell.as_dvec3() + DVec3::new(0.5, half_extents.y as f64, 0.5);
+        let height = match kind {
+            "point light" => 2.0,
+            "spot light" => 3.0,
+            "decal" => 0.01,
+            _ => half_extents.y as f64,
+        };
+        let position = cell.as_dvec3() + DVec3::new(0.5, height, 0.5);
 
         let mut label = kind.to_string();
         label[..1].make_ascii_uppercase();
         let name = unique_name(&self.edit_runtime.world, &label);
         self.spawn_built(|_, world, e| {
             world.insert(e, Name::new(name));
-            world.insert(e, TransformComponent::from_position(position));
+            let mut tr = TransformComponent::from_position(position);
+            if matches!(kind, "spot light" | "decal") {
+                // The light shines down, and the picture lies on the ground.
+                tr.rotation = Quat::from_axis_angle(Vec3::X, -std::f32::consts::FRAC_PI_2);
+            }
+            world.insert(e, tr);
             if let Some(zone) = zone {
                 world.insert(e, zone);
                 return Ok(());
             }
             match kind {
                 "empty" => return Ok(()),
+                "point light" => {
+                    world.insert(e, PointLight::default());
+                    return Ok(());
+                }
+                "spot light" => {
+                    world.insert(e, SpotLight::default());
+                    return Ok(());
+                }
+                "fog" => {
+                    let fog = FogVolume {
+                        size: Vec3::new(6.0, 3.0, 6.0),
+                        extinction: 0.1,
+                        ..FogVolume::default()
+                    };
+                    world.insert(e, fog);
+                    return Ok(());
+                }
+                "decal" => {
+                    world.insert(e, Decal::default());
+                    return Ok(());
+                }
                 "sound" => {
                     let source = AudioSource {
                         looping: true,
@@ -397,6 +549,21 @@ impl EditorState {
                         ..AudioSource::default()
                     };
                     world.insert(e, source);
+                    return Ok(());
+                }
+                "sprite" => {
+                    world.insert(e, Sprite::default());
+                    return Ok(());
+                }
+                "tilemap" => {
+                    let map = Tilemap {
+                        width: 4,
+                        height: 2,
+                        origin: Vec2::new(-2.0, -1.0),
+                        tiles: "0 0 0 0 / 0 0 0 0".into(),
+                        ..Tilemap::default()
+                    };
+                    world.insert(e, map);
                     return Ok(());
                 }
                 "trigger" => drop(world.insert(e, Trigger::default())),
@@ -453,6 +620,18 @@ impl EditorState {
             };
             world.insert(e, look);
             world.insert(e, MeshCollider::default());
+            Ok(())
+        })
+    }
+
+    /// Of several only one would be loaded.
+    fn add_terrain(&mut self) -> Result<Entity, String> {
+        if self.edit_runtime.world.iter::<Terrain>().next().is_some() {
+            return Err("the scene has a Terrain already".into());
+        }
+        self.spawn_built(|_, world, e| {
+            world.insert(e, Name::new("Terrain"));
+            world.insert(e, Terrain::default());
             Ok(())
         })
     }
@@ -638,7 +817,7 @@ impl EditorState {
     }
 
     /// Builds an entity in a scratch world, then spawns it in the scene as one undoable command.
-    fn spawn_built(
+    pub(crate) fn spawn_built(
         &mut self,
         build: impl FnOnce(&TypeRegistry, &mut World, Entity) -> Result<(), String>,
     ) -> Result<Entity, String> {
@@ -660,7 +839,7 @@ impl EditorState {
         let ray = self
             .camera
             .screen_ray(Vec2::new(0.5, 0.5), Vec2::new(1.0, 1.0));
-        let mut cell = match pick_entity_or_voxel(world, voxels, ray, REACH) {
+        let mut cell = match pick_from_outside(world, voxels, ray, REACH) {
             Some(PickHit::Voxel(hit)) => hit.block + hit.normal,
             Some(PickHit::Entity {
                 distance, normal, ..
@@ -724,13 +903,25 @@ impl EditorState {
     }
 
     /// Selects the object under the pointer or, when there is none, a zone in front of the terrain.
+    /// Lights and decals come first, because they are often on or in something.
     pub(crate) fn select_under(&mut self, ray: Ray) {
         let (world, voxels) = (&self.edit_runtime.world, &self.edit_runtime.voxels);
-        let found = match pick_entity_or_voxel(world, voxels, ray, REACH) {
-            Some(PickHit::Entity { entity, .. }) => Some(entity),
-            Some(PickHit::Voxel(hit)) => pick_zone(world, ray, hit.distance),
-            None => pick_zone(world, ray, REACH),
+        let solid = pick_from_outside(world, voxels, ray, REACH);
+        let limit = match &solid {
+            Some(PickHit::Entity { distance, .. }) => *distance,
+            Some(PickHit::Voxel(hit)) => hit.distance,
+            None => REACH,
         };
+        let nearest = |of_fog: bool, limit| {
+            let frames = bare_frames(world).filter(|f| f.is_fog == of_fog);
+            let hits = frames.filter_map(|f| Some((f.entity, f.hit(ray, limit)?)));
+            hits.min_by(|a, b| a.1.total_cmp(&b.1)).map(|h| h.0)
+        };
+        let marked = nearest(false, limit + 0.05).or_else(|| pick_flat(world, ray, limit));
+        let found = marked.or_else(|| match solid {
+            Some(PickHit::Entity { entity, .. }) => Some(entity),
+            _ => pick_zone(world, ray, limit).or_else(|| nearest(true, limit)),
+        });
         if found.is_some() {
             self.select(found);
         }
@@ -768,11 +959,19 @@ impl EditorState {
                 },
             })
         });
+        let bare = bare_frames(world).map(|f| Outline {
+            color: match self.selected == Some(f.entity) {
+                true => marked,
+                false => f.frame.color,
+            },
+            ..f.frame
+        });
+        let is_framed = |e| bare_frames(world).any(|f| f.entity == e);
         let mark = match (self.tool, self.selected) {
             (Tool::Brush(_), _) => pointer.and_then(|ray| self.brush_preview(ray)),
             // The frame goes around everything that moves with the object.
-            // A room has a frame already.
-            (_, Some(e)) if world.has::<ReverbZone>(e) => None,
+            // Rooms, lights and the like have a frame already.
+            (_, Some(e)) if world.has::<ReverbZone>(e) || is_framed(e) => None,
             (_, Some(e)) => assembly_bounds(world, e).or_else(|| {
                 let tr = world.get::<TransformComponent>(e)?;
                 Some(Aabb::from_center_half(
@@ -788,7 +987,8 @@ impl EditorState {
             half: b.half_extents(),
             color: marked,
         });
-        zones.chain(rooms.flatten()).chain(mark).collect()
+        let all = zones.chain(rooms.flatten()).chain(bare);
+        all.chain(mark).collect()
     }
 
     /// Joins the selection to the object or block under the pointer.
@@ -798,7 +998,7 @@ impl EditorState {
             self.tool = Tool::Select;
             return Ok(());
         };
-        let (target, distance) = match pick_entity_or_voxel(world, voxels, ray, REACH) {
+        let (target, distance) = match pick_from_outside(world, voxels, ray, REACH) {
             Some(PickHit::Entity {
                 entity, distance, ..
             }) => (Some(entity), distance),
@@ -852,7 +1052,7 @@ impl EditorState {
     pub(crate) fn attach_under(&mut self, ray: Ray) -> Result<(), String> {
         let (world, voxels) = (&self.edit_runtime.world, &self.edit_runtime.voxels);
         if let Some(entity) = self.editable_selection() {
-            match pick_entity_or_voxel(world, voxels, ray, REACH) {
+            match pick_from_outside(world, voxels, ray, REACH) {
                 Some(PickHit::Entity { entity: to, .. }) => self.attach(entity, to)?,
                 Some(PickHit::Voxel(_)) => return Err("a block cannot have parts".into()),
                 None => return Ok(()),
@@ -882,9 +1082,10 @@ impl EditorState {
         });
         let Some(hit) = hit else {
             // An empty terrain has nothing to build on, so offer the ground plane.
-            let empty = voxels
-                .chunk_positions()
-                .all(|p| voxels.chunk(p).is_none_or(|c| c.is_empty()));
+            let empty = voxels.window().is_none()
+                && voxels
+                    .chunk_positions()
+                    .all(|p| voxels.chunk(p).is_none_or(|c| c.is_empty()));
             let ground = Layer {
                 axis: 1,
                 cell: 0,
@@ -955,7 +1156,9 @@ impl EditorState {
             .iter()
             .filter(|&&pos| {
                 let old = voxels.get_block(pos);
-                old != block && (block == BlockId::AIR || !voxels.blocks.is_solid(old))
+                voxels.can_edit(pos)
+                    && old != block
+                    && (block == BlockId::AIR || !voxels.blocks.is_solid(old))
             })
             .map(|&pos| BlockEdit {
                 pos,
@@ -967,6 +1170,22 @@ impl EditorState {
         }
         self.apply(EditorCommand::SetBlocks { edits, stroke })
             .map(|_| ())
+    }
+
+    /// Fills a box of blocks as one step of Undo and returns how many have changed.
+    pub fn fill(&mut self, a: IVec3, b: IVec3, block: BlockId) -> Result<usize, String> {
+        let cells = (self.edit_runtime.voxels).fill_cells(a, b, block, MAX_FILL)?;
+        let edits = cells.into_iter().map(|pos| BlockEdit {
+            pos,
+            block: block.0,
+        });
+        let edits: Vec<_> = edits.collect();
+        let count = edits.len();
+        if count > 0 {
+            let stroke = self.next_stroke_id();
+            self.apply(EditorCommand::SetBlocks { edits, stroke })?;
+        }
+        Ok(count)
     }
 
     pub(crate) fn next_stroke_id(&mut self) -> u64 {

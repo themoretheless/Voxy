@@ -13,6 +13,8 @@ const MAX_TARGET_SPEED: f32 = 100.0;
 const MAX_TARGET_SPIN: f32 = 60.0;
 /// A hinge this close to a limit rests on it.
 const AT_LIMIT: f32 = 0.01;
+/// How far along Z the axis of a hinge points when a flat body can turn around it.
+const UPRIGHT: f32 = 0.99;
 /// Acceleration below which a creeping damper counts as settled.
 const SETTLED: f32 = 0.5;
 /// Acceleration below which the forces on a sprung body are balanced.
@@ -112,6 +114,8 @@ pub struct Link {
     pub driven: bool,
     /// Greatest force, or torque at an arm of a metre, of a character that holds something.
     pub strength: f32,
+    /// A body in it stays in the XY plane.
+    pub flat: bool,
     /// Attachment points in the frames of the joined objects, in metres.
     anchors: [Vec3; 2],
     /// The same in the frames of the bodies, which can consist of several objects.
@@ -124,6 +128,36 @@ pub struct Link {
     d: Vec3,
     impulses: Impulses,
 }
+
+v2_ecs::pack!(End {
+    entity,
+    pos,
+    rot,
+    scale
+});
+v2_ecs::pack!(Impulses {
+    linear,
+    angular,
+    along,
+    motor,
+    limits
+});
+v2_ecs::pack!(Link {
+    owner,
+    joint,
+    ends,
+    bodies,
+    active,
+    driven,
+    strength,
+    flat,
+    anchors,
+    held,
+    axis,
+    rest,
+    d,
+    impulses
+});
 
 impl Link {
     /// Usable joints of the world, ordered by owner.
@@ -155,6 +189,7 @@ impl Link {
                 active: false,
                 driven: false,
                 strength: f32::INFINITY,
+                flat: false,
                 anchors: [target_anchor, joint.anchor * own.scale],
                 held: [Vec3::ZERO; 2],
                 axis: unit_or(joint.axis, Vec3::Y),
@@ -199,6 +234,30 @@ impl Link {
         self.rest = turn_a * self.rest * turn_b.conjugate();
         self.d = (origins[1] - origins[0]).as_vec3();
         self.active = true;
+        if self.is_loose() {
+            self.impulses = Impulses {
+                linear: self.impulses.linear,
+                ..Impulses::default()
+            };
+        }
+    }
+
+    /// Hinge axis, world space. One that a flat body turns around has no error at all, or else the
+    /// body would seem to lean and could not turn.
+    fn axis(&self, a: &Body) -> Vec3 {
+        let axis = a.rot.rotate_vec3(self.axis);
+        match self.flat && axis.z.abs() > UPRIGHT {
+            true => Vec3::Z * axis.z.signum(),
+            false => axis,
+        }
+    }
+
+    /// A flat body cannot turn around such a hinge, so that only holds it.
+    fn is_loose(&self) -> bool {
+        let axis = self.ends[0]
+            .rot
+            .rotate_vec3(unit_or(self.joint.axis, Vec3::Y));
+        self.flat && self.joint.kind == JointKind::Hinge && axis.z.abs() <= UPRIGHT
     }
 
     /// True while something other than gravity and contacts still drives the bodies.
@@ -207,6 +266,7 @@ impl Link {
         let (a, b) = (&bodies[self.bodies[0]], &bodies[self.bodies[1]]);
         let j = &self.joint;
         let working = match j.kind {
+            JointKind::Hinge if self.is_loose() => false,
             JointKind::Hinge if j.motor_torque > 0.0 && j.motor_speed != 0.0 => {
                 let angle = self.angle(a, b);
                 let at_stop = |[min, max]: [f32; 2]| {
@@ -253,7 +313,7 @@ impl Link {
     }
 
     fn angle(&self, a: &Body, b: &Body) -> f32 {
-        let angle = hinge_angle(self.twist(a, b), a.rot.rotate_vec3(self.axis));
+        let angle = hinge_angle(self.twist(a, b), self.axis(a));
         // Put the jump by a full turn as far from the allowed range as possible.
         let middle = self.limits().map_or(0.0, |[min, max]| (min + max) * 0.5);
         middle + wrap(angle - middle)
@@ -272,7 +332,7 @@ impl Link {
             let (row, _) = self.row(&a, &b);
             row.apply(&mut a, &mut b, i.along);
         } else {
-            let axis = a.rot.rotate_vec3(self.axis);
+            let axis = self.axis(&a);
             turn(&mut a, &mut b, i.angular + axis * i.axial());
             let arms = self.arms(&a, &b);
             push(&mut a, &mut b, arms, i.linear);
@@ -284,6 +344,7 @@ impl Link {
     pub fn solve(&mut self, bodies: &mut [Body], soft: Option<Soft>, h: f32) {
         let (mut a, mut b) = self.load(bodies);
         match self.joint.kind {
+            JointKind::Hinge if self.is_loose() => self.solve_point(&mut a, &mut b, soft, h),
             JointKind::Weld | JointKind::Hinge => self.solve_fixed(&mut a, &mut b, soft, h),
             JointKind::Point => self.solve_point(&mut a, &mut b, soft, h),
             JointKind::Distance => self.solve_distance(&mut a, &mut b, soft, h),
@@ -327,7 +388,7 @@ impl Link {
         let soft = soft.unwrap_or(Soft::RIGID);
         let arms = self.arms(a, b);
         let is_hinge = self.joint.kind == JointKind::Hinge;
-        let axis = a.rot.rotate_vec3(self.axis);
+        let axis = self.axis(a);
         let (dirs, error) = if is_hinge {
             let t1 = across(axis);
             let own = self.rest.conjugate();

@@ -2,6 +2,7 @@
 //! moves.
 use crate::character::{LIFT, Near, Obstacles, Placed, Walls, level, slide};
 use crate::contact::{MAX_SPEED, limited};
+use crate::dynamics::is_loaded;
 use crate::joint::rotation_vector;
 use crate::mesh::Finder;
 use crate::narrow::{Posed, UNIT, gap};
@@ -542,6 +543,9 @@ pub(crate) fn step_movers(
         };
         let pusher = Pusher::new(body, (from, tr.rotation), to);
         let (center, half) = pusher.bounds;
+        if !is_loaded(voxels, center, half) {
+            continue;
+        }
         let first = hanging.partition_point(|h| h.0 < entity);
         let own = hanging[first..].iter().take_while(|h| h.0 == entity);
         all.follows = own.map(|h| h.1).collect();

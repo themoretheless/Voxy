@@ -1,23 +1,29 @@
 //! Draws all meshes of a picture. Whatever has the same triangles and the same picture on them is
 //! one call, however many objects it is.
 
-use crate::mesh::{GpuMesh, VERTEX_SIZE};
-use crate::renderer::{compile_wgsl, make_pbr_pipeline, make_shadow_pipeline};
+use crate::lights::Lights;
+use crate::mesh::{GpuMesh, GpuPart, VERTEX_SIZE};
+use crate::renderer::{RenderOptions, compile_wgsl, make_pbr_pipeline, make_shadow_pipeline};
+use crate::simplify::{choose_level, pixels_per_metre};
+use crate::skin_pass::{STILL, SkinPass, posed_vertices};
 use crate::texture::make_sampler;
 use crate::{GpuContext, GpuTexture, MeshPool};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 use v2_assets::{ImageData, Sampler};
-use v2_ecs::{Inactive, MaterialSource, MeshRenderer, TransformComponent, World};
-use v2_math::{ByteBuf, Color, DVec3, Mat4, Vec3};
+use v2_ecs::{Entity, Inactive, MaterialSource, MeshRenderer, Palette, TransformComponent, World};
+use v2_math::{Aabb, ByteBuf, Color, DVec3, Frustum, Mat4, Vec3};
 
-/// Three rows of the place, colour, glow with roughness, and metallic with cutoff and light.
-const INSTANCE_SIZE: usize = 96;
+/// Three rows of the place, colour, glow with roughness, metallic with cutoff, light and the first
+/// joint, and the set of local lights.
+const INSTANCE_SIZE: usize = 104;
+type Instance = ([f32; 24], [u32; 2]);
 
 /// Bits of the number of a pipeline.
 const DOUBLE_SIDED: u8 = 1;
 const CUTOUT: u8 = 2;
+const SKINNED: u8 = 4;
 
 /// In the order in which they are drawn, so that alike ones are neighbours.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -27,7 +33,33 @@ struct Look {
     binding: u32,
     mesh: u32,
     part: u32,
-    casts: bool,
+    /// 0 for the mesh as it is, then coarser and coarser.
+    level: u32,
+    shown: Shown,
+}
+
+/// Where a part is drawn. What is drawn in one place is all beside each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Shown {
+    Shadow,
+    Both,
+    Picture,
+}
+
+/// From where the meshes are looked at.
+pub(crate) struct View<'a> {
+    pub position: DVec3,
+    pub forward: Vec3,
+    pub near: f32,
+    /// Height of the picture in pixels for a distance of one metre, or for any without perspective.
+    pub pixels: f32,
+    /// Without perspective.
+    pub is_flat: bool,
+    pub camera: Frustum,
+    /// Nothing without shadows.
+    pub sun: Option<Frustum>,
+    pub lights: &'a Lights,
+    pub options: RenderOptions,
 }
 
 struct Batch {
@@ -46,36 +78,122 @@ struct Object<'a> {
     source: MaterialSource,
     lit: bool,
     casts: bool,
+    /// Place of its first joint, for one in a pose.
+    joints: Option<u32>,
 }
 
 pub(crate) struct MeshPass {
-    /// By `DOUBLE_SIDED` and `CUTOUT`.
-    pipes: [wgpu::RenderPipeline; 4],
-    shadow_pipes: [wgpu::RenderPipeline; 4],
-    layout: wgpu::BindGroupLayout,
-    white: Arc<GpuTexture>,
+    /// By `DOUBLE_SIDED`, `CUTOUT` and `SKINNED`.
+    pipes: [wgpu::RenderPipeline; 8],
+    shadow_pipes: [wgpu::RenderPipeline; 8],
+    skins: SkinPass,
+    pub layout: wgpu::BindGroupLayout,
+    pub white: Arc<GpuTexture>,
     /// By the address of the texture, which stays the same as long as it is in here.
     known: HashMap<(usize, Sampler), u32>,
     bindings: Vec<(Arc<GpuTexture>, wgpu::BindGroup)>,
     instances: wgpu::Buffer,
+    /// Coarseness of the parts of objects in the last picture, so that it does not go back and
+    /// forth.
+    levels: HashMap<(Entity, u32), usize>,
 }
 
 /// Meshes and draw calls of one picture.
 pub(crate) struct MeshDraws<'a> {
     meshes: Vec<&'a GpuMesh>,
     batches: Vec<Batch>,
+    /// Parts of objects outside of the picture.
+    pub culled: u32,
+}
+
+impl View<'_> {
+    pub fn sees(&self, from: &Frustum, place: &Mat4, bounds: Aabb) -> bool {
+        !self.options.cull || from.sees(place, bounds)
+    }
+
+    /// The coarsest version of a part that looks the same from here.
+    fn level(&self, place: &Mat4, part: &GpuPart, bounds: Aabb, before: Option<usize>) -> usize {
+        if part.coarser.is_empty() || !self.options.lod {
+            return 0;
+        }
+        let (center, half) = (bounds.center(), bounds.half_extents());
+        let corners = [0, 1, 2, 3, 4, 5, 6, 7].map(|i: u32| {
+            let side = |bit: u32| if i >> bit & 1 == 0 { -1.0 } else { 1.0 };
+            place.transform_point(center + Vec3::new(side(0), side(1), side(2)) * half)
+        });
+        let pixels = match self.is_flat {
+            true => Some(self.pixels),
+            false => pixels_per_metre(&corners, self.forward, self.near, self.pixels),
+        };
+        let axes = place.cols[..3].iter().map(|c| Vec3::new(c[0], c[1], c[2]));
+        let scale = axes.map(Vec3::length).fold(0.0, f32::max);
+        pixels.map_or(0, |pixels| {
+            choose_level(&part.errors, scale * pixels, before)
+        })
+    }
+}
+
+impl Object<'_> {
+    fn instance(&self, part: &GpuPart, bounds: Aabb, lights: &Lights) -> Instance {
+        let (m, material) = (&self.place.cols, &part.material);
+        let has_say = self.source == MaterialSource::Model;
+        let surface = material.surface.filter(|_| has_say);
+        let [metallic, roughness] = surface.unwrap_or(self.surface);
+        let glow = match has_say {
+            true => self.glow + Vec3::from(material.emissive),
+            false => self.glow,
+        };
+        let [r, g, b, a] = material.color;
+        let color = self.color;
+        let mut values = [0.0; 24];
+        for (row, out) in values[..12].chunks_exact_mut(4).enumerate() {
+            out.copy_from_slice(&[m[0][row], m[1][row], m[2][row], m[3][row]]);
+        }
+        values[12..16].copy_from_slice(&[color.r * r, color.g * g, color.b * b, color.a * a]);
+        values[16..20].copy_from_slice(&[glow.x, glow.y, glow.z, roughness]);
+        let light = if self.lit { 1.0 } else { 0.0 };
+        let cutoff = material.cutoff.unwrap_or(0.0);
+        let joints = self.joints.unwrap_or_default() as f32;
+        values[20..24].copy_from_slice(&[metallic, cutoff, light, joints]);
+        (values, lights.reaching(&self.place, bounds))
+    }
+}
+
+/// The joints of an object, and the room that it takes with them. A pose that is not for this version
+/// of the model is of no use.
+fn pose_of<'a>(palette: Option<&'a Palette>, mesh: &GpuMesh) -> Option<(&'a Palette, Aabb)> {
+    let vertices = mesh.skinned.as_ref()?;
+    let palette = palette.filter(|p| p.0.len() == vertices.reach.len())?;
+    Some((palette, vertices.bounds(palette)))
 }
 
 impl MeshDraws<'_> {
-    pub fn count(&self) -> u32 {
-        // Those that cast a shadow and those that do not are drawn together.
-        let main = |look: Look| Look {
-            casts: false,
-            ..look
-        };
-        let pairs = self.batches.windows(2);
-        let same = pairs.filter(|b| main(b[0].look) == main(b[1].look)).count();
-        (self.batches.len() - same) as u32
+    /// Draw calls of the picture or of the shadows.
+    fn calls(&self, without: Shown) -> Vec<(Look, Range<u32>)> {
+        let mut calls: Vec<(Look, Range<u32>)> = Vec::new();
+        for Batch { look, instances } in self.batches.iter().filter(|b| b.look.shown != without) {
+            let shown = Shown::Both;
+            let look = Look { shown, ..*look };
+            match calls.last_mut().filter(|(last, _)| *last == look) {
+                Some((_, all)) => all.end = instances.end,
+                None => calls.push((look, instances.clone())),
+            }
+        }
+        calls
+    }
+
+    fn indices(&self, look: &Look) -> Range<u32> {
+        let part = &self.meshes[look.mesh as usize].parts[look.part as usize];
+        let coarser = (look.level as usize).checked_sub(1);
+        coarser.map_or(&part.indices, |i| &part.coarser[i]).clone()
+    }
+
+    /// Draw calls and triangles of the picture.
+    pub fn count(&self) -> (u32, u32) {
+        let calls = self.calls(Shown::Shadow);
+        let triangles =
+            |(look, all): &(Look, Range<u32>)| (self.indices(look).len() / 3 * all.len()) as u32;
+        (calls.len() as u32, calls.iter().map(triangles).sum())
     }
 }
 
@@ -109,48 +227,74 @@ impl MeshPass {
                 ),
             ],
         });
-        let pipeline_layout = |label, frame| {
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(label),
-                bind_group_layouts: &[Some(frame), Some(&layout)],
-                immediate_size: 0,
+        let skins = SkinPass::new(gpu)?;
+        // The last group is there for those in a pose only.
+        let pipeline_layouts = |label, frame| {
+            [2, 3].map(|groups| {
+                let all = [Some(frame), Some(&layout), Some(&skins.layout)];
+                device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some(label),
+                    bind_group_layouts: &all[..groups],
+                    immediate_size: 0,
+                })
             })
         };
-        let scene_layout = pipeline_layout("mesh_layout", frame);
-        let shadow_layout = pipeline_layout("shadow_mesh_layout", shadow_frame);
+        let scene_layouts = pipeline_layouts("mesh_layout", frame);
+        let shadow_layouts = pipeline_layouts("shadow_mesh_layout", shadow_frame);
         let vertex = wgpu::vertex_attr_array![
             0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Unorm16x4
         ];
         let instance = wgpu::vertex_attr_array![
             4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4,
-            9 => Float32x4
+            9 => Float32x4, 10 => Uint32x2
         ];
-        let buffers = [
-            Some(wgpu::VertexBufferLayout {
-                array_stride: VERTEX_SIZE as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &vertex,
-            }),
-            Some(wgpu::VertexBufferLayout {
-                array_stride: INSTANCE_SIZE as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &instance,
-            }),
+        let still = |attributes| wgpu::VertexBufferLayout {
+            array_stride: VERTEX_SIZE as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes,
+        };
+        let instances = || wgpu::VertexBufferLayout {
+            array_stride: INSTANCE_SIZE as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &instance,
+        };
+        let still_buffers = [Some(still(&vertex)), Some(instances())];
+        let all_buffers = [
+            Some(still(&STILL)),
+            Some(instances()),
+            Some(posed_vertices()),
         ];
         let shader = compile_wgsl(device, "mesh_pbr.wgsl")?;
         let shadow_shader = compile_wgsl(device, "shadow_mesh.wgsl")?;
+        let (is_skinned, shown) = (|kind: u8| kind & SKINNED != 0, [0, 1, 2, 3, 4, 5, 6, 7]);
+        let vertex_side = |kind: u8| match is_skinned(kind) {
+            true => ("vs_skinned", &all_buffers[..]),
+            false => ("vs_main", &still_buffers[..]),
+        };
         let cull = |kind: u8| (kind & DOUBLE_SIDED == 0).then_some(wgpu::Face::Back);
         let pipe = |kind: u8| {
             let entry = match kind & CUTOUT {
                 0 => "fs_main",
                 _ => "fs_cutout",
             };
-            make_pbr_pipeline(device, &scene_layout, &shader, entry, cull(kind), &buffers)
+            let shader = if is_skinned(kind) {
+                &skins.shader
+            } else {
+                &shader
+            };
+            let layout = &scene_layouts[usize::from(is_skinned(kind))];
+            let (vertex, buffers) = vertex_side(kind);
+            make_pbr_pipeline(device, layout, shader, vertex, entry, cull(kind), buffers)
         };
         let shadow_pipe = |kind: u8| {
             let entry = (kind & CUTOUT != 0).then_some("fs_cutout");
-            let layout = &shadow_layout;
-            make_shadow_pipeline(device, layout, &shadow_shader, entry, cull(kind), &buffers)
+            let shader = match is_skinned(kind) {
+                true => &skins.shadow_shader,
+                false => &shadow_shader,
+            };
+            let layout = &shadow_layouts[usize::from(is_skinned(kind))];
+            let (vertex, buffers) = vertex_side(kind);
+            make_shadow_pipeline(device, layout, shader, vertex, entry, cull(kind), buffers)
         };
         let white = ImageData {
             width: 1,
@@ -158,13 +302,15 @@ impl MeshPass {
             rgba: vec![255; 4],
         };
         Ok(Self {
-            pipes: [0, 1, 2, 3].map(pipe),
-            shadow_pipes: [0, 1, 2, 3].map(shadow_pipe),
+            pipes: shown.map(pipe),
+            shadow_pipes: shown.map(shadow_pipe),
+            skins,
             layout,
             white: Arc::new(GpuTexture::new(gpu, &white)),
             known: HashMap::new(),
             bindings: Vec::new(),
             instances: make_instances(device, 64 * INSTANCE_SIZE as u64),
+            levels: HashMap::new(),
         })
     }
 
@@ -175,13 +321,16 @@ impl MeshPass {
         gpu: &GpuContext,
         pool: &'a MeshPool,
         world: &World,
-        camera: DVec3,
+        view: &View,
         extra: impl Iterator<Item = (&'a GpuMesh, Mat4, Color)>,
     ) -> MeshDraws<'a> {
         self.forget_unused();
+        self.skins.begin();
         let mut meshes: Vec<&GpuMesh> = Vec::new();
         let mut numbers: HashMap<*const GpuMesh, u32> = HashMap::new();
-        let mut parts: Vec<(Look, [f32; INSTANCE_SIZE / 4])> = Vec::new();
+        let mut parts: Vec<(Look, Instance)> = Vec::new();
+        let before = std::mem::take(&mut self.levels);
+        let mut culled = 0;
         let mut last: Option<(&str, u32)> = None;
         for (entity, renderer) in world.iter::<MeshRenderer>() {
             if world.has::<Inactive>(entity) {
@@ -207,8 +356,8 @@ impl MeshPass {
                 "" => None,
                 name => pool.texture(name),
             };
-            let object = Object {
-                place: place.to_transform().to_camera_relative_mat4(camera),
+            let mut object = Object {
+                place: place.to_transform().to_camera_relative_mat4(view.position),
                 color: renderer.base_color,
                 glow: renderer.emissive,
                 surface: [renderer.metallic, renderer.roughness],
@@ -216,8 +365,39 @@ impl MeshPass {
                 source: renderer.material,
                 lit: renderer.lit,
                 casts: renderer.cast_shadows,
+                joints: None,
             };
-            self.add(gpu, &object, number, meshes[number as usize], &mut parts);
+            let mesh = meshes[number as usize];
+            let pose = pose_of(world.get(entity), mesh);
+            for (i, part) in mesh.parts.iter().enumerate() {
+                let bounds = pose.map_or(part.bounds, |(_, bounds)| bounds);
+                let is_seen = view.sees(&view.camera, &object.place, bounds);
+                let mut suns = view.sun.iter().filter(|_| object.casts);
+                let casts = suns.any(|sun| view.sees(sun, &object.place, bounds));
+                culled += u32::from(!is_seen);
+                let shown = match (is_seen, casts) {
+                    (true, true) => Shown::Both,
+                    (true, false) => Shown::Picture,
+                    (false, true) => Shown::Shadow,
+                    (false, false) => continue,
+                };
+                if let (Some((palette, _)), None) = (pose, object.joints) {
+                    object.joints = Some(self.skins.add(palette));
+                }
+                let key = (entity, i as u32);
+                let mut look = self.look(gpu, &object, part);
+                // Holes would change their shape, also those of a picture of the object itself.
+                let level = match look.pipe & CUTOUT {
+                    0 => view.level(&object.place, part, bounds, before.get(&key).copied()),
+                    _ => 0,
+                };
+                if !part.coarser.is_empty() {
+                    self.levels.insert(key, level);
+                }
+                (look.mesh, look.part, look.level) = (number, i as u32, level as u32);
+                look.shown = shown;
+                parts.push((look, object.instance(part, bounds, view.lights)));
+            }
         }
         for (mesh, place, color) in extra {
             meshes.push(mesh);
@@ -230,14 +410,19 @@ impl MeshPass {
                 source: MaterialSource::Own,
                 lit: true,
                 casts: false,
+                joints: None,
             };
-            self.add(gpu, &object, meshes.len() as u32 - 1, mesh, &mut parts);
+            for part in &mesh.parts {
+                let mut look = self.look(gpu, &object, part);
+                look.mesh = meshes.len() as u32 - 1;
+                parts.push((look, object.instance(part, part.bounds, view.lights)));
+            }
         }
 
         parts.sort_by_key(|(look, _)| *look);
         let mut bytes = ByteBuf::with_capacity(parts.len() * INSTANCE_SIZE);
         let mut batches: Vec<Batch> = Vec::new();
-        for (i, (look, instance)) in parts.iter().enumerate() {
+        for (i, (look, (values, lights))) in parts.iter().enumerate() {
             let end = i as u32 + 1;
             match batches.last_mut().filter(|b| b.look == *look) {
                 Some(batch) => batch.instances.end = end,
@@ -246,7 +431,8 @@ impl MeshPass {
                     instances: i as u32..end,
                 }),
             }
-            bytes.push_f32_array(*instance);
+            bytes.push_f32_array(*values);
+            lights.iter().for_each(|&bits| bytes.push_u32(bits));
         }
         if self.instances.size() < bytes.len() as u64 {
             let size = (bytes.len() as u64).next_power_of_two();
@@ -255,56 +441,36 @@ impl MeshPass {
         if !bytes.is_empty() {
             gpu.queue.write_buffer(&self.instances, 0, bytes.as_bytes());
         }
-        MeshDraws { meshes, batches }
+        self.skins.upload(gpu);
+        MeshDraws {
+            meshes,
+            batches,
+            culled,
+        }
     }
 
-    fn add(
-        &mut self,
-        gpu: &GpuContext,
-        object: &Object,
-        mesh: u32,
-        from: &GpuMesh,
-        out: &mut Vec<(Look, [f32; INSTANCE_SIZE / 4])>,
-    ) {
-        let m = &object.place.cols;
-        for (i, part) in from.parts.iter().enumerate() {
-            let material = &part.material;
-            let has_say = object.source == MaterialSource::Model;
-            let surface = material.surface.filter(|_| has_say);
-            let [metallic, roughness] = surface.unwrap_or(object.surface);
-            let glow = match has_say {
-                true => object.glow + Vec3::from(material.emissive),
-                false => object.glow,
-            };
-            let texture = object.texture.or(part.texture.as_ref());
-            let color = object.color;
-            let [r, g, b, a] = material.color;
-            let color = [color.r * r, color.g * g, color.b * b, color.a * a];
-            let is_cutout = material.cutoff.is_some()
-                || part.has_alpha
-                || color[3] <= 0.0
-                || texture.is_some_and(|t| t.has_alpha);
-            let look = Look {
-                pipe: if material.double_sided {
-                    DOUBLE_SIDED
-                } else {
-                    0
-                } | if is_cutout { CUTOUT } else { 0 },
-                binding: self.binding(gpu, texture, material.sampler),
-                mesh,
-                part: i as u32,
-                casts: object.casts,
-            };
-            let mut instance = [0.0; INSTANCE_SIZE / 4];
-            for (row, out) in instance[..12].chunks_exact_mut(4).enumerate() {
-                out.copy_from_slice(&[m[0][row], m[1][row], m[2][row], m[3][row]]);
-            }
-            instance[12..16].copy_from_slice(&color);
-            instance[16..20].copy_from_slice(&[glow.x, glow.y, glow.z, roughness]);
-            let light = if object.lit { 1.0 } else { 0.0 };
-            let cutoff = material.cutoff.unwrap_or(0.0);
-            instance[20..23].copy_from_slice(&[metallic, cutoff, light]);
-            out.push((look, instance));
+    /// How a part is drawn, in the picture alone and as fine as it is.
+    fn look(&mut self, gpu: &GpuContext, object: &Object, part: &GpuPart) -> Look {
+        let material = &part.material;
+        let texture = object.texture.or(part.texture.as_ref());
+        let is_cutout = material.cutoff.is_some()
+            || part.has_alpha
+            || object.color.a * material.color[3] <= 0.0
+            || texture.is_some_and(|t| t.has_alpha);
+        let sides = if material.double_sided {
+            DOUBLE_SIDED
+        } else {
+            0
+        };
+        Look {
+            pipe: sides
+                | if is_cutout { CUTOUT } else { 0 }
+                | if object.joints.is_some() { SKINNED } else { 0 },
+            binding: self.binding(gpu, texture, material.sampler),
+            mesh: 0,
+            part: 0,
+            level: 0,
+            shown: Shown::Picture,
         }
     }
 
@@ -359,40 +525,38 @@ impl MeshPass {
     }
 
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, draws: &MeshDraws) {
-        self.run(pass, draws, &self.pipes, false);
+        self.run(pass, draws, &self.pipes, Shown::Shadow);
     }
 
     pub fn draw_shadows(&self, pass: &mut wgpu::RenderPass<'_>, draws: &MeshDraws) {
-        self.run(pass, draws, &self.shadow_pipes, true);
+        self.run(pass, draws, &self.shadow_pipes, Shown::Picture);
     }
 
     fn run(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         draws: &MeshDraws,
-        pipes: &[wgpu::RenderPipeline; 4],
-        only_casting: bool,
+        pipes: &[wgpu::RenderPipeline; 8],
+        without: Shown,
     ) {
         let mut now: Option<Look> = None;
         pass.set_vertex_buffer(1, self.instances.slice(..));
-        let mut batches = draws.batches.iter().peekable();
-        while let Some(Batch { look, instances }) = batches.next() {
-            if only_casting && !look.casts {
-                continue;
-            }
-            let mut instances = instances.clone();
-            let is_same = |next: &Look| {
-                Look {
-                    casts: look.casts,
-                    ..*next
-                } == *look
-            };
-            if !only_casting && let Some(next) = batches.next_if(|next| is_same(&next.look)) {
-                instances.end = next.instances.end;
-            }
+        for (look, instances) in draws.calls(without) {
             let mesh = draws.meshes[look.mesh as usize];
             if now.is_none_or(|now| now.pipe != look.pipe) {
                 pass.set_pipeline(&pipes[look.pipe as usize]);
+            }
+            let is_skinned = |look: Look| look.pipe & SKINNED != 0;
+            let was_skinned = now.is_some_and(is_skinned);
+            if is_skinned(look)
+                && let Some(vertices) = &mesh.skinned
+            {
+                if !was_skinned {
+                    pass.set_bind_group(2, &self.skins.group, &[]);
+                }
+                if !was_skinned || now.is_none_or(|now| now.mesh != look.mesh) {
+                    pass.set_vertex_buffer(2, vertices.buffer.slice(..));
+                }
             }
             if now.is_none_or(|now| now.binding != look.binding) {
                 pass.set_bind_group(1, &self.bindings[look.binding as usize].1, &[]);
@@ -401,9 +565,8 @@ impl MeshPass {
                 pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
                 pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
             }
-            now = Some(*look);
-            let indices = mesh.parts[look.part as usize].indices.clone();
-            pass.draw_indexed(indices, 0, instances);
+            now = Some(look);
+            pass.draw_indexed(draws.indices(&look), 0, instances);
         }
     }
 }

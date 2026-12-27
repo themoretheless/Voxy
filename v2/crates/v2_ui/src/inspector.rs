@@ -248,6 +248,35 @@ pub fn draw_entity_inspector(
                         });
                     }
                 }
+                DynamicValue::Vec2(v) => {
+                    let mut now = *v;
+                    let key = field_widget_id(entity, comp_id, field.name, ".x");
+                    let mut changed = false;
+                    for (sub, part) in [(".x", &mut now.x), (".y", &mut now.y)] {
+                        if let Some(new) = ui.number_edit_row(
+                            field_widget_id(entity, comp_id, field.name, sub),
+                            &format!("{}{sub}", field.name),
+                            *part,
+                            step,
+                            field.meta.min,
+                            field.meta.max,
+                            ro,
+                            text_state,
+                        ) {
+                            *part = new;
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        pending.push(EditorCommand::SetField {
+                            entity,
+                            component_id: comp_id.to_string(),
+                            field: field.name.to_string(),
+                            new_value: DynamicValue::Vec2(now),
+                            merge_key: Some(key),
+                        });
+                    }
+                }
                 DynamicValue::Vec3(v) => {
                     let mut nv = *v;
                     let mut changed = false;

@@ -37,6 +37,10 @@ impl Overrides {
     }
 
     pub fn to_json(&self) -> String {
+        to_json_pretty(&self.to_value())
+    }
+
+    pub(crate) fn to_value(&self) -> JsonValue {
         let actions = self.0.iter().map(|(name, [positive, negative])| {
             let text = |s: &String| JsonValue::String(s.clone());
             let lists = [("positive", text(positive)), ("negative", text(negative))];
@@ -45,11 +49,14 @@ impl Overrides {
         });
         let actions = JsonValue::Object(actions.collect());
         let root = [("actions".to_string(), actions)];
-        to_json_pretty(&JsonValue::Object(root.into()))
+        JsonValue::Object(root.into())
     }
 
     pub fn from_json(text: &str) -> Result<Self, String> {
-        let root = parse_json(text).map_err(|e| e.to_string())?;
+        Self::from_value(&parse_json(text).map_err(|e| e.to_string())?)
+    }
+
+    pub(crate) fn from_value(root: &JsonValue) -> Result<Self, String> {
         let actions = root.get("actions").and_then(JsonValue::as_object);
         let actions = actions.ok_or("no `actions`")?;
         let read = |(name, lists): (&String, &JsonValue)| {
@@ -95,9 +102,13 @@ pub fn controls_path(game: &str) -> Option<PathBuf> {
         let given = folder("XDG_CONFIG_HOME").map(PathBuf::from);
         given.or_else(|| home().map(|home| home.join(".config")))
     };
+    base.map(|base| base.join(folder_name(game)).join(CONTROLS_FILE))
+}
+
+/// The name of a game as that of a folder.
+pub(crate) fn folder_name(game: &str) -> String {
     let is_safe = |c: char| c.is_alphanumeric() || " -_".contains(c);
-    let game = game.replace(|c| !is_safe(c), "_");
-    base.map(|base| base.join(game).join(CONTROLS_FILE))
+    game.replace(|c| !is_safe(c), "_")
 }
 
 #[derive(Clone, Debug)]

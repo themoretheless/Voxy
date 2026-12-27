@@ -12,6 +12,7 @@ use v2_physics::{
     Surface, Trigger, body_of, collider_bounds,
 };
 use v2_runtime::{EngineContext, GamePlugin, InputAction, InputState, MouseBtn};
+use v2_ui::game::{ControlKind, UiControl, UiElement, UiLayout, UiText};
 use v2_world::{BlockId, VoxelWorld};
 
 const SIZE: (u32, u32) = (1280, 720);
@@ -104,7 +105,7 @@ impl User {
     }
 
     fn pick_block(&mut self, id: BlockId) {
-        self.click(Vec2::new(60.0, 471.0 + 23.0 * id.0 as f32));
+        self.click(Vec2::new(60.0, 448.0 + 23.0 * id.0 as f32));
         assert_eq!(self.editor.tool, Tool::Brush(id));
     }
 
@@ -1177,4 +1178,125 @@ fn tools_start_the_game_in_silence() {
     user.frame();
     user.editor.step_once(&mut Flat);
     assert!(!user.editor.active_runtime().audio.is_live());
+}
+
+/// Window position of a share of the viewport.
+fn in_view(x: f32, y: f32) -> Vec2 {
+    let [left, top, w, h] = VIEWPORT;
+    Vec2::new(left + x * w, top + y * h)
+}
+
+fn element(user: &User, e: Entity) -> [f32; 4] {
+    let world = &user.editor.edit_runtime.world;
+    let e = world.get::<UiElement>(e).unwrap();
+    [e.x, e.y, e.w, e.h].map(|v| (v * 1000.0).round() / 1000.0)
+}
+
+#[test]
+fn a_user_interface_is_made_by_hand() {
+    let mut user = User::new();
+    // The last entry of the menu opens the elements.
+    let add = |user: &mut User, i: usize| {
+        let place = |i: usize| Vec2::new((i % 2) as f32 * 102.0, (i / 2) as f32 * 27.0);
+        user.click(ADD);
+        user.click(ADD_CUBE + place(20));
+        user.click(ADD_CUBE + place(i));
+        user.editor.selected.unwrap()
+    };
+    let panel = add(&mut user, 0);
+    assert_eq!(element(&user, panel), [0.3, 0.25, 0.4, 0.5]);
+    // What is added next hangs on it.
+    let button = add(&mut user, 2);
+    let world = &user.editor.edit_runtime.world;
+    assert_eq!(world.get::<Parent>(button).unwrap().entity, panel);
+    assert_eq!(world.get::<UiText>(button).unwrap().content, "Button");
+    let slider = add(&mut user, 3);
+    let world = &user.editor.edit_runtime.world;
+    assert_eq!(world.get::<Parent>(slider).unwrap().entity, button);
+    let kind = world.get::<UiControl>(slider).unwrap().kind;
+    assert_eq!(kind, ControlKind::Slider);
+    user.press(KeyCode::Delete);
+
+    // A click takes the front element, and a drag moves it by shares of what it hangs on.
+    let steps = user.editor.bus.undo_len();
+    let on_button = in_view(0.3 + 0.4 * 0.5, 0.25 + 0.5 * 0.45);
+    let by = Vec2::new(0.4 * 720.0, 0.5 * 656.0) * 0.1;
+    user.drag(&[on_button, on_button + by * 0.3, on_button + by]);
+    assert_eq!(user.editor.selected, Some(button));
+    assert_eq!(element(&user, button), [0.45, 0.5, 0.3, 0.12]);
+    assert_eq!(user.editor.bus.undo_len(), steps + 1);
+    user.press(KeyCode::KeyZ);
+    assert_eq!(element(&user, button), [0.35, 0.4, 0.3, 0.12]);
+    // Without a motion nothing is to be undone, and out and back again leaves nothing behind.
+    user.click(on_button);
+    assert_eq!(user.editor.bus.undo_len(), steps);
+    user.drag(&[on_button, on_button + by, on_button]);
+    assert_eq!(element(&user, button), [0.35, 0.4, 0.3, 0.12]);
+
+    // The corner changes the size.
+    let corner = in_view(0.3 + 0.4 * 0.65, 0.25 + 0.5 * 0.52) - Vec2::new(4.0, 4.0);
+    user.drag(&[corner, corner + by]);
+    assert_eq!(element(&user, button), [0.35, 0.4, 0.4, 0.22]);
+    user.press(KeyCode::KeyZ);
+    assert_eq!(element(&user, button), [0.35, 0.4, 0.3, 0.12]);
+
+    // A group puts its elements where they belong, so they only change their size.
+    let world = &mut user.editor.edit_runtime.world;
+    world.insert(panel, UiLayout::default());
+    let on_button = in_view(0.3 + 0.4 * 0.1, 0.25 + 0.5 * 0.06);
+    user.drag(&[on_button, on_button + by]);
+    assert_eq!(user.editor.selected, Some(button));
+    assert_eq!(element(&user, button), [0.35, 0.4, 0.3, 0.12]);
+    user.editor.edit_runtime.world.remove::<UiLayout>(panel);
+
+    // Switched off, it is neither seen nor in the way.
+    let blue = |user: &mut User| User::color_at(&user.frame(), in_view(0.45, 0.46))[2];
+    let shown = blue(&mut user);
+    user.click(Vec2::new(912.0, 59.0));
+    assert!(!user.editor.show_ui);
+    // The switch keeps the click to itself.
+    assert_eq!(user.editor.selected, Some(button));
+    assert!((blue(&mut user) - shown).abs() > 20);
+    user.editor.select(None);
+    user.click(in_view(0.45, 0.46));
+    assert_eq!(user.editor.selected, None);
+
+    // Neither does the switch pick what is behind it.
+    let world = &mut user.editor.edit_runtime.world;
+    let behind = world.spawn();
+    world.insert(behind, UiElement::new(0.8, 0.0, 0.2, 0.2));
+    user.click(Vec2::new(912.0, 59.0));
+    assert!(user.editor.show_ui);
+    assert_eq!(user.editor.selected, None);
+
+    // Everything is there in the game too.
+    user.press(KeyCode::F6);
+    assert!((blue(&mut user) - shown).abs() < 3);
+}
+
+#[test]
+fn letters_of_all_languages_are_typed() {
+    let mut user = User::new();
+    let e = user.editor.selected.unwrap();
+    let name = |user: &User| {
+        let world = &user.editor.edit_runtime.world;
+        world.get::<Name>(e).unwrap().value.clone()
+    };
+    let typed = "Ёж «№»";
+    // The name field of the inspector is where typing changes the name.
+    let field = (0..30).map(|i| Vec2::new(1180.0, 80.0 + 10.0 * i as f32));
+    let mut field = field.filter(|&p| {
+        user.click(p);
+        user.key(KeyCode::KeyG, Some(typed));
+        user.key(KeyCode::Tab, Some("\t"));
+        user.press(KeyCode::Enter);
+        name(&user) != "Marker"
+    });
+    assert!(field.next().is_some());
+    assert_eq!(name(&user), format!("Marker{typed}"));
+    // Longer than its field, it is cut between letters.
+    let long = "Щётка ".repeat(12);
+    let name = user.editor.edit_runtime.world.get_mut::<Name>(e).unwrap();
+    name.value = long;
+    user.frame();
 }

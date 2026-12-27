@@ -17,17 +17,20 @@ fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
     return f0 + (vec3<f32>(1.0) - f0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
 }
 
+// Sunlight where the shadow map does not reach.
+var<private> beyond_shadows: f32 = 1.0;
+
 fn sample_shadow(rel_pos: vec3<f32>, n: vec3<f32>) -> f32 {
     let light_dir = normalize(frame.sun_dir.xyz);
     let slope_bias = max(0.0025 * (1.0 - dot(n, light_dir)), 0.0007);
-    let biased_pos = rel_pos + n * 0.04;
+    let biased_pos = rel_pos + n * frame.sun_dir.w;
     let clip = frame.light_view_proj * vec4<f32>(biased_pos, 1.0);
     let ndc = clip.xyz / clip.w;
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     let depth = ndc.z - slope_bias;
 
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0) {
-        return 1.0;
+        return beyond_shadows;
     }
 
     let texel = 1.0 / 2048.0;
@@ -66,6 +69,58 @@ fn sample_env_radiance(dir_in: vec3<f32>, roughness: f32) -> vec3<f32> {
     return base_env + sun_lobe;
 }
 
+// Without perspective everything is seen from the same side.
+fn to_eye(rel_pos: vec3<f32>) -> vec3<f32> {
+    if (frame.ground_color.w == 0.0) {
+        return normalize(-rel_pos);
+    }
+    let far_p = frame.inv_view_proj * vec4<f32>(0.0, 0.0, 1.0, 1.0);
+    let near_p = frame.inv_view_proj * vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    return normalize(near_p.xyz - far_p.xyz);
+}
+
+// What a surface sends to the viewer of a light from direction l, before its colour.
+fn reflected(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, albedo: vec3<f32>, roughness: f32, metallic: f32) -> vec3<f32> {
+    let h = normalize(v + l);
+    let n_dot_l = max(dot(n, l), 0.0);
+    let n_dot_v = max(dot(n, v), 0.001);
+    let n_dot_h = max(dot(n, h), 0.0);
+    let h_dot_v = max(dot(h, v), 0.0);
+    let ndf = distribution_ggx(n_dot_h, roughness);
+    let g = geometry_schlick_ggx(n_dot_v, roughness) * geometry_schlick_ggx(n_dot_l, roughness);
+    let f = fresnel_schlick(h_dot_v, mix(vec3<f32>(0.04), albedo, metallic));
+    let specular = (ndf * g * f) / max(4.0 * n_dot_v * n_dot_l, 0.001);
+    let k_d = (vec3<f32>(1.0) - f) * (1.0 - metallic);
+    return (k_d * albedo / PI + specular) * n_dot_l;
+}
+
+// Point and spot lights whose bits are set.
+fn local_light(reaching: vec2<u32>, rel_pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, albedo: vec3<f32>, roughness: f32, metallic: f32) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    for (var word = 0u; word < 2u; word += 1u) {
+        var bits = reaching[word];
+        while (bits != 0u) {
+            let light = local_lights[word * 32u + firstTrailingBit(bits)];
+            bits &= bits - 1u;
+            let to = light.position.xyz - rel_pos;
+            let d2 = max(dot(to, to), 0.0001);
+            let l = to / sqrt(d2);
+            // Falls with the square of the distance and reaches zero at the range.
+            let part = d2 / (light.position.w * light.position.w);
+            let window = clamp(1.0 - part * part, 0.0, 1.0);
+            let ends = light.direction.w;
+            let edge = max(light.color.w - ends, 1e-7);
+            let cone = clamp((dot(-l, light.direction.xyz) - ends) / edge, 0.0, 1.0);
+            let falloff = window * window * cone * cone * (3.0 - 2.0 * cone) / d2;
+            if (falloff > 0.0) {
+                sum += reflected(n, v, l, albedo, roughness, metallic) * light.color.rgb * falloff;
+            }
+        }
+    }
+    return sum;
+}
+
+// `lights` is the set of local lights that may reach here.
 fn eval_pbr(
     rel_pos: vec3<f32>,
     n_in: vec3<f32>,
@@ -74,27 +129,18 @@ fn eval_pbr(
     metallic: f32,
     ao: f32,
     emissive: vec3<f32>,
+    lights: vec2<u32>,
 ) -> vec3<f32> {
     let n = normalize(n_in);
-    let v = normalize(-rel_pos);
+    let v = to_eye(rel_pos);
     let l = normalize(frame.sun_dir.xyz);
-    let h = normalize(v + l);
     let roughness = clamp(roughness_in, 0.04, 1.0);
-
-    let n_dot_l = max(dot(n, l), 0.0);
     let n_dot_v = max(dot(n, v), 0.001);
-    let n_dot_h = max(dot(n, h), 0.0);
-    let h_dot_v = max(dot(h, v), 0.0);
-
     let f0 = mix(vec3<f32>(0.04), albedo, metallic);
-    let ndf = distribution_ggx(n_dot_h, roughness);
-    let g = geometry_schlick_ggx(n_dot_v, roughness) * geometry_schlick_ggx(n_dot_l, roughness);
-    let f = fresnel_schlick(h_dot_v, f0);
 
-    let specular = (ndf * g * f) / max(4.0 * n_dot_v * n_dot_l, 0.001);
-    let k_d = (vec3<f32>(1.0) - f) * (1.0 - metallic);
     let shadow = sample_shadow(rel_pos, n);
-    let direct = (k_d * albedo / PI + specular) * frame.sun_color.rgb * frame.sun_color.w * n_dot_l * shadow;
+    let sun = reflected(n, v, l, albedo, roughness, metallic) * frame.sun_color.rgb * frame.sun_color.w * shadow;
+    let direct = sun + local_light(lights, rel_pos, n, v, albedo, roughness, metallic);
 
     // Hemisphere ambient IBL approximation from sky zenith/horizon + ground bounce.
     let hemi = n.y * 0.5 + 0.5;
@@ -107,7 +153,8 @@ fn eval_pbr(
     let f_ibl = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(clamp(1.0 - n_dot_v, 0.0, 1.0), 5.0);
     let spec_ibl = sample_env_radiance(r, roughness) * f_ibl * ao;
 
-    var color = direct + diffuse_ibl + spec_ibl + emissive;
+    // More does not fit into the picture before the tonemap pass.
+    let color = min(direct + diffuse_ibl + spec_ibl + emissive, vec3<f32>(60000.0));
 
     return mix(color, frame.fog_color.rgb, fog_amount(rel_pos));
 }

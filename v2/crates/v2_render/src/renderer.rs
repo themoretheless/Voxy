@@ -1,23 +1,31 @@
+use crate::chunks::ChunkPass;
+use crate::decals::DecalPass;
+use crate::fog::FogPass;
+use crate::lights::{Lights, make_light_buffer};
 use crate::mesh::{GpuMesh, build_frames};
-use crate::mesh_pass::MeshPass;
+use crate::mesh_pass::{MeshPass, View};
+use crate::sprites::SpritePass;
 use crate::{GpuContext, MeshPool, load_shader_source};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::time::Instant;
-use v2_ecs::{DirectionalLight, Inactive, TransformComponent, World};
-use v2_math::{ByteBuf, Color, DVec3, Mat4, Quat, Vec2, Vec3, Vec4};
+use v2_ecs::{Atmosphere, DirectionalLight, Inactive, TransformComponent, World};
+use v2_math::{ByteBuf, Color, DVec3, Frustum, Mat4, Quat, Vec2, Vec3, Vec4};
+use v2_ui::text::GlyphAtlas;
 use v2_ui::{UiDrawList, UiTexture, build_font_atlas_rgba};
-use v2_world::{ChunkPos, VoxelWorld, mesh_chunk};
+use v2_world::{ChunkMesh, VoxelWorld};
 use wgpu::util::DeviceExt;
 
 const SHADOW_SIZE: u32 = 2048;
-const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(crate) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 #[derive(Clone, Copy, Debug)]
 pub struct RenderCamera {
     pub position: DVec3,
     pub rotation: Quat,
     pub fov_deg: f32,
+    /// Metres from bottom to top of a picture without perspective, otherwise 0.
+    pub ortho_height: f32,
     pub near: f32,
     pub far: f32,
 }
@@ -37,6 +45,7 @@ impl Default for RenderCamera {
             position: DVec3::new(0.0, 12.0, 22.0),
             rotation: Quat::from_euler_yxz(0.0, -0.35, 0.0),
             fov_deg: 60.0,
+            ortho_height: 0.0,
             near: 0.1,
             far: 400.0,
         }
@@ -47,29 +56,54 @@ impl Default for RenderCamera {
 pub struct FrameStats {
     pub cpu_render_ms: f32,
     pub mesh_draws: u32,
+    /// Triangles of meshes in the picture.
+    pub triangles: u32,
+    /// Parts of meshes outside of the picture.
+    pub culled: u32,
+    /// Point and spot lights that shine, and how many more there was no room for.
+    pub lights: u32,
+    pub lights_dropped: u32,
+    pub decals: u32,
+    pub sprite_draws: u32,
+    /// Chunks with something to see, wherever the camera looks.
     pub voxel_chunks: u32,
+    pub voxel_draws: u32,
     pub voxel_quads: u32,
+    /// Chunks that this picture had to wait for.
+    pub voxel_meshed: u32,
     pub ui_batches: u32,
 }
 
-struct GpuChunk {
-    epoch: u64,
-    vertex_buffer: wgpu::Buffer,
-    index_buffer: wgpu::Buffer,
-    index_count: u32,
-    quad_count: u32,
-    origin_buffer: wgpu::Buffer,
-    origin_bind_group: wgpu::BindGroup,
+/// What tools may want to see differently.
+#[derive(Clone, Copy, Debug)]
+pub struct RenderOptions {
+    /// Leaves out what is not in the picture.
+    pub cull: bool,
+    /// Draws distant meshes with fewer triangles.
+    pub lod: bool,
+    /// Shows the marks that zones would leave.
+    pub templates: bool,
+}
+
+impl Default for RenderOptions {
+    fn default() -> Self {
+        Self {
+            cull: true,
+            lod: true,
+            templates: false,
+        }
+    }
 }
 
 /// Unified Forward+ PBR renderer shared by Editor, Standalone Player, and Headless Capture.
 pub struct WorldRenderer {
-    uniform_bgl: wgpu::BindGroupLayout,
+    pub options: RenderOptions,
     tonemap_bgl: wgpu::BindGroupLayout,
     ui_params_bgl: wgpu::BindGroupLayout,
     ui_tex_bgl: wgpu::BindGroupLayout,
 
     frame_buffer: wgpu::Buffer,
+    light_buffer: wgpu::Buffer,
     frame_bg: wgpu::BindGroup,
     shadow_frame_bg: wgpu::BindGroup,
     shadow_view: wgpu::TextureView,
@@ -84,12 +118,15 @@ pub struct WorldRenderer {
     tonemap_bg: wgpu::BindGroup,
     hdr_sampler: wgpu::Sampler,
 
-    shadow_voxel_pipe: wgpu::RenderPipeline,
     sky_pipe: wgpu::RenderPipeline,
     mesh_pass: MeshPass,
-    voxel_pbr_pipe: wgpu::RenderPipeline,
+    chunk_pass: ChunkPass,
+    sprite_pass: SpritePass,
+    decal_pass: DecalPass,
+    fog_pass: FogPass,
     tonemap_pipes: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
-    ui_pipes: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+    /// For pictures and for glyphs.
+    ui_pipes: HashMap<wgpu::TextureFormat, [wgpu::RenderPipeline; 2]>,
 
     ui_params_buf: wgpu::Buffer,
     ui_params_bg: wgpu::BindGroup,
@@ -99,8 +136,9 @@ pub struct WorldRenderer {
     _font_tex: wgpu::Texture,
     font_bg: wgpu::BindGroup,
     cached_viewport_bg: Option<(usize, wgpu::BindGroup)>,
+    /// Coverage of the glyphs, as large as the atlas that it was made of.
+    glyphs: Option<(wgpu::Texture, wgpu::BindGroup)>,
 
-    gpu_chunks: BTreeMap<ChunkPos, GpuChunk>,
     /// Outlines of the last picture, those of one colour in one mesh.
     frames: Vec<(Vec<Outline>, GpuMesh)>,
 }
@@ -109,7 +147,7 @@ impl std::fmt::Debug for WorldRenderer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WorldRenderer")
             .field("hdr_size", &self.hdr_size)
-            .field("gpu_chunks", &self.gpu_chunks.len())
+            .field("chunks", &self.chunk_pass.count())
             .finish()
     }
 }
@@ -147,6 +185,16 @@ impl WorldRenderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -155,20 +203,6 @@ impl WorldRenderer {
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-
-        let uniform_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("obj_uniform_bgl"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -266,6 +300,7 @@ impl WorldRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let light_buffer = make_light_buffer(device);
         let frame_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("frame_bg"),
             layout: &frame_bgl,
@@ -281,6 +316,10 @@ impl WorldRenderer {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: light_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -303,76 +342,13 @@ impl WorldRenderer {
             create_hdr_targets(device, &tonemap_bgl, &hdr_sampler, 1280, 720);
 
         // Compile all core shaders through our `#include` preprocessor.
-        let sh_shadow_voxel = compile_wgsl(device, "shadow_voxel.wgsl")?;
         let sh_sky = compile_wgsl(device, "sky.wgsl")?;
-        let sh_voxel = compile_wgsl(device, "voxel_pbr.wgsl")?;
 
-        let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("shadow_layout"),
-            bind_group_layouts: &[Some(&shadow_frame_bgl), Some(&uniform_bgl)],
-            immediate_size: 0,
-        });
-        let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("scene_layout"),
-            bind_group_layouts: &[Some(&frame_bgl), Some(&uniform_bgl)],
-            immediate_size: 0,
-        });
         let sky_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sky_layout"),
             bind_group_layouts: &[Some(&frame_bgl)],
             immediate_size: 0,
         });
-
-        let voxel_pos_only = [Some(wgpu::VertexBufferLayout {
-            array_stride: 60,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x3,
-                offset: 0,
-                shader_location: 0,
-            }],
-        })];
-        let voxel_full_layout = [Some(wgpu::VertexBufferLayout {
-            array_stride: 60,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[
-                wgpu::VertexAttribute {
-                    format: wgpu::VertexFormat::Float32x3,
-                    offset: 0,
-                    shader_location: 0,
-                },
-                wgpu::VertexAttribute {
-                    format: wgpu::VertexFormat::Float32x3,
-                    offset: 12,
-                    shader_location: 1,
-                },
-                wgpu::VertexAttribute {
-                    format: wgpu::VertexFormat::Float32x3,
-                    offset: 24,
-                    shader_location: 2,
-                },
-                wgpu::VertexAttribute {
-                    format: wgpu::VertexFormat::Float32x3,
-                    offset: 36,
-                    shader_location: 3,
-                },
-                wgpu::VertexAttribute {
-                    format: wgpu::VertexFormat::Float32x3,
-                    offset: 48,
-                    shader_location: 4,
-                },
-            ],
-        })];
-
-        let back = Some(wgpu::Face::Back);
-        let shadow_voxel_pipe = make_shadow_pipeline(
-            device,
-            &shadow_layout,
-            &sh_shadow_voxel,
-            None,
-            back,
-            &voxel_pos_only,
-        );
 
         let sky_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sky_pipe"),
@@ -407,14 +383,10 @@ impl WorldRenderer {
         });
 
         let mesh_pass = MeshPass::new(gpu, &frame_bgl, &shadow_frame_bgl)?;
-        let voxel_pbr_pipe = make_pbr_pipeline(
-            device,
-            &scene_layout,
-            &sh_voxel,
-            "fs_main",
-            back,
-            &voxel_full_layout,
-        );
+        let chunk_pass = ChunkPass::new(gpu, &frame_bgl, &shadow_frame_bgl)?;
+        let sprite_pass = SpritePass::new(gpu, &frame_bgl)?;
+        let decal_pass = DecalPass::new(gpu, &frame_bgl, &mesh_pass.layout, &mesh_pass.white)?;
+        let fog_pass = FogPass::new(gpu, &frame_bgl)?;
 
         // UI resources + persistent font atlas (uploaded ONCE!).
         let ui_params_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -473,11 +445,12 @@ impl WorldRenderer {
         });
 
         Ok(Self {
-            uniform_bgl,
+            options: RenderOptions::default(),
             tonemap_bgl,
             ui_params_bgl,
             ui_tex_bgl,
             frame_buffer,
+            light_buffer,
             frame_bg,
             shadow_frame_bg,
             shadow_view,
@@ -490,10 +463,12 @@ impl WorldRenderer {
             depth_view,
             tonemap_bg,
             hdr_sampler,
-            shadow_voxel_pipe,
             sky_pipe,
             mesh_pass,
-            voxel_pbr_pipe,
+            chunk_pass,
+            sprite_pass,
+            decal_pass,
+            fog_pass,
             tonemap_pipes: HashMap::new(),
             ui_pipes: HashMap::new(),
             ui_params_buf,
@@ -504,7 +479,7 @@ impl WorldRenderer {
             _font_tex: font_tex,
             font_bg,
             cached_viewport_bg: None,
-            gpu_chunks: BTreeMap::new(),
+            glyphs: None,
             frames: Vec::new(),
         })
     }
@@ -523,6 +498,7 @@ impl WorldRenderer {
         self.depth_view = dv;
         self.tonemap_bg = tb;
         self.hdr_size = (w, h);
+        self.fog_pass.forget_depth();
     }
 
     fn ensure_tonemap_pipeline(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
@@ -573,141 +549,72 @@ impl WorldRenderer {
             bind_group_layouts: &[Some(&self.ui_params_bgl), Some(&self.ui_tex_bgl)],
             immediate_size: 0,
         });
-        let pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("ui_pipe"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_ui"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: 32,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &[
-                        wgpu::VertexAttribute {
-                            format: wgpu::VertexFormat::Float32x2,
-                            offset: 0,
-                            shader_location: 0,
-                        },
-                        wgpu::VertexAttribute {
-                            format: wgpu::VertexFormat::Float32x2,
-                            offset: 8,
-                            shader_location: 1,
-                        },
-                        wgpu::VertexAttribute {
-                            format: wgpu::VertexFormat::Float32x4,
-                            offset: 16,
-                            shader_location: 2,
-                        },
-                    ],
-                })],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_ui"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        self.ui_pipes.insert(format, pipe);
+        let pipe = |entry_point: &str| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("ui_pipe"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_ui"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: 32,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &[
+                            wgpu::VertexAttribute {
+                                format: wgpu::VertexFormat::Float32x2,
+                                offset: 0,
+                                shader_location: 0,
+                            },
+                            wgpu::VertexAttribute {
+                                format: wgpu::VertexFormat::Float32x2,
+                                offset: 8,
+                                shader_location: 1,
+                            },
+                            wgpu::VertexAttribute {
+                                format: wgpu::VertexFormat::Float32x4,
+                                offset: 16,
+                                shader_location: 2,
+                            },
+                        ],
+                    })],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry_point),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+
+        let pipes = [pipe("fs_ui"), pipe("fs_glyph")];
+        self.ui_pipes.insert(format, pipes);
     }
 
     /// Forgets the terrain drawn so far. Has to be called when another `VoxelWorld` takes its
     /// place, because the chunks of both may have the same epochs.
     pub fn forget_voxels(&mut self) {
-        self.gpu_chunks.clear();
+        self.chunk_pass.clear();
     }
 
-    fn sync_voxel_chunks(&mut self, gpu: &GpuContext, voxels: &VoxelWorld, cam_origin: DVec3) {
-        let positions: Vec<ChunkPos> = voxels.chunk_positions().collect();
-        for pos in positions {
-            let Some(chunk) = voxels.chunk(pos) else {
-                continue;
-            };
-            let needs_remesh = match self.gpu_chunks.get(&pos) {
-                Some(gc) => gc.epoch != chunk.epoch,
-                None => true,
-            };
-            if needs_remesh {
-                let Some(mesh) = mesh_chunk(voxels, pos) else {
-                    continue;
-                };
-                if mesh.is_empty() {
-                    self.gpu_chunks.remove(&pos);
-                    continue;
-                }
-                let mut vb = ByteBuf::with_capacity(mesh.vertices.len() * 60);
-                for v in &mesh.vertices {
-                    vb.push_f32_array(v.pos);
-                    vb.push_f32_array(v.normal);
-                    vb.push_f32_array(v.color);
-                    vb.push_f32_array(v.pbr_ao);
-                    vb.push_f32_array(v.emissive);
-                }
-                let mut ib = ByteBuf::with_capacity(mesh.indices.len() * 4);
-                for &idx in &mesh.indices {
-                    ib.push_u32(idx);
-                }
-                let vertex_buffer =
-                    gpu.device
-                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("voxel_vb"),
-                            contents: vb.as_bytes(),
-                            usage: wgpu::BufferUsages::VERTEX,
-                        });
-                let index_buffer =
-                    gpu.device
-                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("voxel_ib"),
-                            contents: ib.as_bytes(),
-                            usage: wgpu::BufferUsages::INDEX,
-                        });
-                let origin_buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("voxel_origin"),
-                    size: 16,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
-                let origin_bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("voxel_origin_bg"),
-                    layout: &self.uniform_bgl,
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: origin_buffer.as_entire_binding(),
-                    }],
-                });
-                self.gpu_chunks.insert(
-                    pos,
-                    GpuChunk {
-                        epoch: mesh.epoch,
-                        vertex_buffer,
-                        index_buffer,
-                        index_count: mesh.indices.len() as u32,
-                        quad_count: mesh.quad_count() as u32,
-                        origin_buffer,
-                        origin_bind_group,
-                    },
-                );
-            }
-        }
+    /// Uploads a chunk of a world that is about to take the place of the one that is drawn.
+    pub fn upload_ahead(&mut self, gpu: &GpuContext, level: u8, mesh: &ChunkMesh) {
+        self.chunk_pass.upload_ahead(gpu, level, mesh);
+    }
 
-        // Update camera-relative chunk origin uniforms (f64 subtraction before f32!).
-        for (&pos, gc) in &self.gpu_chunks {
-            let world_orig = pos.origin_world().as_dvec3();
-            let rel = (world_orig - cam_origin).as_vec3();
-            let mut buf = ByteBuf::with_capacity(16);
-            buf.push_vec4(rel.extend(0.0));
-            gpu.queue.write_buffer(&gc.origin_buffer, 0, buf.as_bytes());
-        }
+    /// That world will not come, or another one instead of it.
+    pub fn forget_ahead(&mut self) {
+        self.chunk_pass.forget_ahead();
     }
 
     /// Every zone of a level has an outline, so they are built again only when something changes.
@@ -730,8 +637,9 @@ impl WorldRenderer {
         }
     }
 
-    /// Runs the unified 3-pass Forward+ PBR RenderGraph:
-    /// `ShadowPass (3D + Voxels) -> SkyAndOpaquePbrPass (3D + Voxels) -> TonemapPass`.
+    /// Runs the unified Forward+ PBR RenderGraph:
+    /// `ShadowPass (3D + Voxels) -> SkyAndOpaquePbrPass (3D + Voxels, decals) -> FogPass (if there
+    /// is some) -> TonemapPass -> SpritePass`.
     #[allow(clippy::too_many_arguments)]
     pub fn render_scene(
         &mut self,
@@ -757,51 +665,60 @@ impl WorldRenderer {
         let fwd = cam.rotation.rotate_vec3(Vec3::NEG_Z);
         let up = cam.rotation.rotate_vec3(Vec3::Y);
         let view = Mat4::look_at_rh(Vec3::ZERO, fwd, up);
-        let proj = Mat4::perspective_rh_z01(
-            cam.fov_deg.to_radians(),
-            w as f32 / h as f32,
-            cam.near,
-            cam.far,
-        );
+        let (aspect, near, far) = (w as f32 / h as f32, cam.near, cam.far);
+        let proj = if cam.ortho_height > 0.0 {
+            let y = cam.ortho_height * 0.5;
+            Mat4::orthographic_rh_z01(-y * aspect, y * aspect, -y, y, near, far)
+        } else {
+            Mat4::perspective_rh_z01(cam.fov_deg.to_radians(), aspect, near, far)
+        };
         let view_proj = proj * view;
         let inv_view_proj = view_proj.inverse();
 
         // Pick directional sun light.
-        let sun = world
-            .iter::<DirectionalLight>()
-            .find(|(e, _)| !world.has::<Inactive>(*e))
-            .map(|(_, &l)| l)
-            .unwrap_or_default();
+        let mut suns = world.iter::<DirectionalLight>();
+        let authored = suns.find(|(e, _)| !world.has::<Inactive>(*e));
+        let sun = authored.map(|(_, &l)| l).unwrap_or_default();
         let sun_dir = sun.direction.normalize_or_zero();
+        let ahead = voxels.window().map(|_| fwd);
+        let light_view_proj = sun_view(&sun, sun_dir, cam.position, ahead);
 
-        // Center directional shadow frustum on scene origin relative to camera.
-        let shadow_center_rel = (DVec3::new(0.0, 5.0, -2.0) - cam.position).as_vec3();
-        let light_eye = shadow_center_rel + sun_dir * 55.0;
-        let light_view = Mat4::look_at_rh(light_eye, shadow_center_rel, Vec3::Y);
-        let light_proj = Mat4::orthographic_rh_z01(-34.0, 34.0, -34.0, 34.0, 1.0, 120.0);
-        let light_view_proj = light_proj * light_view;
+        let mut air = world.iter::<Atmosphere>();
+        let air = air.find(|(e, _)| !world.has::<Inactive>(*e));
+        let air = air.map(|(_, &a)| a).unwrap_or_default();
 
         let mut frame_buf = ByteBuf::with_capacity(320);
         frame_buf.push_mat4(view_proj);
         frame_buf.push_mat4(inv_view_proj);
         frame_buf.push_mat4(light_view_proj);
-        frame_buf.push_vec4(sun_dir.extend(0.0));
+        frame_buf.push_vec4(sun_dir.extend(0.04 / 68.0 * sun.shadow_size));
         frame_buf.push_vec4(Vec4::new(
             sun.color.r,
             sun.color.g,
             sun.color.b,
             sun.intensity,
         ));
-        frame_buf.push_color(Color::rgb(0.05, 0.16, 0.52)); // sky zenith (linear)
-        frame_buf.push_color(Color::rgb(0.28, 0.48, 0.78)); // sky horizon (linear)
-        frame_buf.push_color(Color::rgb(0.09, 0.12, 0.08)); // ground bounce (linear)
-        frame_buf.push_color(Color::rgb(0.28, 0.46, 0.72)); // fog color (linear)
-        frame_buf.push_vec4(Vec4::new(0.0042, 1.0, w as f32, h as f32));
+        let is_flat = cam.ortho_height > 0.0;
+        let ground = Color {
+            a: if is_flat { 1.0 } else { 0.0 },
+            ..air.ground
+        };
+        for color in [air.sky_zenith, air.sky_horizon, ground, air.fog_color] {
+            frame_buf.push_color(color);
+        }
+        // Without a light in the scene fog only takes light away.
+        let scatters = if authored.is_some() { 1.0 } else { 0.0 };
+        frame_buf.push_vec4(Vec4::new(air.fog_density, scatters, w as f32, h as f32));
         gpu.queue
             .write_buffer(&self.frame_buffer, 0, frame_buf.as_bytes());
 
+        let frustum = Frustum::new(&view_proj);
+        let lights = Lights::gather(world, &cam, &frustum);
+        gpu.queue
+            .write_buffer(&self.light_buffer, 0, lights.bytes().as_bytes());
+
         // Sync voxel chunks incrementally by epoch.
-        self.sync_voxel_chunks(gpu, voxels, cam.position);
+        self.chunk_pass.sync(gpu, voxels);
 
         // Crisp frames for tools are drawn through the exact same PBR pipeline.
         self.sync_frames(gpu, outlines);
@@ -810,8 +727,32 @@ impl WorldRenderer {
             let place = Mat4::from_translation((center - cam.position).as_vec3());
             (mesh, place, color)
         });
-        let pass = &mut self.mesh_pass;
-        let draws = pass.prepare(gpu, meshes, world, cam.position, frames);
+        let from = View {
+            position: cam.position,
+            forward: fwd,
+            near: cam.near,
+            pixels: match is_flat {
+                true => h as f32 / cam.ortho_height,
+                false => h as f32 * 0.5 / (cam.fov_deg.to_radians() * 0.5).tan(),
+            },
+            is_flat,
+            camera: frustum,
+            sun: sun.cast_shadows.then(|| Frustum::new(&light_view_proj)),
+            lights: &lights,
+            options: self.options,
+        };
+        let draws = self.mesh_pass.prepare(gpu, meshes, world, &from, frames);
+        let templates = self.options.templates;
+        let pass = &mut self.decal_pass;
+        let decals = pass.prepare(gpu, meshes, world, &cam, &frustum, templates);
+        let size = [w, h];
+        let pass = &mut self.fog_pass;
+        let fogs = pass.prepare(gpu, world, &cam, &view_proj, size, &self.depth_view);
+
+        let chunks = self.chunk_pass.collect(gpu, &from);
+
+        let sprites = &mut self.sprite_pass;
+        let sprite_draws = sprites.prepare(gpu, meshes, world, cam.position, &frustum);
 
         let mut encoder = gpu
             .device
@@ -838,18 +779,11 @@ impl WorldRenderer {
             if sun.cast_shadows {
                 sp.set_bind_group(0, &self.shadow_frame_bg, &[]);
                 self.mesh_pass.draw_shadows(&mut sp, &draws);
-                sp.set_pipeline(&self.shadow_voxel_pipe);
-                for gc in self.gpu_chunks.values() {
-                    sp.set_bind_group(1, &gc.origin_bind_group, &[]);
-                    sp.set_vertex_buffer(0, gc.vertex_buffer.slice(..));
-                    sp.set_index_buffer(gc.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                    sp.draw_indexed(0..gc.index_count, 0, 0..1);
-                }
+                self.chunk_pass.draw_shadows(&mut sp, &chunks);
             }
         }
 
         // Pass 2: Sky + Opaque PBR (3D meshes + Voxel chunks share ONE HDR lighting pass!).
-        let mut voxel_quads = 0u32;
         {
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("pbr_pass"),
@@ -879,14 +813,27 @@ impl WorldRenderer {
 
             self.mesh_pass.draw(&mut rp, &draws);
 
-            rp.set_pipeline(&self.voxel_pbr_pipe);
-            for gc in self.gpu_chunks.values() {
-                rp.set_bind_group(1, &gc.origin_bind_group, &[]);
-                rp.set_vertex_buffer(0, gc.vertex_buffer.slice(..));
-                rp.set_index_buffer(gc.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                rp.draw_indexed(0..gc.index_count, 0, 0..1);
-                voxel_quads += gc.quad_count;
-            }
+            self.chunk_pass.draw(&mut rp, &chunks);
+            self.decal_pass.draw(&mut rp, &decals);
+        }
+
+        // Fog reads the depth of everything before it.
+        if !fogs.is_empty() {
+            let mut fp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("fog_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.hdr_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            fp.set_bind_group(0, &self.frame_bg, &[]);
+            self.fog_pass.draw(&mut fp, &fogs);
         }
 
         // Pass 3: Tonemap HDR -> target_view.
@@ -910,15 +857,95 @@ impl WorldRenderer {
             tp.draw(0..3, 0..1);
         }
 
+        // Pass 4: Sprites in their own colours, behind what is solid.
+        let (frame, depth) = (&self.frame_bg, &self.depth_view);
+        self.sprite_pass
+            .draw(gpu, &mut encoder, frame, target_view, depth, target_format);
+
         gpu.queue.submit(Some(encoder.finish()));
 
+        let (mesh_draws, triangles) = draws.count();
         FrameStats {
             cpu_render_ms: started.elapsed().as_secs_f32() * 1000.0,
-            mesh_draws: draws.count(),
-            voxel_chunks: self.gpu_chunks.len() as u32,
-            voxel_quads,
+            mesh_draws,
+            triangles,
+            culled: draws.culled,
+            lights: lights.len() as u32,
+            lights_dropped: lights.dropped,
+            decals: decals.count,
+            sprite_draws,
+            voxel_chunks: self.chunk_pass.count(),
+            voxel_draws: chunks.count(),
+            voxel_quads: chunks.quads(),
+            voxel_meshed: self.chunk_pass.meshed,
             ui_batches: 0,
         }
+    }
+
+    fn ui_texture(&self, gpu: &GpuContext, view: &wgpu::TextureView) -> wgpu::BindGroup {
+        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ui_texture_bg"),
+            layout: &self.ui_tex_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.ui_sampler),
+                },
+            ],
+        })
+    }
+
+    /// Uploads what is new in the glyph atlas. Has to come before `render_ui` with a list that
+    /// was drawn with it.
+    pub fn upload_glyphs(&mut self, gpu: &GpuContext, atlas: &mut GlyphAtlas) {
+        let side = atlas.size();
+        if self.glyphs.as_ref().is_none_or(|(t, _)| t.width() != side) {
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("glyph_atlas"),
+                size: wgpu::Extent3d {
+                    width: side,
+                    height: side,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let bg = self.ui_texture(gpu, &view);
+            self.glyphs = Some((texture, bg));
+            atlas.mark_all();
+        }
+        let (Some((texture, _)), Some([x, y, right, bottom])) = (&self.glyphs, atlas.take_dirty())
+        else {
+            return;
+        };
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            atlas.pixels(),
+            wgpu::TexelCopyBufferLayout {
+                offset: u64::from(y * side + x),
+                bytes_per_row: Some(side),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: right - x,
+                height: bottom - y,
+                depth_or_array_layers: 1,
+            },
+        );
     }
 
     /// Renders a `UiDrawList` (HUD or full Editor shell) using the persistent font atlas.
@@ -953,20 +980,7 @@ impl WorldRenderer {
                 .as_ref()
                 .is_none_or(|(k, _)| *k != key);
             if needs_bg {
-                let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("ui_viewport_bg"),
-                    layout: &self.ui_tex_bgl,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(&self.ui_sampler),
-                        },
-                    ],
-                });
+                let bg = self.ui_texture(gpu, view);
                 self.cached_viewport_bg = Some((key, bg));
             }
         }
@@ -1015,7 +1029,7 @@ impl WorldRenderer {
                 label: Some("v2_ui_encoder"),
             });
         {
-            let pipe = self.ui_pipes.get(&target_format).unwrap();
+            let pipes = self.ui_pipes.get(&target_format).unwrap();
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("ui_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1032,11 +1046,12 @@ impl WorldRenderer {
                 })],
                 ..Default::default()
             });
-            pass.set_pipeline(pipe);
+            pass.set_pipeline(&pipes[0]);
             pass.set_bind_group(0, &self.ui_params_bg, &[]);
             if let (Some(vb), Some(ib)) = (&vb_gpu, &ib_gpu) {
                 pass.set_vertex_buffer(0, vb.slice(..));
                 pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                let mut is_glyphs = false;
                 for batch in &draw_list.batches {
                     let x = batch.clip_rect[0].min(w);
                     let y = batch.clip_rect[1].min(h);
@@ -1048,12 +1063,20 @@ impl WorldRenderer {
                     let bg = match batch.texture {
                         UiTexture::White => &self.white_bg,
                         UiTexture::FontAtlas => &self.font_bg,
+                        UiTexture::Glyphs => match &self.glyphs {
+                            Some((_, bg)) => bg,
+                            None => continue,
+                        },
                         UiTexture::Viewport => self
                             .cached_viewport_bg
                             .as_ref()
                             .map(|(_, bg)| bg)
                             .unwrap_or(&self.white_bg),
                     };
+                    if is_glyphs != (batch.texture == UiTexture::Glyphs) {
+                        is_glyphs = !is_glyphs;
+                        pass.set_pipeline(&pipes[is_glyphs as usize]);
+                    }
                     pass.set_scissor_rect(x, y, cw, ch);
                     pass.set_bind_group(1, bg, &[]);
                     pass.draw_indexed(
@@ -1139,7 +1162,36 @@ pub fn read_texture_rgba(
     Ok(rgba)
 }
 
-fn find_active_camera(world: &World) -> RenderCamera {
+/// Projection of the shadow map, relative to the camera. It goes along with the camera when the
+/// light says so, and where terrain is loaded around the viewer.
+fn sun_view(sun: &DirectionalLight, sun_dir: Vec3, camera: DVec3, ahead: Option<Vec3>) -> Mat4 {
+    let up = match sun_dir.y.abs() < 0.999 {
+        true => Vec3::Y,
+        false => Vec3::Z,
+    };
+    let size = sun.shadow_size;
+    let mut center = sun.shadow_center;
+    if sun.shadow_follow || ahead.is_some() {
+        // In steps of whole points of the map, or the edges of shadows would crawl.
+        let step = (size / SHADOW_SIZE as f32) as f64;
+        let side = (-sun_dir).cross(up).normalize_or_zero();
+        center = camera + (ahead.unwrap_or_default() * (size * 0.3)).as_dvec3();
+        let wanted = center;
+        for axis in [side, side.cross(-sun_dir)].map(Vec3::as_dvec3) {
+            let along = wanted.x * axis.x + wanted.y * axis.y + wanted.z * axis.z;
+            center += axis * ((along / step).floor() * step - along);
+        }
+    }
+    let center = (center - camera).as_vec3();
+    // Deeper than wide, for the shadows of what is high above.
+    let unit = size / 68.0;
+    let view = Mat4::look_at_rh(center + sun_dir * (55.0 * unit), center, up);
+    let half = size * 0.5;
+    Mat4::orthographic_rh_z01(-half, half, -half, half, unit, 120.0 * unit) * view
+}
+
+/// The camera that a game is seen through.
+pub fn find_active_camera(world: &World) -> RenderCamera {
     for (entity, cam) in world.iter::<v2_ecs::Camera3D>() {
         if cam.active
             && !world.has::<Inactive>(entity)
@@ -1149,6 +1201,7 @@ fn find_active_camera(world: &World) -> RenderCamera {
                 position: tr.position,
                 rotation: tr.rotation,
                 fov_deg: cam.fov_deg,
+                ortho_height: cam.ortho_height,
                 near: cam.near,
                 far: cam.far,
             };
@@ -1207,7 +1260,7 @@ fn create_hdr_targets(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: DEPTH_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
     let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -1233,6 +1286,7 @@ pub(crate) fn make_shadow_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
+    vertex: &str,
     fragment: Option<&str>,
     cull_mode: Option<wgpu::Face>,
     buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
@@ -1242,7 +1296,7 @@ pub(crate) fn make_shadow_pipeline(
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: Some("vs_main"),
+            entry_point: Some(vertex),
             compilation_options: Default::default(),
             buffers,
         },
@@ -1277,6 +1331,7 @@ pub(crate) fn make_pbr_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
+    vertex: &str,
     fragment: &str,
     cull_mode: Option<wgpu::Face>,
     buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
@@ -1286,7 +1341,7 @@ pub(crate) fn make_pbr_pipeline(
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: Some("vs_main"),
+            entry_point: Some(vertex),
             compilation_options: Default::default(),
             buffers,
         },
@@ -1358,4 +1413,64 @@ fn upload_rgba_texture(
         },
     );
     tex
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where the shadow map shows a place of the world, in points of the map, and how deep.
+    fn on_map(sun: &DirectionalLight, camera: DVec3, place: DVec3) -> [f64; 3] {
+        let view = sun_view(sun, sun.direction.normalize_or_zero(), camera, None);
+        let p = view.transform_point((place - camera).as_vec3());
+        let points = SHADOW_SIZE as f64 / 2.0;
+        [p.x as f64 * points, p.y as f64 * points, p.z as f64]
+    }
+
+    #[test]
+    fn a_following_shadow_map_moves_by_whole_points() {
+        for direction in [
+            Vec3::new(0.62, 0.68, 0.39),
+            Vec3::Y,
+            Vec3::new(1.0, 0.1, 0.0),
+        ] {
+            let sun = DirectionalLight {
+                direction: direction.normalize(),
+                shadow_follow: true,
+                ..DirectionalLight::default()
+            };
+            let place = DVec3::new(30_000.3, 2.7, -500.1);
+            let first = on_map(&sun, place, place);
+            for i in 0..50 {
+                let way = DVec3::new(0.013, 0.002, 0.017) * i as f64;
+                let now = on_map(&sun, place + way, place);
+                for axis in 0..2 {
+                    let moved = now[axis] - first[axis];
+                    let off = (moved - moved.round()).abs();
+                    assert!(off < 0.02, "{off} points at step {i} of {direction:?}");
+                    assert!(now[axis].abs() < 60.0, "not around the camera");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_shadow_map_reaches_as_far_as_it_says() {
+        let sun = |shadow_size| DirectionalLight {
+            direction: Vec3::X,
+            shadow_size,
+            shadow_center: DVec3::new(7.0, 8.0, 9.0),
+            ..DirectionalLight::default()
+        };
+        for size in [10.0, 68.0, 500.0f32] {
+            let at = |x: f32, y: f32| {
+                let place = DVec3::new(7.0 + x as f64, 8.0 + y as f64, 9.0);
+                on_map(&sun(size), DVec3::ZERO, place)
+            };
+            let edge = at(0.0, size * 0.499);
+            assert!((edge[1].abs() - 0.998 * SHADOW_SIZE as f64 / 2.0).abs() < 0.5);
+            let deep = [at(size * 0.75, 0.0)[2], at(size * -0.9, 0.0)[2]];
+            assert!(deep[0] > 0.0 && deep[1] < 1.0, "{deep:?}");
+        }
+    }
 }

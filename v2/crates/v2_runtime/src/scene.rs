@@ -1,10 +1,11 @@
+use crate::Terrain;
 use crate::prefab::{LINKED_VERSION, Library, Linked, ReadText};
 use std::collections::BTreeMap;
 use v2_ecs::{
-    JsonValue, TypeRegistry, World, WorldSnapshot, capture_scene_snapshot, parse_json,
+    JsonValue, Reflect, TypeRegistry, World, WorldSnapshot, capture_scene_snapshot, parse_json,
     snapshot_from_value, snapshot_to_value, to_json_pretty,
 };
-use v2_world::{BlockId, BlockRegistry, Chunk, ChunkPos, VoxelWorld};
+use v2_world::{BlockId, BlockRegistry, CHUNK_SIZE, Chunk, ChunkPos, VoxelWorld};
 
 const SCENE_VERSION: u32 = 2;
 
@@ -30,7 +31,7 @@ impl SceneDocument {
         };
         if let Some(voxels) = &self.voxels {
             root.insert("version".into(), JsonValue::Number(SCENE_VERSION as f64));
-            root.insert("voxels".into(), voxels_to_value(voxels)?);
+            root.insert("voxels".into(), self.voxels_to_value(voxels)?);
         }
         Ok(to_json_pretty(&JsonValue::Object(root)))
     }
@@ -78,6 +79,14 @@ impl SceneDocument {
         self.save_linked(linked)
     }
 
+    fn voxels_to_value(&self, voxels: &VoxelWorld) -> Result<JsonValue, String> {
+        // A Terrain that is switched off loads nothing, but it can be switched on again.
+        let id = Terrain::type_info().id;
+        let mut entities = self.entities.entities.iter();
+        let has_terrain = entities.any(|e| e.components.contains_key(id));
+        voxels_to_value(voxels, has_terrain || voxels.window().is_some())
+    }
+
     /// The same with links that are known already.
     pub fn save_linked(&self, linked: Linked) -> Result<String, String> {
         let voxels = self.voxels.as_ref().ok_or("a scene needs voxels")?;
@@ -92,22 +101,24 @@ impl SceneDocument {
             .to_json();
         }
         let mut root = linked.to_value();
-        root.insert("voxels".into(), voxels_to_value(voxels)?);
+        root.insert("voxels".into(), self.voxels_to_value(voxels)?);
         Ok(to_json_pretty(&JsonValue::Object(root)))
     }
 }
 
 /// Chunks are stored as `<palette index>*<count>` runs; the palette holds block names so
-/// renumbering block ids does not break saved scenes.
-fn voxels_to_value(voxels: &VoxelWorld) -> Result<JsonValue, String> {
+/// renumbering block ids does not break saved scenes. Of generated terrain only edited chunks are
+/// there, and what is missing is not air.
+fn voxels_to_value(voxels: &VoxelWorld, is_generated: bool) -> Result<JsonValue, String> {
     let mut palette: Vec<BlockId> = Vec::new();
     let mut chunks = Vec::new();
-    for pos in voxels.chunk_positions() {
-        let Some(chunk) = voxels.chunk(pos).filter(|c| !c.is_empty()) else {
+    // Terrain makes everything else again, but not a place that was cleared.
+    for (pos, blocks) in voxels.edited_chunks() {
+        if !is_generated && blocks.iter().all(|run| run.0 == BlockId::AIR) {
             continue;
-        };
+        }
         let mut runs = Vec::new();
-        for (id, count) in chunk.runs() {
+        for (id, count) in blocks {
             if !voxels.blocks.contains(id) {
                 return Err(format!("chunk {pos:?} contains unknown block id {}", id.0));
             }
@@ -129,10 +140,14 @@ fn voxels_to_value(voxels: &VoxelWorld) -> Result<JsonValue, String> {
         .iter()
         .map(|&id| JsonValue::String(voxels.blocks.get(id).name.into()))
         .collect();
-    Ok(JsonValue::Object(BTreeMap::from([
+    let mut value = BTreeMap::from([
         ("palette".into(), JsonValue::Array(names)),
         ("chunks".into(), JsonValue::Array(chunks)),
-    ])))
+    ]);
+    if is_generated {
+        value.insert("generated".into(), JsonValue::Bool(true));
+    }
+    Ok(JsonValue::Object(value))
 }
 
 fn voxels_from_value(value: &JsonValue) -> Result<VoxelWorld, String> {
@@ -169,6 +184,11 @@ fn voxels_from_value(value: &JsonValue) -> Result<VoxelWorld, String> {
         let [x, y, z] = coords[..] else {
             return Err(bad_pos());
         };
+        // Its blocks and those around them need coordinates of their own.
+        let far = i32::MAX / CHUNK_SIZE as i32 - 1;
+        if [x, y, z].into_iter().any(|c| !(-far..=far).contains(&c)) {
+            return Err(bad_pos());
+        }
 
         let runs = text("blocks")?
             .split_whitespace()
@@ -185,7 +205,11 @@ fn voxels_from_value(value: &JsonValue) -> Result<VoxelWorld, String> {
             return Err(format!("duplicate voxel chunk {pos_text}"));
         }
     }
-    Ok(VoxelWorld::from_chunks(chunks))
+    match value.get("generated") {
+        None | Some(JsonValue::Bool(false)) => Ok(VoxelWorld::from_chunks(chunks)),
+        Some(JsonValue::Bool(true)) => Ok(VoxelWorld::unmade(chunks)),
+        Some(_) => Err("`generated` must be true or false".into()),
+    }
 }
 
 #[cfg(test)]

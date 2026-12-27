@@ -18,6 +18,7 @@ const WEIGHTLESS: RigidBody = RigidBody {
     restitution: 0.0,
     linear_damping: 0.0,
     angular_damping: 0.0,
+    flat: false,
     grounded: false,
     sleeping: false,
     still_time: 0.0,

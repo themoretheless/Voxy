@@ -1,6 +1,6 @@
 //! What stands between the listener and the sounds around it.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use v2_audio::{AudioSource, active_listener, occlusion};
 use v2_ecs::{Entity, Inactive, TransformComponent, World};
 use v2_math::DVec3;
@@ -10,12 +10,14 @@ use v2_world::{VoxelWorld, blocks_between};
 /// Sources that are looked for in one step.
 const CHECKS: usize = 16;
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Hearing {
     step: u64,
     /// The last step in which a source was looked for.
-    checked: HashMap<Entity, u64>,
+    checked: BTreeMap<Entity, u64>,
 }
+
+v2_ecs::pack!(Hearing { step, checked });
 
 impl Hearing {
     /// Those that have waited longest are next, of equals the nearest.

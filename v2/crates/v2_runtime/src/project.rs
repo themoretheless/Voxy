@@ -31,6 +31,7 @@ pub fn load_game(
             let mut runtime = EngineRuntime::new(ctx)?;
             plugin.setup_world(&mut runtime.world, &mut runtime.voxels);
             runtime.start(ctx);
+            runtime.choose_language(ctx, "");
             return Ok(runtime);
         }
         GameSource::Pak(path) => path,
@@ -42,14 +43,16 @@ pub fn load_game(
         let scene = SceneDocument::from_json(&scene)?;
         let voxels = scene.voxels.clone();
         let voxels = voxels.ok_or("scene has no voxels; pack the project again")?;
+        ctx.game.version = format!("{:08x}", reader.fingerprint());
         ctx.set_asset_source(Box::new(PakSource::with_prefix(
             reader,
             format!("{ASSET_DIR}/"),
         )));
-        let runtime = EngineRuntime::from_scene(ctx, &scene.entities, voxels);
+        let mut runtime = EngineRuntime::from_scene(ctx, &scene.entities, voxels)?;
+        runtime.choose_language(ctx, "");
         // The game may come back to it.
         ctx.scenes.insert(MAIN_SCENE.into(), scene);
-        runtime
+        Ok(runtime)
     };
     load().map_err(|e: String| format!("cannot load `{}`: {e}", path.display()))
 }

@@ -3,7 +3,7 @@ use crate::narrow::{Posed, UNIT, collide};
 use crate::{BoxCollider, CapsuleCollider, CollisionMesh, MeshCollider, SphereCollider, Trigger};
 use std::f32::consts::PI;
 use std::sync::Arc;
-use v2_ecs::{Entity, Inactive, TransformComponent, World};
+use v2_ecs::{Entity, Inactive, Pack, Packer, TransformComponent, Unpacker, World};
 use v2_math::{Aabb, DVec3, Quat, Ray, Vec3};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -21,6 +21,39 @@ pub enum Shape {
         scale: Vec3,
         two_sided: bool,
     },
+}
+
+/// A mesh comes back without its triangles, which the world still has.
+impl Pack for Shape {
+    fn pack(&self, to: &mut Packer) {
+        match self {
+            Self::Box(half) => (0u8, *half).pack(to),
+            Self::Sphere(radius) => (1u8, *radius).pack(to),
+            Self::Capsule { half, radius } => (2u8, *half, *radius).pack(to),
+            Self::Mesh {
+                mesh: _,
+                scale,
+                two_sided,
+            } => (3u8, *scale, *two_sided).pack(to),
+        }
+    }
+
+    fn unpack(from: &mut Unpacker) -> Option<Self> {
+        Some(match u8::unpack(from)? {
+            0 => Self::Box(from.read()?),
+            1 => Self::Sphere(from.read()?),
+            2 => Self::Capsule {
+                half: from.read()?,
+                radius: from.read()?,
+            },
+            3 => Self::Mesh {
+                mesh: Arc::default(),
+                scale: from.read()?,
+                two_sided: from.read()?,
+            },
+            _ => return None,
+        })
+    }
 }
 
 impl Shape {

@@ -2,8 +2,9 @@
 
 use crate::prefab::Library;
 use crate::{EngineContext, EngineRuntime, GamePlugin, SceneDocument};
-use v2_ecs::{World, restore_snapshot};
+use v2_ecs::{Entity, Pack, Packer, Unpacker, World, restore_snapshot};
 use v2_physics::Physics;
+use v2_ui::game::Locale;
 use v2_world::VoxelWorld;
 
 /// Name of the scene that a game starts with. The others are files in the asset folder.
@@ -19,6 +20,59 @@ pub struct LoadScene {
     pub scene: String,
     /// The object exists only for this request.
     pub carrier: bool,
+}
+
+/// Something that the game asks of the runtime for the end of the step.
+pub(crate) trait Request: Clone + Send + Sync + 'static {
+    fn new(name: String, carrier: bool) -> Self;
+    /// What it asks for and whether its object exists only for it.
+    fn parts(&self) -> (&str, bool);
+}
+
+macro_rules! request {
+    ($type:ident, $name:ident) => {
+        impl crate::scenes::Request for $type {
+            fn new($name: String, carrier: bool) -> Self {
+                Self { $name, carrier }
+            }
+
+            fn parts(&self) -> (&str, bool) {
+                (&self.$name, self.carrier)
+            }
+        }
+    };
+}
+pub(crate) use request;
+
+request!(LoadScene, scene);
+
+/// Requests are no components of a scene, so a save has to have them besides.
+pub(crate) fn pack_requests<T: Request>(world: &World, to: &mut Packer) {
+    let parts = |(e, r): (Entity, &T)| (e, r.parts().0.to_string(), r.parts().1);
+    world.iter().map(parts).collect::<Vec<_>>().pack(to);
+}
+
+pub(crate) fn unpack_requests<T: Request>(world: &mut World, from: &mut Unpacker) -> Option<()> {
+    let requests: Vec<(Entity, String, bool)> = from.read()?;
+    for (entity, name, carrier) in requests {
+        if !world.is_alive(entity) {
+            return None;
+        }
+        world.insert(entity, T::new(name, carrier));
+    }
+    Some(())
+}
+
+/// Takes all requests of one kind out of the world.
+pub(crate) fn take_requests<T: Request>(world: &mut World) -> Vec<T> {
+    let requests: Vec<_> = world.iter::<T>().map(|(e, r)| (e, r.clone())).collect();
+    for (entity, request) in &requests {
+        world.remove::<T>(*entity);
+        if request.parts().1 {
+            world.despawn(*entity);
+        }
+    }
+    requests.into_iter().map(|r| r.1).collect()
 }
 
 /// Lets the game go on in another scene of the project, or in `MAIN_SCENE`, after this step. The
@@ -71,20 +125,15 @@ impl EngineRuntime {
     /// Does what the last `LoadScene` of the step asks for. When the scene cannot be loaded, the
     /// game goes on in the old one.
     pub(crate) fn change_scene(&mut self, ctx: &mut EngineContext, plugin: &mut dyn GamePlugin) {
-        let requests = self.world.iter::<LoadScene>();
-        let requests: Vec<_> = requests.map(|(e, r)| (e, r.clone())).collect();
-        let mut wanted = None;
-        for (entity, request) in requests {
-            self.world.remove::<LoadScene>(entity);
-            if request.carrier {
-                self.world.despawn(entity);
-            }
-            let name = request.scene.trim();
-            wanted = (!name.is_empty()).then(|| name.to_string()).or(wanted);
-        }
-        let Some(name) = wanted else { return };
+        let requests = take_requests::<LoadScene>(&mut self.world);
+        let mut names = requests.iter().map(|r| r.scene.trim());
+        let Some(name) = names.rfind(|name| !name.is_empty()) else {
+            return;
+        };
+        let name = name.to_string();
         match build(ctx, plugin, &name) {
             Ok((world, voxels)) => {
+                let before = Locale::of(&self.world).map(|l| l.language.clone());
                 (self.world, self.voxels) = (world, voxels);
                 self.physics = Physics::default();
                 self.renderer.forget_voxels();
@@ -95,6 +144,7 @@ impl EngineRuntime {
                 self.scene = name;
                 self.transitions += 1;
                 self.start(ctx);
+                self.choose_language(ctx, &before.unwrap_or_default());
             }
             Err(e) => self.report(format!("scene `{name}`: {e}")),
         }

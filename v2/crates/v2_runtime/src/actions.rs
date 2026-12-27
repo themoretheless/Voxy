@@ -5,7 +5,7 @@ use crate::rebind::Overrides;
 use crate::{InputKey, MouseBtn};
 use std::collections::HashMap;
 use std::sync::OnceLock;
-use v2_ecs::{Entity, Name, Reflect, World};
+use v2_ecs::{Entity, Name, Pack, Packer, Reflect, Unpacker, World};
 
 #[derive(Reflect, Clone, Debug, PartialEq)]
 #[reflect(
@@ -13,7 +13,7 @@ use v2_ecs::{Entity, Name, Reflect, World};
     category = "Input",
     persist,
     validate = Self::validate,
-    doc = "Action that the game reads by name. Without any in the scene the standard set works: move_x, move_z, jump, look_x, look_y and ui_*"
+    doc = "Action that the game reads by name. Without any in the scene the standard set works: move_x, move_z, jump, look_x and look_y. ui_up, ui_down, ui_left, ui_right, ui_activate and ui_toggle_nav work in any case"
 )]
 pub struct InputAction {
     pub name: String,
@@ -102,7 +102,7 @@ const PAD: usize = PadControl::ALL.len();
 const CONTROLS: usize = KEYS + BUTTONS.len() + MAX_PADS * PAD;
 
 impl Control {
-    fn slot(self) -> usize {
+    pub(crate) fn slot(self) -> usize {
         match self {
             Self::Key(key) => key as usize,
             Self::Mouse(button) => KEYS + button as usize,
@@ -110,11 +110,25 @@ impl Control {
         }
     }
 
+    pub(crate) fn all() -> impl Iterator<Item = Self> {
+        let keys = InputKey::ALL.iter().map(|&key| Self::Key(key));
+        let buttons = BUTTONS.iter().map(|b| Self::Mouse(b.0));
+        let pads = (0..MAX_PADS as u8)
+            .flat_map(|pad| PadControl::ALL.iter().map(move |&c| Self::Pad(pad, c)));
+        keys.chain(buttons).chain(pads)
+    }
+
     /// The other one of two keys that also have a name in common, and that name.
-    fn pair(self) -> Option<(Self, Self)> {
+    pub(crate) fn pair(self) -> Option<(Self, Self)> {
         let Self::Key(key) = self else { return None };
         key.pair()
             .map(|(twin, both)| (Self::Key(twin), Self::Key(both)))
+    }
+
+    /// Whether it is the common name of two keys.
+    pub(crate) fn is_both(self) -> bool {
+        let both = [InputKey::Shift, InputKey::Ctrl, InputKey::Alt];
+        both.map(Self::Key).contains(&self)
     }
 
     /// Whether one press can be both: `Shift` is either of the two.
@@ -155,6 +169,27 @@ impl Control {
         (pad < MAX_PADS).then_some(Self::Pad(pad as u8, *control))
     }
 }
+
+/// By name, which means the same when there are more keys one day.
+impl Pack for Control {
+    fn pack(&self, to: &mut Packer) {
+        to.text(&self.name());
+    }
+
+    fn unpack(from: &mut Unpacker) -> Option<Self> {
+        Self::parse(&String::unpack(from)?)
+    }
+}
+
+v2_ecs::pack!(ActionState {
+    value,
+    held,
+    pressed,
+    released
+});
+
+/// Name of an action, its state and what a tool pushes it with.
+pub(crate) type HeldAction = (String, ActionState, Option<(f32, u32)>);
 
 /// A control and how strongly it pushes, from -1 to 1.
 pub(crate) type Binding = (Control, f32);
@@ -222,6 +257,10 @@ pub(crate) struct Action {
 }
 
 impl Action {
+    pub fn state(&self) -> ActionState {
+        self.state
+    }
+
     fn update(&mut self, values: &[f32]) {
         let pushed = self.pushed.map_or(0.0, |p| p.0);
         let controls = self.bindings.iter().map(|b| values[b.0.slot()] * b.1);
@@ -335,8 +374,44 @@ impl ActionMap {
         self.compile();
     }
 
+    /// What is held at the moment: controls that are not at rest and actions that anybody uses.
+    pub(crate) fn held(&self) -> (Vec<(Control, f32)>, Vec<HeldAction>) {
+        let values = Control::all().map(|c| (c, self.values[c.slot()]));
+        let actions = self
+            .actions
+            .iter()
+            .map(|a| (a.name.clone(), a.state, a.pushed));
+        let is_used = |a: &HeldAction| a.1 != ActionState::default() || a.2.is_some();
+        (
+            values.filter(|(_, v)| *v != 0.0).collect(),
+            actions.filter(is_used).collect(),
+        )
+    }
+
+    pub(crate) fn hold_all(&mut self, values: Vec<(Control, f32)>, actions: Vec<HeldAction>) {
+        self.values.fill(0.0);
+        for (control, value) in values {
+            self.values[control.slot()] = value;
+        }
+        for action in &mut self.actions {
+            let held = actions.iter().find(|a| a.0 == action.name);
+            (action.state, action.pushed) = held.map(|a| (a.1, a.2)).unwrap_or_default();
+        }
+    }
+
+    pub(crate) fn is_pushed(&self) -> bool {
+        self.actions.iter().any(|a| a.pushed.is_some())
+    }
+
     /// Builds the actions anew. What is held stays held, under the new keys at once.
     fn compile(&mut self) {
+        // The user interface is there in every scene, and so are its actions.
+        for action in InputAction::defaults() {
+            let is_there = self.scene.iter().any(|a| a.name == action.name);
+            if action.name.starts_with("ui_") && !is_there {
+                self.scene.push(action);
+            }
+        }
         let old = std::mem::take(&mut self.actions);
         let mut old_states: HashMap<_, _> = old
             .into_iter()
@@ -384,6 +459,32 @@ impl ActionMap {
         for &user in &self.users[slot] {
             self.actions[user].update(&self.values);
         }
+    }
+
+    /// Lets go of a control that somebody else wants, as if it had never been touched.
+    pub(crate) fn take(&mut self, control: Control) {
+        self.set(control, 0.0);
+        for &user in &self.users[control.slot()] {
+            let state = &mut self.actions[user].state;
+            state.pressed &= state.held;
+            state.released &= state.held;
+        }
+    }
+
+    /// The controls that have pressed an action since the last step.
+    pub(crate) fn pushed_now(&self, name: &str) -> Vec<Control> {
+        let action = self.get(name).filter(|a| a.state.pressed);
+        // After a short tap nobody knows which of them it was.
+        let is_tap = action.is_some_and(|a| !a.state.held);
+        let controls = action.map_or(&[][..], |a| &a.bindings).iter().map(|b| b.0);
+        let is_on = |c: &Control| is_tap || self.values[c.slot()] != 0.0;
+        controls.filter(is_on).collect()
+    }
+
+    /// Whether any binding of an action is this control.
+    pub(crate) fn uses(&self, name: &str, control: Control) -> bool {
+        let action = self.get(name);
+        action.is_some_and(|a| a.bindings.iter().any(|b| b.0.overlaps(control)))
     }
 
     pub(crate) fn state(&self, name: &str) -> ActionState {

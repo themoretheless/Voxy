@@ -190,8 +190,9 @@ pub type EmbeddedFiles = &'static [(&'static str, &'static [u8])];
 enum Loaded {
     Model(Handle<ModelData>),
     Image(Handle<ImageData>),
-    /// Whoever opened it holds it.
-    Sound,
+    /// Whoever asked for it holds it.
+    Elsewhere,
+    Text,
 }
 
 /// All files that an asset was made of, also those that would change it if they were there.
@@ -245,16 +246,39 @@ impl AssetServer {
         }
     }
 
+    /// Bytes of a file whose changes are to be noticed. Whoever asks makes something of them.
+    pub fn load_watched(&mut self, key: &str) -> Result<Vec<u8>, String> {
+        let mut files = Vec::new();
+        let bytes = self.read(key, &mut files)?;
+        self.watch(key, files);
+        Ok(bytes)
+    }
+
+    fn watch(&mut self, key: &str, files: Files) {
+        let is_held = |loaded| matches!(loaded, Loaded::Elsewhere).then_some(());
+        if self.known(key, is_held).is_none() {
+            self.watched.push((key.into(), files, Loaded::Elsewhere));
+        }
+    }
+
     /// Opens a sound to be decoded while it plays. Changes of the file are noticed as well.
     pub fn open_wav(&mut self, key: &str) -> Result<WavStream, String> {
         // Taken first, so that a file that is still being written is read again.
         let files = vec![(key.to_string(), self.source.modified(key))];
         let stream = WavStream::new(self.open(key)?)?;
-        let known = self.known(key, |loaded| matches!(loaded, Loaded::Sound).then_some(()));
-        if known.is_none() {
-            self.watched.push((key.into(), files, Loaded::Sound));
-        }
+        self.watch(key, files);
         Ok(stream)
+    }
+
+    /// Reads a text. Changes of the file are noticed as well.
+    pub fn load_text(&mut self, key: &str) -> Result<String, String> {
+        let mut files = Vec::new();
+        let bytes = self.read(key, &mut files)?;
+        let text = String::from_utf8(bytes).map_err(|_| "it is not UTF-8")?;
+        self.watched
+            .retain(|(name, _, loaded)| name != key || !matches!(loaded, Loaded::Text));
+        self.watched.push((key.into(), files, Loaded::Text));
+        Ok(text)
     }
 
     fn has(&self, key: &str) -> bool {
@@ -347,7 +371,7 @@ impl AssetServer {
             match *loaded {
                 Loaded::Model(handle) => drop(self.models.remove(handle)),
                 Loaded::Image(handle) => drop(self.images.remove(handle)),
-                Loaded::Sound => {}
+                Loaded::Elsewhere | Loaded::Text => {}
             }
             changed.push(key.clone());
             false

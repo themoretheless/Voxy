@@ -1,10 +1,13 @@
 //! Self-written immediate-mode UI with a persistent glyph atlas and
-//! automatic Reflect-driven entity Inspector.
+//! automatic Reflect-driven entity Inspector, and the user interface of games made of components.
 
 mod ctx;
 mod draw;
 mod font8x8;
+pub mod game;
 mod inspector;
+pub mod locale;
+pub mod text;
 
 pub use ctx::{Rect, UiContext, UiInput, UiTextState};
 pub use draw::{UiDrawBatch, UiDrawList, UiTexture, UiVertex};

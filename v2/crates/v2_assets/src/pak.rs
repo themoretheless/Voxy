@@ -121,6 +121,14 @@ pub struct PakReader {
 }
 
 impl PakReader {
+    /// A number that is another one when any file is.
+    pub fn fingerprint(&self) -> u32 {
+        !self.entries.iter().fold(!0, |crc, (path, entry)| {
+            let crc = crc32_add(crc32_add(crc, path.as_bytes()), &[0]);
+            crc32_add(crc, &entry.crc.to_le_bytes())
+        })
+    }
+
     pub fn from_bytes(data: Vec<u8>) -> Result<Self, String> {
         Self::from_reader(AssetReader::from_bytes(data))
     }

@@ -173,6 +173,25 @@ impl Voice {
         }
     }
 
+    /// How far the sound is: the frame and the way to the next one.
+    pub fn progress(&self) -> (usize, f64) {
+        (self.frame, self.fraction)
+    }
+
+    /// Goes on from there instead of from the start.
+    pub fn skip_to(&mut self, (frame, fraction): (usize, f64)) {
+        let frames = self.sound.format().0;
+        self.frame = frame.min(frames);
+        self.fraction = if (0.0..1.0).contains(&fraction) {
+            fraction
+        } else {
+            0.0
+        };
+        if let Some(feed) = &self.feed {
+            feed.start_at(self.frame);
+        }
+    }
+
     pub fn feed(&self) -> Option<&Arc<Feed>> {
         self.feed.as_ref()
     }

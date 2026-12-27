@@ -6,7 +6,7 @@ use crate::{
     AudioBus, AudioBuses, AudioListener, AudioSource, BLOCK, Occlusion, PlaySoundEvent, Rolloff,
     Room, bounded, synth,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use v2_assets::AudioClip;
 use v2_ecs::{Entity, Inactive, TransformComponent, World};
@@ -28,6 +28,10 @@ const BUILTIN_CLIPS: &[(&str, ClipSynth)] = &[
 pub fn is_builtin_clip(name: &str) -> bool {
     BUILTIN_CLIPS.iter().any(|(n, _)| *n == name)
 }
+
+/// Frame of a sound and the way to the next one, or `None` when it has come to its end and the
+/// source does not know yet.
+pub type Progress = Option<(usize, f64)>;
 
 /// Safe polyphonic stereo mixer with linear resampling, hearing in space, a room and bus gains.
 /// It works in blocks of `BLOCK` samples, within which everything moves smoothly.
@@ -52,6 +56,8 @@ pub struct AudioMixer {
     listener: Option<(Entity, DVec3)>,
     places: HashMap<Entity, DVec3>,
     pub(crate) feeds: Arc<Feeds>,
+    /// How far the sounds of sources are that go on with the next sync.
+    resumed: BTreeMap<Entity, Progress>,
     /// Whether somebody else fills the feeds.
     pub(crate) is_live: bool,
 }
@@ -84,6 +90,7 @@ impl AudioMixer {
             listener: None,
             places: HashMap::new(),
             feeds: Arc::default(),
+            resumed: BTreeMap::new(),
             is_live: false,
         }
     }
@@ -127,6 +134,20 @@ impl AudioMixer {
             version: self.version + 1,
             ..new
         };
+    }
+
+    /// Where the sounds of all sources are, for `resume`. Other sounds are short and are not told.
+    pub fn progress(&self) -> BTreeMap<Entity, Progress> {
+        let mut all = self.resumed.clone();
+        let playing = self.voices.iter().filter(|v| !v.leaving);
+        all.extend(playing.filter_map(|v| Some((v.source?, Some(v.progress())))));
+        all.extend(self.finished.iter().map(|(e, _)| (*e, None)));
+        all
+    }
+
+    /// Lets the sources of a world that has just been put back go on where they were.
+    pub fn resume(&mut self, progress: BTreeMap<Entity, Progress>) {
+        self.resumed = progress;
     }
 
     pub fn clip(&self, name: &str) -> Option<&Sound> {
@@ -227,7 +248,10 @@ impl AudioMixer {
             weakest.leaving = true;
             weakest.source = None;
         }
-        let voice = Voice::new(sound, source, emitter);
+        let mut voice = Voice::new(sound, source, emitter);
+        if let Some(&Some(progress)) = source.and_then(|e| self.resumed.get(&e)) {
+            voice.skip_to(progress);
+        }
         if let Some(feed) = voice.feed() {
             self.feeds.add(feed);
         }
@@ -336,6 +360,11 @@ pub fn sync_audio_world(world: &mut World, mixer: &mut AudioMixer) {
         }
     }
 
+    for (&entity, _) in mixer.resumed.iter().filter(|(_, p)| p.is_none()) {
+        let clip = world.get::<AudioSource>(entity).map(|s| &s.clip);
+        let sound = clip.and_then(|clip| mixer.clips.get(clip));
+        mixer.finished.extend(sound.map(|s| (entity, s.clone())));
+    }
     for (entity, sound) in std::mem::take(&mut mixer.finished) {
         // The game may want another sound already.
         let is_over = |now: &Sound| now.is_same(&sound);
@@ -424,11 +453,66 @@ pub fn sync_audio_world(world: &mut World, mixer: &mut AudioMixer) {
     for ((entity, sound, emitter), _) in waiting {
         mixer.start(sound, Some(entity), emitter);
     }
+    mixer.resumed.clear();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sound_goes_on_where_it_was() {
+        let clip = AudioClip {
+            samples: (0..48_000).map(|i| i as f32 / 48_000.0).collect(),
+            channels: 1,
+            sample_rate: 48_000,
+        };
+        let mut world = World::new();
+        let [e, short] = [0, 0].map(|_| world.spawn());
+        for (e, clip) in [(e, "ramp"), (short, "tap")] {
+            let source = AudioSource {
+                clip: clip.into(),
+                playing: true,
+                looping: false,
+                spatial: false,
+                ..AudioSource::default()
+            };
+            world.insert(e, source);
+        }
+        let new = || {
+            let mut mixer = AudioMixer::new(48_000);
+            mixer.register_clip("ramp", clip.clone());
+            let samples = vec![0.1; 50];
+            mixer.register_clip("tap", AudioClip { samples, ..clip });
+            mixer
+        };
+        let (mut old, mut out) = (new(), [0.0; 2 * BLOCK]);
+        sync_audio_world(&mut world, &mut old);
+        for _ in 0..40 {
+            old.render_stereo(&mut out);
+        }
+        let progress = old.progress();
+        assert_eq!(progress[&e], Some((40 * BLOCK, 0.0)));
+        assert_eq!(progress[&short], None);
+
+        let mut mixer = new();
+        mixer.resume(progress.clone());
+        assert_eq!(mixer.progress(), progress);
+        sync_audio_world(&mut world, &mut mixer);
+        // The short one is over and does not start again.
+        assert!(!world.get::<AudioSource>(short).unwrap().playing);
+        assert_eq!(mixer.progress(), [(e, progress[&e])].into());
+        // Only the first sound of a source goes on.
+        world.get_mut::<AudioSource>(e).unwrap().playing = false;
+        sync_audio_world(&mut world, &mut mixer);
+        world.get_mut::<AudioSource>(e).unwrap().playing = true;
+        sync_audio_world(&mut world, &mut mixer);
+        assert_eq!(mixer.progress()[&e], Some((0, 0.0)));
+        mixer.resume([(e, Some((usize::MAX, f64::NAN)))].into());
+        mixer.voices.clear();
+        sync_audio_world(&mut world, &mut mixer);
+        mixer.render_stereo(&mut out);
+    }
 
     #[test]
     fn a_game_without_sound_output_does_not_collect_voices() {

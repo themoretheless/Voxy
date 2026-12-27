@@ -20,7 +20,7 @@ const FAST: f32 = 0.04;
 pub(crate) const SAME: f32 = 0.9995;
 
 /// Geometry of a `MeshCollider`, shared by all objects that use it.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct TriMesh {
     /// Middle of the bounds. The points are relative to it.
     pub(crate) center: Vec3,

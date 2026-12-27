@@ -277,6 +277,10 @@ pub struct RigidBody {
     pub linear_damping: f32,
     #[reflect(range = 0.0..=10.0, speed = 0.05, doc = "Spin lost per second")]
     pub angular_damping: f32,
+    #[reflect(
+        doc = "Moves only in the XY plane and turns only about Z. What it touches in front and behind does not count"
+    )]
+    pub flat: bool,
     #[reflect(read_only)]
     pub grounded: bool,
     #[reflect(read_only, doc = "At rest and skipped until something disturbs it")]
@@ -296,6 +300,7 @@ impl Default for RigidBody {
             restitution: 0.2,
             linear_damping: 0.0,
             angular_damping: 0.3,
+            flat: false,
             grounded: false,
             sleeping: false,
             still_time: 0.0,
@@ -498,6 +503,41 @@ impl Default for Joint {
         }
     }
 }
+
+// The physics remembers what these were in the last step.
+v2_ecs::pack!(JointKind [Weld, Point, Hinge, Distance, Spring]);
+v2_ecs::pack!(Joint {
+    kind,
+    target,
+    to_world,
+    anchor,
+    target_anchor,
+    axis,
+    rest_rotation,
+    min_angle,
+    max_angle,
+    motor_speed,
+    motor_torque,
+    rest_length,
+    stiffness,
+    damping,
+    max_force
+});
+v2_ecs::pack!(Layers { membership, mask });
+v2_ecs::pack!(RigidBody {
+    velocity,
+    angular_velocity,
+    mass,
+    gravity_scale,
+    friction,
+    restitution,
+    linear_damping,
+    angular_damping,
+    flat,
+    grounded,
+    sleeping,
+    still_time
+});
 
 /// Larger numbers of a joint have no meaning and overflow.
 const FAR: f32 = 1e9;

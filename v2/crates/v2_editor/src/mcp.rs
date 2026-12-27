@@ -6,13 +6,14 @@ use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use v2_ecs::{
-    BlockEdit, DynamicValue, EditorCommand, Entity, EntitySnapshot, FieldInfo, JsonValue, Reflect,
-    ValueKind, clear_dead_refs, dynamic_from_json, dynamic_to_json, parse_json, to_json_string,
+    DynamicValue, EditorCommand, Entity, EntitySnapshot, FieldInfo, JsonValue, Reflect, ValueKind,
+    clear_dead_refs, dynamic_from_json, dynamic_to_json, parse_json, to_json_string,
 };
 use v2_math::{DVec3, IVec3, Vec3};
 use v2_physics::JointKind;
-use v2_runtime::{EngineContext, GamePlugin};
-use v2_world::BlockId;
+use v2_runtime::{EngineContext, GamePlugin, Observation, Tape};
+use v2_ui::game::UiElement;
+use v2_world::{BlockId, CHUNK_SIZE, ChunkPos, VoxelWorld};
 
 #[derive(Default)]
 pub struct McpServer;
@@ -111,9 +112,11 @@ impl McpServer {
                 | "entity.join"
                 | "entity.attach"
                 | "model.expand"
+                | "animation.pose"
                 | "component.add"
                 | "component.remove"
                 | "voxel.set"
+                | "voxel.fill"
                 | "editor.undo"
                 | "editor.redo"
                 | "scene.load"
@@ -126,6 +129,9 @@ impl McpServer {
             return Err(format!("`{name}` edits the scene: call editor.stop first"));
         }
         check_arguments(name, args)?;
+        if name.starts_with("voxel.") {
+            state.stream_terrain(true);
+        }
         match name {
             "schema.list" => {
                 let ids: Vec<JsonValue> = state
@@ -278,6 +284,19 @@ impl McpServer {
                 let files = files.map(JsonValue::String).collect();
                 Ok(json_obj([("assets", JsonValue::Array(files))]))
             }
+            "animation.describe" => match args.is_some_and(|a| a.get("entity").is_some()) {
+                true => {
+                    let entity = req_entity(&state.active_runtime().world, args, "entity")?;
+                    state.describe_object(entity)
+                }
+                false => state.describe_model(args),
+            },
+            "animation.graph_check" => state.check_graph(args),
+            "animation.graph_save" => state.save_graph(args),
+            "animation.pose" => {
+                let entity = req_entity(&state.edit_runtime.world, args, "entity")?;
+                state.pose_reply(entity, args)
+            }
             "model.expand" => {
                 let entity = req_entity(&state.edit_runtime.world, args, "entity")?;
                 let count = state.expand_model(entity)?;
@@ -308,38 +327,46 @@ impl McpServer {
                 Ok(json_obj([("status", JsonValue::String("ok".into()))]))
             }
             "voxel.get" => {
-                let p = IVec3::new(
-                    req_num(args, "x")? as i32,
-                    req_num(args, "y")? as i32,
-                    req_num(args, "z")? as i32,
-                );
-                let id = state.active_runtime().voxels.get_block(p);
+                let id = state.active_runtime().voxels.get_block(req_cell(args)?);
                 Ok(json_obj([("block", JsonValue::Number(id.0 as f64))]))
             }
             "voxel.set" => {
-                let p = IVec3::new(
-                    req_num(args, "x")? as i32,
-                    req_num(args, "y")? as i32,
-                    req_num(args, "z")? as i32,
-                );
-                let block = req_num(args, "block")?;
-                let id = BlockId(block as u16);
-                if id.0 as f64 != block || !state.edit_runtime.voxels.blocks.contains(id) {
-                    return Err(format!("unknown block id {block}"));
-                }
+                let (p, id) = (req_cell(args)?, req_block(state, args)?);
                 let prev = state.edit_runtime.voxels.get_block(p);
-                if prev != id {
-                    let edits = vec![BlockEdit {
-                        pos: p,
-                        block: id.0,
-                    }];
-                    let stroke = state.next_stroke_id();
-                    state.apply(EditorCommand::SetBlocks { edits, stroke })?;
-                }
+                state.fill(p, p, id)?;
                 Ok(json_obj([
                     ("status", JsonValue::String("ok".into())),
                     ("previous", JsonValue::Number(prev.0 as f64)),
                 ]))
+            }
+            "voxel.fill" => {
+                let corner = |key: &str| {
+                    let mut p = DVec3::ZERO;
+                    let value = args.and_then(|a| a.get(key));
+                    let value = value.ok_or_else(|| format!("missing arg `{key}`"))?;
+                    p.apply_dynamic(&dynamic_from_json(value))
+                        .map_err(|e| format!("`{key}`: {e}"))?;
+                    Ok::<_, String>(p.floor())
+                };
+                let (min, max) = (corner("min")?, corner("max")?);
+                let count = state.fill(min, max, req_block(state, args)?)?;
+                Ok(json_obj([("changed", JsonValue::Number(count as f64))]))
+            }
+            "voxel.inspect" => {
+                let (x, z) = (req_num(args, "x")? as i32, req_num(args, "z")? as i32);
+                inspect_column(&state.active_runtime().voxels, x, z)
+            }
+            "editor.look" => {
+                let to = [
+                    req_num(args, "x")?,
+                    req_num(args, "y")?,
+                    req_num(args, "z")?,
+                ];
+                state.camera.target = DVec3::new(to[0], to[1], to[2]);
+                if let Some(JsonValue::Bool(flat)) = args.and_then(|a| a.get("flat")) {
+                    state.camera.flat = *flat;
+                }
+                Ok(json_obj([("status", JsonValue::String("ok".into()))]))
             }
             "editor.undo" => {
                 let ok = state.undo()?;
@@ -379,6 +406,54 @@ impl McpServer {
                 let steps = number("steps").unwrap_or(1.0).clamp(1.0, 100_000.0) as u32;
                 play.input
                     .press_action(req_str(args, "action")?, value, steps)?;
+                Ok(json_obj([("status", JsonValue::String("ok".into()))]))
+            }
+            "ui.click" => {
+                let play = state
+                    .play_runtime
+                    .as_mut()
+                    .ok_or("call editor.play first")?;
+                let Some(action) = args.and_then(|a| a.get("action")?.as_str()) else {
+                    let entity = req_entity(&play.world, args, "entity")?;
+                    play.click(entity)?;
+                    return Ok(entity_reply(entity));
+                };
+                let all = play.world.iter::<UiElement>();
+                let all = all.filter(|(_, e)| e.action == action);
+                let all: Vec<_> = all.map(|(entity, _)| entity).collect();
+                // A closed menu may have the same action as the one that is open.
+                let mut problem = format!("no element has the action `{action}`");
+                for entity in all {
+                    match play.click(entity) {
+                        Ok(()) => return Ok(entity_reply(entity)),
+                        Err(e) => problem = e,
+                    }
+                }
+                Err(problem)
+            }
+            "game.replay" => {
+                let tape = match (path_arg(args), args.and_then(|a| a.get("tape"))) {
+                    (Some(path), None) => {
+                        let text = std::fs::read_to_string(&path);
+                        let text = text.map_err(|e| format!("`{}`: {e}", path.display()))?;
+                        Tape::from_json(&text)?
+                    }
+                    (None, Some(tape)) => Tape::from_value(tape)?,
+                    _ => return Err("give either `path` or `tape`".into()),
+                };
+                let samples = args.and_then(|a| a.get("samples"));
+                let seen = state.replay(plugin, tape, samples)?;
+                Ok(Observation::report(&seen))
+            }
+            "game.save" => {
+                let play = state.play_runtime.as_ref();
+                let slot = req_str(args, "slot")?;
+                play.ok_or("call editor.play first")?
+                    .save_slot(&state.ctx, slot)?;
+                Ok(json_obj([("status", JsonValue::String("ok".into()))]))
+            }
+            "game.load" => {
+                state.load_game(req_str(args, "slot")?)?;
                 Ok(json_obj([("status", JsonValue::String("ok".into()))]))
             }
             "scene.list" => {
@@ -560,7 +635,7 @@ fn component_from_json(
     Ok(value)
 }
 
-fn req_str<'a>(args: Option<&'a JsonValue>, key: &str) -> Result<&'a str, String> {
+pub(crate) fn req_str<'a>(args: Option<&'a JsonValue>, key: &str) -> Result<&'a str, String> {
     args.and_then(|a| a.get(key))
         .and_then(JsonValue::as_str)
         .ok_or_else(|| format!("missing string arg `{key}`"))
@@ -576,7 +651,55 @@ fn req_num(args: Option<&JsonValue>, key: &str) -> Result<f64, String> {
         .ok_or_else(|| format!("missing numeric arg `{key}`"))
 }
 
-fn json_obj<const N: usize>(pairs: [(&str, JsonValue); N]) -> JsonValue {
+fn req_cell(args: Option<&JsonValue>) -> Result<IVec3, String> {
+    let [x, y, z] = ["x", "y", "z"].map(|key| req_num(args, key));
+    Ok(IVec3::new(x? as i32, y? as i32, z? as i32))
+}
+
+fn req_block(state: &EditorState, args: Option<&JsonValue>) -> Result<BlockId, String> {
+    let block = req_num(args, "block")?;
+    let id = BlockId(block as u16);
+    match id.0 as f64 == block && state.edit_runtime.voxels.blocks.contains(id) {
+        true => Ok(id),
+        false => Err(format!("unknown block id {block}")),
+    }
+}
+
+/// The highest solid block of a column, and what generated terrain knows about it.
+fn inspect_column(voxels: &VoxelWorld, x: i32, z: i32) -> Result<JsonValue, String> {
+    let at = |y| IVec3::new(x, y, z);
+    if !voxels.is_loaded_between(at(0), at(0)) {
+        return Err("terrain is not loaded there: move the view with editor.look".into());
+    }
+    let (column, _, _, _) = ChunkPos::from_block(at(0));
+    let chunks = voxels.chunk_positions();
+    let layers = chunks.filter(|p| (p.x, p.z) == (column.x, column.z));
+    let blocks = layers.flat_map(|p| {
+        let bottom = p.origin_world().y;
+        bottom..bottom + CHUNK_SIZE as i32
+    });
+    let top = blocks.filter(|&y| voxels.is_solid(at(y))).max();
+    let number = |n: f64| JsonValue::Number(n);
+    let mut reply = BTreeMap::new();
+    if let Some(y) = top {
+        reply.insert("height".to_string(), number(y as f64));
+        reply.insert("block".into(), number(voxels.get_block(at(y)).0 as f64));
+    }
+    if let Some(window) = voxels.window() {
+        let ground = window.generator.column(x as i64, z as i64);
+        reply.insert("ground".into(), number(ground.height as f64));
+        reply.insert(
+            "biome".into(),
+            JsonValue::String(format!("{:?}", ground.biome)),
+        );
+        let [sky, glow] = voxels.light_at(at(top.map_or(0, |y| y + 1)));
+        reply.insert("sky_light".into(), number(sky as f64));
+        reply.insert("block_light".into(), number(glow as f64));
+    }
+    Ok(JsonValue::Object(reply))
+}
+
+pub(crate) fn json_obj<const N: usize>(pairs: [(&str, JsonValue); N]) -> JsonValue {
     let mut map = BTreeMap::new();
     for (k, v) in pairs {
         map.insert(k.to_string(), v);
@@ -603,7 +726,7 @@ fn error_reply(id: JsonValue, code: i32, msg: &str) -> String {
 }
 
 /// Name, description and arguments. A `?` marks an argument that may be left out.
-const TOOLS: [(&str, &str, &str); 30] = [
+const TOOLS: [(&str, &str, &str); 41] = [
     ("schema.list", "List all reflected component IDs.", ""),
     (
         "schema.describe",
@@ -651,6 +774,26 @@ const TOOLS: [(&str, &str, &str); 30] = [
         "",
     ),
     (
+        "animation.describe",
+        "Clips with their seconds and joints of a `model` file, or of an `entity` with what it plays now, its state machine and what is wrong with it.",
+        "entity?:integer model?:string",
+    ),
+    (
+        "animation.graph_check",
+        "Check a state machine, a file at `path` or a `graph` as JSON, and list what is in it. With a `model` its clips have to be there.",
+        "path?:string graph?:object model?:string",
+    ),
+    (
+        "animation.graph_save",
+        "Check a state machine and write it to a file like animations/guard.graph.json. Returns what the file was before; Undo does not cover files.",
+        "path:string graph:object model?:string",
+    ),
+    (
+        "animation.pose",
+        "Show an object at a phase (0..1) of a clip without Play and return where its joints are in the model. The scene does not change; without a clip it ends.",
+        "entity:integer clip?:string phase?:number",
+    ),
+    (
         "model.expand",
         "Turn an object that shows a model file into a tree with one object for each node (undoable).",
         "entity:integer",
@@ -675,6 +818,21 @@ const TOOLS: [(&str, &str, &str); 30] = [
         "Set block ID at integer voxel coordinate (undoable).",
         "x:integer y:integer z:integer block:integer",
     ),
+    (
+        "voxel.fill",
+        "Fill the box between two blocks, corners included, with a block ID, 0 for air: up to 4096 blocks as one undoable step.",
+        "min:any max:any block:integer",
+    ),
+    (
+        "voxel.inspect",
+        "Highest solid block of a column. With a Terrain also the generated ground, its biome and the light above.",
+        "x:integer z:integer",
+    ),
+    (
+        "editor.look",
+        "Move the middle of the edited view, around which terrain is loaded. `flat` looks along -Z without perspective.",
+        "x:number y:number z:number flat?:boolean",
+    ),
     ("editor.undo", "Undo last CommandBus action.", ""),
     ("editor.redo", "Redo last undone CommandBus action.", ""),
     ("editor.play", "Start isolated Play-in-Editor runtime.", ""),
@@ -692,6 +850,26 @@ const TOOLS: [(&str, &str, &str); 30] = [
         "input.press",
         "Hold an input action of the running game at `value` (-1..1, default 1) for the next `steps` ticks (default 1). Advance them with editor.step.",
         "action:string value?:number steps?:integer",
+    ),
+    (
+        "ui.click",
+        "Click an element of the running game's user interface, by its `action` or its `entity`. The next editor.step carries it out.",
+        "action?:string entity?:integer",
+    ),
+    (
+        "game.replay",
+        "Start the open scene anew and play a tape of recorded input: a file, or the tape itself like {\"version\":1,\"viewport\":[960,540],\"ticks\":60,\"events\":[{\"tick\":0,\"press\":\"W\"}],\"watch\":[\"Player\"]}. Returns what is seen after the steps in `samples` and at the end. The game stays in Play.",
+        "path?:string tape?:object samples?:any",
+    ),
+    (
+        "game.save",
+        "Save the running game into a slot of the project's saves folder.",
+        "slot:string",
+    ),
+    (
+        "game.load",
+        "Let the running game go on from a slot. The edited scene stays as it is.",
+        "slot:string",
     ),
     (
         "scene.list",

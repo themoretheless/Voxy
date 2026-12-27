@@ -341,3 +341,75 @@ fn a_scene_brings_its_own_actions() {
         }
     }
 }
+
+/// The physics remembers bodies, contacts and joints by their handles, and in a new scene these are
+/// other objects.
+#[test]
+fn the_physics_starts_over_with_a_new_scene() {
+    let ctx = EngineContext::new_headless().unwrap();
+    let cave = scene(&ctx, "Cave", BlockId::BRICK, |world| {
+        for i in 0..3 {
+            let e = world.spawn();
+            world.insert(
+                e,
+                TransformComponent::from_position(DVec3::new(i as f64, 5.0, 0.0)),
+            );
+            let half_extents = Vec3::splat(0.4);
+            let is_static = false;
+            world.insert(
+                e,
+                BoxCollider {
+                    half_extents,
+                    is_static,
+                },
+            );
+            // Saved asleep, it stays where it is until something wakes it.
+            let sleeping = i < 2;
+            world.insert(
+                e,
+                RigidBody {
+                    sleeping,
+                    ..RigidBody::default()
+                },
+            );
+        }
+    });
+    let (mut ctx, mut runtime, mut game) = start(&[("cave", cave)]);
+    for _ in 0..3 {
+        let e = runtime.world.spawn();
+        runtime.world.insert(
+            e,
+            TransformComponent::from_position(DVec3::new(0.0, 1.5, 0.0)),
+        );
+        let half_extents = Vec3::splat(0.5);
+        runtime.world.insert(
+            e,
+            BoxCollider {
+                half_extents,
+                is_static: false,
+            },
+        );
+        runtime.world.insert(e, RigidBody::default());
+    }
+    let poses = |runtime: &EngineRuntime| {
+        let all = runtime.world.iter::<RigidBody>();
+        let pose = |e| *runtime.world.get::<TransformComponent>(e).unwrap();
+        all.map(|(e, b)| (e, pose(e), *b)).collect::<Vec<_>>()
+    };
+    let mut go = |runtime: &mut EngineRuntime, wants: Vec<&'static str>| {
+        game.wants = wants;
+        for _ in 0..20 {
+            runtime.step(&mut ctx, &mut game, DT);
+        }
+    };
+    go(&mut runtime, vec![]);
+    go(&mut runtime, vec!["cave"]);
+    let (_, mut fresh, _) = start(&[]);
+    // Nothing has ever moved in this one.
+    fresh.physics = v2_physics::Physics::default();
+    go(&mut fresh, vec!["cave"]);
+    let seen = poses(&runtime);
+    assert_eq!(seen, poses(&fresh));
+    assert!(seen[0].2.sleeping && seen[0].1.position.y == 5.0);
+    assert!(seen[2].1.position.y < 5.0);
+}

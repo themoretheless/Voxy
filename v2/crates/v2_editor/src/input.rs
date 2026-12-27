@@ -8,7 +8,11 @@ use winit::keyboard::KeyCode;
 impl EditorState {
     pub fn pointer_moved(&mut self, p: Vec2) {
         if self.orbiting {
-            self.camera.orbit(p - self.last_orbit_pos);
+            let delta = p - self.last_orbit_pos;
+            match self.camera.flat {
+                true => self.camera.pan(delta, self.viewport_rect.h),
+                false => self.camera.orbit(delta),
+            }
         }
         self.last_orbit_pos = p;
         self.ui_mouse_pos = p;
@@ -70,11 +74,10 @@ impl EditorState {
                 KeyCode::Enter | KeyCode::NumpadEnter => self.key_enter = true,
                 KeyCode::Escape => self.key_escape = true,
                 _ if self.command => {}
-                _ => self.typed_chars.extend(
-                    text.unwrap_or_default()
-                        .chars()
-                        .filter(|ch| ch.is_ascii_graphic() || *ch == ' '),
-                ),
+                _ => {
+                    let typed = text.unwrap_or_default().chars();
+                    self.typed_chars.extend(typed.filter(|ch| !ch.is_control()));
+                }
             }
             return;
         }
@@ -121,6 +124,11 @@ impl EditorState {
             KeyCode::Delete | KeyCode::Backspace => {
                 let result = self.delete_selected();
                 self.report(result);
+            }
+            KeyCode::Digit2 => {
+                self.camera.flat = !self.camera.flat;
+                let what = if self.camera.flat { "2D" } else { "3D" };
+                self.last_status = format!("{what} view");
             }
             KeyCode::Escape => {
                 self.tool = Tool::Select;

@@ -1,4 +1,4 @@
-use crate::{BlockId, VoxelWorld};
+use crate::{BlockId, ChunkPos, VoxelWorld};
 use v2_math::{DVec3, IVec3, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -12,17 +12,20 @@ pub struct VoxelHit {
 /// Most cells that a ray goes through. It would never end in an empty world without a limit.
 const CELLS: usize = 4096;
 
-/// Nearest solid block along a ray. It looks more than 2 km far at most.
+/// Nearest solid block along a ray. It looks more than 2 km far at most, and finds nothing beyond the
+/// loaded terrain, see `loaded_way`.
 pub fn raycast_voxels(
     world: &VoxelWorld,
     origin: DVec3,
     dir: Vec3,
     max_dist: f32,
 ) -> Option<VoxelHit> {
-    raycast_blocks(world, origin, dir, max_dist, |id| world.blocks.is_solid(id))
+    let hits = |id| world.blocks.is_solid(id);
+    cast(world, origin, dir, max_dist, false, hits)
 }
 
-/// Traversal up to the first block accepted by `hits`.
+/// Traversal up to the first block accepted by `hits`. Terrain that is not loaded does not stop it,
+/// so a tool finds what is loaded also from far outside.
 pub fn raycast_blocks(
     world: &VoxelWorld,
     origin: DVec3,
@@ -30,8 +33,22 @@ pub fn raycast_blocks(
     max_dist: f32,
     hits: impl Fn(BlockId) -> bool,
 ) -> Option<VoxelHit> {
+    cast(world, origin, dir, max_dist, true, hits)
+}
+
+fn cast(
+    world: &VoxelWorld,
+    origin: DVec3,
+    dir: Vec3,
+    max_dist: f32,
+    beyond: bool,
+    hits: impl Fn(BlockId) -> bool,
+) -> Option<VoxelHit> {
     let mut hit = None;
     walk(origin, dir, max_dist, |block, normal, t| {
+        if !beyond && !world.is_loaded(ChunkPos::from_block(block).0) {
+            return false;
+        }
         let block_id = world.get_block(block);
         if hits(block_id) && t > 0.0 {
             hit = Some(VoxelHit {
@@ -44,6 +61,22 @@ pub fn raycast_blocks(
         hit.is_none()
     });
     hit
+}
+
+/// How far a ray gets before it comes to terrain that is not loaded, where anything could be in its
+/// way.
+pub fn loaded_way(world: &VoxelWorld, origin: DVec3, dir: Vec3, max_dist: f32) -> f32 {
+    let mut way = max_dist;
+    if world.window().is_some() {
+        walk(origin, dir, max_dist, |block, _, t| {
+            let is_loaded = world.is_loaded(ChunkPos::from_block(block).0);
+            if !is_loaded {
+                way = t as f32;
+            }
+            is_loaded
+        });
+    }
+    way
 }
 
 /// How many solid blocks a straight line goes through, up to 8. Those that hold its ends do not

@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "viewport": [960, 540],
+  "ticks": 240,
+  "events": [
+    { "tick": 10, "press": "Right" },
+    { "tick": 10, "press": "Down" },
+    { "tick": 28, "release": "Down" },
+    { "tick": 30, "release": "Right" },
+    { "tick": 35, "mouse": [480, 270] },
+    { "tick": 40, "press": "1" },
+    { "tick": 41, "release": "1" },
+    { "tick": 45, "button": "Right" },
+    { "tick": 55, "press": "2" },
+    { "tick": 56, "release": "2" },
+    { "tick": 60, "button": "Right" },
+    { "tick": 70, "press": "3" },
+    { "tick": 71, "release": "3" },
+    { "tick": 75, "button": "Right" },
+    { "tick": 85, "press": "Left" },
+    { "tick": 105, "release": "Left" },
+    { "tick": 110, "press": "A" },
+    { "tick": 123, "release": "A" },
+    { "tick": 130, "press": "W" },
+    { "tick": 136, "press": "Space" },
+    { "tick": 140, "release": "Space" },
+    { "tick": 175, "release": "W" }
+  ],
+  "samples": [85, 130, 145, 155, 160],
+  "watch": ["Player", "Stool", "CrystalBeacon", "Menu"]
+}

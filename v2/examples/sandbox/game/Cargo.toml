@@ -9,6 +9,7 @@ v2_math = { path = "../../../crates/v2_math" }
 v2_reflect_derive = { path = "../../../crates/v2_reflect_derive" }
 v2_ecs = { path = "../../../crates/v2_ecs" }
 v2_assets = { path = "../../../crates/v2_assets" }
+v2_animation = { path = "../../../crates/v2_animation" }
 v2_audio = { path = "../../../crates/v2_audio" }
 v2_world = { path = "../../../crates/v2_world" }
 v2_physics = { path = "../../../crates/v2_physics" }

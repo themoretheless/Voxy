@@ -18,7 +18,7 @@ pub use components::{
     Rolloff, register_audio_types, spawn_sfx,
 };
 pub use device::AudioEngine;
-pub use mixer::{AudioMixer, active_listener, is_builtin_clip, sync_audio_world};
+pub use mixer::{AudioMixer, Progress, active_listener, is_builtin_clip, sync_audio_world};
 pub use reverb::Room;
 pub use space::{occlusion, room_at};
 pub use stream::Sound;

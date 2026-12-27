@@ -9,6 +9,8 @@ pub struct EditorCamera {
     pub yaw: f32,
     pub pitch: f32,
     pub fov_deg: f32,
+    /// Looks along -Z without perspective, for scenes of sprites.
+    pub flat: bool,
 }
 
 impl Default for EditorCamera {
@@ -19,9 +21,13 @@ impl Default for EditorCamera {
             yaw: 0.42,
             pitch: -0.42,
             fov_deg: 55.0,
+            flat: false,
         }
     }
 }
+
+/// How far in front of the target a camera without perspective is. What is nearer is not seen.
+const FLAT_DISTANCE: f32 = 60.0;
 
 impl EditorCamera {
     pub fn orbit(&mut self, delta: Vec2) {
@@ -33,13 +39,32 @@ impl EditorCamera {
         self.distance = (self.distance * (1.0 - scroll * 0.1).clamp(0.5, 1.5)).clamp(4.0, 90.0);
     }
 
+    /// Moves the view with the pointer, in pixels of a viewport of this height.
+    pub fn pan(&mut self, delta: Vec2, height: f32) {
+        let scale = self.view_height() / height.max(1.0);
+        self.target += Vec3::new(-delta.x * scale, delta.y * scale, 0.0).as_dvec3();
+    }
+
+    /// Metres from bottom to top of the picture at the target. It is the same in both views.
+    fn view_height(&self) -> f32 {
+        2.0 * self.distance * (self.fov_deg.to_radians() * 0.5).tan()
+    }
+
     pub fn rotation(&self) -> Quat {
+        if self.flat {
+            return Quat::IDENTITY;
+        }
         Quat::from_euler_yxz(self.yaw, self.pitch, 0.0)
     }
 
     pub fn position(&self) -> DVec3 {
         let back = self.rotation().rotate_vec3(Vec3::Z);
-        self.target + (back * self.distance).as_dvec3()
+        let distance = if self.flat {
+            FLAT_DISTANCE
+        } else {
+            self.distance
+        };
+        self.target + (back * distance).as_dvec3()
     }
 
     pub fn to_render_camera(&self) -> RenderCamera {
@@ -47,6 +72,7 @@ impl EditorCamera {
             position: self.position(),
             rotation: self.rotation(),
             fov_deg: self.fov_deg,
+            ortho_height: if self.flat { self.view_height() } else { 0.0 },
             near: 0.1,
             far: 450.0,
         }
@@ -60,7 +86,10 @@ impl EditorCamera {
             return None;
         }
         let half = viewport_size * 0.5;
-        let scale = half.y / (self.fov_deg.to_radians() * 0.5).tan() / -v.z;
+        let scale = match self.flat {
+            true => viewport_size.y / self.view_height(),
+            false => half.y / (self.fov_deg.to_radians() * 0.5).tan() / -v.z,
+        };
         Some(Vec2::new(half.x + v.x * scale, half.y - v.y * scale))
     }
 
@@ -70,6 +99,11 @@ impl EditorCamera {
         let h = viewport_size.y.max(1.0);
         let ndc_x = (local_pos.x / w) * 2.0 - 1.0;
         let ndc_y = 1.0 - (local_pos.y / h) * 2.0;
+        if self.flat {
+            let up = self.view_height() * 0.5;
+            let beside = Vec3::new(ndc_x * up * w / h, ndc_y * up, 0.0);
+            return Ray::new(self.position() + beside.as_dvec3(), Vec3::NEG_Z);
+        }
         let tan_half_fov = (self.fov_deg.to_radians() * 0.5).tan();
         let aspect = w / h;
         let dir_view = Vec3::new(ndc_x * aspect * tan_half_fov, ndc_y * tan_half_fov, -1.0);

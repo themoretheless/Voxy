@@ -1,16 +1,23 @@
-//! Voxel world chunks, greedy mesher with baked vertex AO, and 3D DDA raycasting.
+//! Voxel world chunks, generated terrain around a viewer with its light and coarse rings, greedy
+//! mesher with baked vertex AO, and 3D DDA raycasting.
 
 mod block;
 mod chunk;
+mod generate;
+mod light;
+mod lod;
 mod mesher;
 mod raycast;
 mod world;
 
 pub use block::{BlockDef, BlockId, BlockRegistry};
 pub use chunk::{CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkPos};
+pub use generate::{Biome, Column, Generator, SEA_LEVEL};
+pub use light::DAYLIGHT;
+pub use lod::FAR_DROP;
 pub use mesher::{ChunkMesh, VoxelVertex, mesh_chunk};
-pub use raycast::{VoxelHit, blocks_between, raycast_blocks, raycast_voxels};
-pub use world::VoxelWorld;
+pub use raycast::{VoxelHit, blocks_between, loaded_way, raycast_blocks, raycast_voxels};
+pub use world::{FarChunk, SavedChunk, VoxelState, VoxelWorld, Window};
 
 #[cfg(test)]
 mod tests {
@@ -119,6 +126,11 @@ mod tests {
         assert_eq!(found(1, 31), [0]);
         assert_eq!(found(16, 31), []);
         assert_eq!(found(-1000, 1000), [-2, -1, 0, 2]);
+        // As quickly for something without an end.
+        assert_eq!(found(i32::MIN, i32::MAX), [-2, -1, 0, 2]);
+        let (lo, hi) = (IVec3::new(i32::MIN, 0, 0), IVec3::new(i32::MAX, 9, 47));
+        let row: Vec<_> = world.chunks_between(lo, hi).map(|(at, _)| at.x).collect();
+        assert_eq!(row, [0, 2]);
     }
 
     #[test]

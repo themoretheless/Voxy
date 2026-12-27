@@ -1,4 +1,4 @@
-use crate::{Entity, JsonValue, World};
+use crate::{ComponentStorage, Entity, JsonValue, World};
 use std::collections::BTreeMap;
 use std::fmt;
 use v2_math::{Color, DVec3, Quat, Vec2, Vec3, Vec4};
@@ -429,7 +429,8 @@ impl Reflect for Quat {
     }
     fn apply_dynamic(&mut self, value: &DynamicValue) -> Result<(), ReflectError> {
         match value {
-            DynamicValue::Quat(q) => *self = q.normalize(),
+            // A copy of another one, which has to stay the same to the last bit.
+            DynamicValue::Quat(q) => *self = *q,
             DynamicValue::Vec4(v) => *self = Quat::new(v.x, v.y, v.z, v.w).normalize(),
             DynamicValue::List(a) if a.len() == 4 => {
                 *self = Quat::new(
@@ -648,6 +649,10 @@ pub fn dynamic_from_json(json: &JsonValue) -> DynamicValue {
 
 // --- TypeRegistry & ComponentOps ---
 
+/// The entity slot of a component, when it was added and changed, and its value.
+pub(crate) type Stored = (u32, [u64; 2], DynamicValue);
+
+type LoadFn = fn(&mut World, Entity, &DynamicValue, [u64; 2]) -> Result<(), ReflectError>;
 type VisitEntitiesFn = fn(&mut World, Entity, &mut dyn FnMut(&mut Entity));
 
 pub struct ComponentOps {
@@ -659,6 +664,10 @@ pub struct ComponentOps {
         fn(&mut World, Entity, &str, &DynamicValue) -> Result<DynamicValue, ReflectError>,
     pub visit_entities: VisitEntitiesFn,
     pub default_dynamic: fn() -> DynamicValue,
+    /// All components of the type in their order.
+    pub(crate) column: fn(&World) -> Vec<Stored>,
+    /// Puts back one of `column`. The game may have made it something that the editor refuses.
+    pub(crate) load: LoadFn,
 }
 
 impl std::fmt::Debug for ComponentOps {
@@ -729,6 +738,33 @@ impl TypeRegistry {
                 }
             },
             default_dynamic: || T::default().to_dynamic(),
+            column: |world| {
+                let column = world.column::<T>().into_iter();
+                let column = column.flat_map(ComponentStorage::iter_ticks);
+                // Files do without some fields, but the next step may need them.
+                let fields = T::type_info().fields.into_iter();
+                let left_out: Vec<_> = fields.filter(|f| f.meta.skip_serialize).collect();
+                let whole = |value: &T| {
+                    let mut all = value.to_dynamic();
+                    if let DynamicValue::Map(map) = &mut all {
+                        let more = left_out.iter().map(|f| f.name);
+                        map.extend(more.filter_map(|n| Some((n.into(), value.get_field(n)?))));
+                    }
+                    all
+                };
+                column
+                    .map(|(e, ticks, value)| (e.index, ticks, whole(value)))
+                    .collect()
+            },
+            load: |world, entity, value, ticks| {
+                if world.has::<T>(entity) {
+                    return Err(ReflectError::Validation("it is there twice".into()));
+                }
+                let mut val = T::default();
+                val.apply_dynamic(value)?;
+                world.put(entity, val, ticks);
+                Ok(())
+            },
         };
         self.types.insert(id, RegisteredType { info, ops });
     }

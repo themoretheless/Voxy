@@ -1,14 +1,24 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
+use v2_animation::{
+    AnimationGraph, Graph, Retarget, RetargetMap, Rig, Skin, check_object, wants_skeleton,
+};
 use v2_assets::{AssetServer, PakWriter, split_node};
 use v2_audio::{AudioSource, is_builtin_clip};
-use v2_ecs::{MeshRenderer, Name, TypeRegistry, World, restore_snapshot};
+use v2_ecs::{
+    Decal, Entity, MeshRenderer, Name, Sprite, Tilemap, TriggerDecal, TypeRegistry, World,
+    restore_snapshot,
+};
 use v2_physics::{MeshCollider, TriMesh, check_switches};
 use v2_render::MeshPool;
 use v2_runtime::{
     ASSET_DIR, EngineContext, MAIN_SCENE, SCENE_FILE, SceneDocument, check_actions, collider_mesh,
     scene_key,
 };
+use v2_ui::game::{Locale, LocalizedText, UiText};
+use v2_ui::locale::Table;
+use v2_ui::text::{Font, Fonts, missing_letters};
 
 /// Packs all scenes, the first of which starts the game, and the whole asset folder. Every file is
 /// included because game code may load assets the scenes do not mention; those they do mention must
@@ -27,13 +37,15 @@ pub(crate) fn build_pak(
     for (name, scene) in scenes {
         let mut world = World::new();
         restore_snapshot(&scene.entities, &mut world, &ctx.types).map_err(|e| e.to_string())?;
-        let checked = check_references(&world, &mut server).and_then(|()| check_actions(&world));
+        let checked = check_references(&world, &mut server);
+        let checked = checked.and_then(|()| check_animations(&world, &mut server));
+        let checked = checked.and_then(|()| check_actions(&world));
         checked.map_err(|e| match name == MAIN_SCENE {
             true => e,
             false => format!("scene `{name}`: {e}"),
         })?;
         entities += scene.entities.entities.len();
-        chunks += scene.voxels.as_ref().map_or(0, |v| v.chunk_count());
+        chunks += scene.voxels.as_ref().map_or(0, |v| v.edited_chunks().len());
         let text = scene.to_json()?.into_bytes();
         if name == MAIN_SCENE {
             writer.add_bytes(SCENE_FILE, text);
@@ -88,6 +100,17 @@ fn check_references(world: &World, assets: &mut AssetServer) -> Result<(), Strin
             })?;
         }
     }
+    let sprites = world.iter::<Sprite>().map(|(e, s)| (e, &s.texture));
+    let maps = world.iter::<Tilemap>().map(|(e, m)| (e, &m.texture));
+    let marks = world.iter::<Decal>().map(|(e, d)| (e, &d.texture));
+    let templates = world.iter::<TriggerDecal>();
+    let templates = templates.map(|(e, d)| (e, &d.texture));
+    let all = sprites.chain(maps).chain(marks).chain(templates);
+    for (entity, texture) in all.filter(|(_, t)| !t.is_empty()) {
+        check(entity, texture, &|assets| {
+            assets.load_image(texture).map(|_| ())
+        })?;
+    }
     for (entity, collider) in world.iter::<MeshCollider>() {
         let key = collider_mesh(world, entity, collider);
         if !key.is_empty() && !MeshPool::is_builtin(key) {
@@ -110,5 +133,117 @@ fn check_references(world: &World, assets: &mut AssetServer) -> Result<(), Strin
             })?;
         }
     }
+    check_texts(world, assets)
+}
+
+/// Whether there is a font for every letter of the user interface, in all its languages.
+fn check_texts(world: &World, assets: &mut AssetServer) -> Result<(), String> {
+    let name = |entity| world.get::<Name>(entity).map_or("", |n| n.value.as_str());
+    let mut fonts = Fonts::default();
+    let locales = world.iter::<Locale>().filter(|(_, l)| !l.table.is_empty());
+    let mut tables = Vec::new();
+    for (entity, locale) in locales {
+        let key = &locale.table;
+        let text = assets.load_bytes(key).and_then(|bytes| {
+            let text = String::from_utf8(bytes).map_err(|_| "is not UTF-8")?;
+            Table::parse(&text)
+        });
+        let user = name(entity);
+        tables.push((
+            key,
+            text.map_err(|e| format!("asset `{key}` used by `{user}`: {e}"))?,
+        ));
+    }
+    for (entity, wanted) in world.iter::<LocalizedText>() {
+        if let Some((table, _)) = tables.iter().find(|(_, t)| !t.has(&wanted.key)) {
+            let (key, user) = (&wanted.key, name(entity));
+            return Err(format!(
+                "`{table}` has no text `{key}`, which `{user}` shows"
+            ));
+        }
+    }
+    for (entity, text) in world.iter::<UiText>() {
+        let user = name(entity);
+        for key in text.font.split(',').map(str::trim) {
+            if !key.is_empty() && !fonts.has(key) {
+                let font = assets.load_bytes(key).and_then(Font::parse);
+                let font = font.map_err(|e| format!("asset `{key}` used by `{user}`: {e}"))?;
+                fonts.set(key, font);
+            }
+        }
+        let wanted = world.get::<LocalizedText>(entity).map(|w| w.key.as_str());
+        let translated = tables.iter().flat_map(|(_, t)| t.texts());
+        let translated = translated.filter(|(key, ..)| Some(*key) == wanted);
+        for text_shown in translated.map(|t| t.2).chain([text.content.as_str()]) {
+            let missing = missing_letters(&fonts, &text.font, text_shown);
+            if let Some(ch) = missing.first() {
+                return Err(format!("no font of `{user}` has the letter `{ch}`"));
+            }
+        }
+    }
     Ok(())
+}
+
+/// Whether every clip and joint that a component names is in the files.
+fn check_animations(world: &World, assets: &mut AssetServer) -> Result<(), String> {
+    let mut rigs = BTreeMap::new();
+    for (entity, renderer) in world.iter::<MeshRenderer>() {
+        if wants_skeleton(world, entity) && !renderer.mesh.is_empty() {
+            let skin = read_skin(world, entity, &renderer.mesh, assets, &mut rigs);
+            skin.and_then(|skin| check_object(world, entity, &skin))
+                .map_err(|e| {
+                    let name = world.get::<Name>(entity).map_or("", |n| n.value.as_str());
+                    format!("animation of `{name}`: {e}")
+                })?;
+        }
+    }
+    Ok(())
+}
+
+type Rigs = BTreeMap<String, Arc<Rig>>;
+
+fn read_rig(key: &str, assets: &mut AssetServer, rigs: &mut Rigs) -> Result<Arc<Rig>, String> {
+    if let Some(rig) = rigs.get(key) {
+        return Ok(rig.clone());
+    }
+    if MeshPool::is_builtin(key) {
+        return Err(format!("model `{key}` has no skeleton"));
+    }
+    let handle = assets.load_model(key)?;
+    let model = assets.models.get(handle).ok_or("stale model handle")?;
+    if !model.is_animated() {
+        return Err(format!("model `{key}` has no skeleton"));
+    }
+    let rig = Arc::new(Rig::new(model)?);
+    rigs.insert(key.into(), rig.clone());
+    Ok(rig)
+}
+
+/// Everything that the animation of an object is made of.
+fn read_skin(
+    world: &World,
+    entity: Entity,
+    mesh: &str,
+    assets: &mut AssetServer,
+    rigs: &mut Rigs,
+) -> Result<Skin, String> {
+    let mut skin = Skin::new(read_rig(mesh, assets, rigs)?);
+    let named = |key: &str, e: String| format!("`{key}`: {e}");
+    if let Some(own) = world.get::<AnimationGraph>(entity)
+        && !own.graph.is_empty()
+    {
+        let graph = assets.load_text(&own.graph).and_then(|t| Graph::parse(&t));
+        skin.graph = Some(Arc::new(graph.map_err(|e| named(&own.graph, e))?));
+    }
+    if let Some(own) = world.get::<Retarget>(entity)
+        && !(own.source.is_empty() && own.map.is_empty())
+    {
+        let source = read_rig(&own.source, assets, rigs)?;
+        let map = assets.load_text(&own.map);
+        let map = map.and_then(|t| RetargetMap::parse(&t));
+        let map = map.and_then(|m| m.bind(&source.skeleton, &skin.rig.skeleton));
+        let map = map.map_err(|e| named(&own.map, e))?;
+        skin.source = Some((source, Arc::new(map)));
+    }
+    Ok(skin)
 }

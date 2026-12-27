@@ -1000,7 +1000,7 @@ fn models_are_added_and_expanded_by_hand() {
     };
     editor.capture(&mut Exhibit, 1280, 720).unwrap();
     click(&mut editor, 39.0, 88.0); // Add
-    click(&mut editor, 161.0, 118.0 + 6.0 * 27.0); // the first one behind the kinds
+    click(&mut editor, 59.0, 118.0 + 10.0 * 27.0); // the first one behind the kinds
     let e = editor.selected.unwrap();
     let world = &editor.edit_runtime.world;
     assert_eq!(world.get::<Name>(e).unwrap().value, "Pair");

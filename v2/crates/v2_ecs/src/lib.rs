@@ -8,18 +8,25 @@ mod components;
 mod entity;
 mod hierarchy;
 mod json;
+mod layout;
+mod pack;
 mod reflect;
 mod scene;
+mod sprites;
 mod storage;
 mod world;
 
 pub use command::{BlockEdit, CommandBus, CommandError, EditTarget, EditorCommand};
 pub use components::{
-    Active, Camera3D, DirectionalLight, Inactive, MaterialSource, MeshRenderer, Name, Parent,
-    PrefabInstance, PrefabPart, TransformComponent, register_core_types,
+    Active, Atmosphere, Camera3D, Decal, DirectionalLight, FogVolume, Inactive, MaterialSource,
+    MeshRenderer, Name, Palette, Parent, PointLight, PrefabInstance, PrefabPart, SpotLight,
+    TransformComponent, TriggerDecal, register_core_types,
 };
 pub use entity::Entity;
-pub use json::{JsonError, JsonValue, parse_json, to_json_pretty, to_json_string};
+pub use json::{
+    JsonError, JsonValue, parse_json, parse_unique_json, to_json_pretty, to_json_string,
+};
+pub use pack::{Pack, Packer, Unpacker};
 pub use reflect::{
     DynamicValue, EntityVisitable, FieldInfo, FieldMeta, Reflect, ReflectError, TypeInfo,
     TypeRegistry, ValueKind, dynamic_from_json, dynamic_to_json, visit_entity_field,
@@ -29,6 +36,7 @@ pub use scene::{
     capture_scene_snapshot, clear_dead_refs, restore_snapshot, snapshot_from_json,
     snapshot_from_value, snapshot_to_json, snapshot_to_value,
 };
+pub use sprites::{MAX_TILES, Sprite, SpriteAnimation, Tilemap, step_sprites};
 pub use storage::ComponentStorage;
 pub use v2_reflect_derive::Reflect;
 pub use world::World;
@@ -59,6 +67,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_save_has_what_files_leave_out() {
+        let mut types = TypeRegistry::new();
+        types.register::<Patrol>();
+        let mut world = World::new();
+        let e = world.spawn();
+        let patrol = Patrol {
+            cached_step: 7,
+            ..Patrol::default()
+        };
+        world.insert(e, patrol.clone());
+        let mut to = Packer::default();
+        world.pack(&types, &mut to);
+        let bytes = to.finish();
+        let world = World::unpack(&types, &mut Unpacker::new(&bytes)).unwrap();
+        assert_eq!(world.get::<Patrol>(e), Some(&patrol));
+    }
+
     #[derive(Reflect, Clone, Copy, Debug, Default, PartialEq)]
     #[reflect(id = "test.ephemeral", category = "Test")]
     struct EphemeralCache {
@@ -80,6 +106,18 @@ mod tests {
         r.register::<EphemeralCache>();
         r.register::<Mode>();
         r
+    }
+
+    #[test]
+    fn a_camera_has_a_height_without_perspective() {
+        let height = |ortho_height| Camera3D {
+            ortho_height,
+            ..Camera3D::default()
+        };
+        assert!(Reflect::validate(&mut height(1000.0)).is_ok());
+        for wrong in [-1.0, 1000.1, f32::NAN] {
+            assert!(Reflect::validate(&mut height(wrong)).is_err());
+        }
     }
 
     #[test]

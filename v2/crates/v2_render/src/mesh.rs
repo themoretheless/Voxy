@@ -1,10 +1,12 @@
+use crate::simplify::{Surface, simplify};
+use crate::skin_pass::SkinnedVertices;
 use crate::{GpuContext, GpuTexture, Outline};
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::ops::Range;
 use std::sync::Arc;
 use v2_assets::{Material, ModelData, ModelPart, split_node};
-use v2_math::{ByteBuf, Vec3};
+use v2_math::{Aabb, ByteBuf, Vec3};
 use wgpu::util::DeviceExt;
 
 #[derive(Clone, Copy, Debug)]
@@ -19,6 +21,11 @@ pub struct MeshVertex {
 #[derive(Debug)]
 pub(crate) struct GpuPart {
     pub indices: Range<u32>,
+    /// The same with fewer and fewer triangles.
+    pub coarser: Vec<Range<u32>>,
+    /// How far `indices` and each of `coarser` may be off, in units of the mesh.
+    pub errors: Vec<f32>,
+    pub bounds: Aabb,
     pub material: Material,
     pub texture: Option<Arc<GpuTexture>>,
     /// Whether some of its colours let something through.
@@ -28,8 +35,11 @@ pub(crate) struct GpuPart {
 pub struct GpuMesh {
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
+    /// Without those of coarser versions.
     pub index_count: u32,
     pub(crate) parts: Vec<GpuPart>,
+    /// For whole models that can move.
+    pub(crate) skinned: Option<SkinnedVertices>,
 }
 
 impl std::fmt::Debug for GpuMesh {
@@ -54,8 +64,33 @@ fn push_vertex(out: &mut ByteBuf, v: &MeshVertex, color: [f32; 4]) {
     out.push_u32(b | a << 16);
 }
 
+fn bounds_of(positions: impl Iterator<Item = [f32; 3]>) -> Aabb {
+    let points = positions.map(Vec3::from).map(|p| Aabb::new(p, p));
+    let all = points.reduce(|a, b| Aabb::new(a.min.min(b.min), a.max.max(b.max)));
+    all.unwrap_or_default()
+}
+
+impl GpuPart {
+    /// Appends coarser versions to the indices of a mesh, whose vertices from `base` on are those
+    /// of `surface`.
+    fn add_levels(&mut self, surface: &Surface, base: u32, ib: &mut ByteBuf) {
+        for level in simplify(surface) {
+            let first = (ib.len() / 4) as u32;
+            for &index in &level.indices {
+                ib.push_u32(base + index);
+            }
+            self.coarser.push(first..first + level.indices.len() as u32);
+            self.errors.push(level.error);
+        }
+    }
+}
+
 impl GpuMesh {
     pub fn new(gpu: &GpuContext, verts: &[MeshVertex], indices: &[u32]) -> Self {
+        Self::build(gpu, verts, indices, false)
+    }
+
+    fn build(gpu: &GpuContext, verts: &[MeshVertex], indices: &[u32], with_levels: bool) -> Self {
         let mut vb = ByteBuf::with_capacity(verts.len() * VERTEX_SIZE);
         for v in verts {
             push_vertex(&mut vb, v, [1.0; 4]);
@@ -64,8 +99,11 @@ impl GpuMesh {
         for &idx in indices {
             ib.push_u32(idx);
         }
-        let part = GpuPart {
+        let mut part = GpuPart {
             indices: 0..indices.len() as u32,
+            coarser: Vec::new(),
+            errors: vec![0.0],
+            bounds: bounds_of(verts.iter().map(|v| v.pos)),
             material: Material {
                 double_sided: false,
                 ..Material::default()
@@ -73,6 +111,19 @@ impl GpuMesh {
             texture: None,
             has_alpha: false,
         };
+        if with_levels {
+            let positions: Vec<_> = verts.iter().map(|v| v.pos).collect();
+            let normals: Vec<_> = verts.iter().map(|v| v.normal).collect();
+            let uvs: Vec<_> = verts.iter().map(|v| v.uv).collect();
+            let surface = Surface {
+                positions: &positions,
+                normals: &normals,
+                uvs: &uvs,
+                colors: &[],
+                indices,
+            };
+            part.add_levels(&surface, 0, &mut ib);
+        }
         Self::from_bytes(gpu, &vb, &ib, vec![part])
     }
 
@@ -85,7 +136,7 @@ impl GpuMesh {
     ) -> Self {
         let vertices = parts.iter().map(|p| p.mesh.positions.len()).sum::<usize>();
         let mut vb = ByteBuf::with_capacity(vertices * VERTEX_SIZE);
-        let (mut ib, mut done) = (ByteBuf::new(), Vec::new());
+        let (mut ib, mut done, mut bases) = (ByteBuf::new(), Vec::new(), Vec::new());
         for part in parts {
             let mesh = &part.mesh;
             let base = (vb.len() / VERTEX_SIZE) as u32;
@@ -105,10 +156,30 @@ impl GpuMesh {
             let material = model.materials[part.material].clone();
             done.push(GpuPart {
                 indices: first..first + mesh.indices.len() as u32,
+                coarser: Vec::new(),
+                errors: vec![0.0],
+                bounds: bounds_of(mesh.positions.iter().copied()),
                 texture: material.image.map(|i| textures[i].clone()),
                 material,
                 has_alpha: mesh.colors.iter().any(|c| c[3] < 1.0),
             });
+            bases.push(base);
+        }
+        for ((part, done), base) in parts.iter().zip(&mut done).zip(bases) {
+            // Holes would change their shape, and bones move vertices apart.
+            let has_holes = done.material.cutoff.is_some()
+                || done.texture.as_ref().is_some_and(|t| t.has_alpha);
+            if has_holes || !model.skins.is_empty() {
+                continue;
+            }
+            let surface = Surface {
+                positions: &part.mesh.positions,
+                normals: &part.mesh.normals,
+                uvs: &part.mesh.uvs,
+                colors: &part.mesh.colors,
+                indices: &part.mesh.indices,
+            };
+            done.add_levels(&surface, base, &mut ib);
         }
         Self::from_bytes(gpu, &vb, &ib, done)
     }
@@ -126,8 +197,9 @@ impl GpuMesh {
         Self {
             vertex_buffer: buffer("mesh_vb", vb.as_bytes(), wgpu::BufferUsages::VERTEX),
             index_buffer: buffer("mesh_ib", ib.as_bytes(), wgpu::BufferUsages::INDEX),
-            index_count: (ib.len() / 4) as u32,
+            index_count: parts.iter().map(|p| p.indices.len() as u32).sum(),
             parts,
+            skinned: None,
         }
     }
 }
@@ -162,14 +234,16 @@ impl MeshPool {
         };
         for name in BUILTIN_MESHES {
             if let Some((v, i)) = builtin_mesh(name) {
-                pool.upload(gpu, name, &v, &i);
+                let mesh = GpuMesh::new(gpu, &v, &i);
+                pool.meshes.insert(name.to_string(), Arc::new(mesh));
             }
         }
         pool
     }
 
+    /// Large meshes also get coarser versions for when they are far away.
     pub fn upload(&mut self, gpu: &GpuContext, name: &str, verts: &[MeshVertex], indices: &[u32]) {
-        let mesh = GpuMesh::new(gpu, verts, indices);
+        let mesh = GpuMesh::build(gpu, verts, indices, true);
         self.meshes.insert(name.to_string(), Arc::new(mesh));
     }
 
@@ -198,7 +272,13 @@ impl MeshPool {
         let mut upload = |name: &String| {
             let node = split_node(name).1;
             let parts = model.shown(node)?;
-            let build = || Arc::new(GpuMesh::from_model(gpu, model, &parts, textures));
+            let build = || {
+                let mut mesh = GpuMesh::from_model(gpu, model, &parts, textures);
+                if node.is_none() {
+                    mesh.skinned = SkinnedVertices::of(gpu, model);
+                }
+                Arc::new(mesh)
+            };
             let mesh = match node.map(|i| model.nodes[i].parts.clone()) {
                 Some(range) => shared.entry(range).or_insert_with(build).clone(),
                 None => build(),

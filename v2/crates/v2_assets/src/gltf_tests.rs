@@ -612,7 +612,7 @@ fn gltf_reads_skins_and_animations() {
         (Interpolation::Cubic, 9)
     );
     assert_eq!(turns.values[0], [0.0, 0.0, 0.0, 1.0]);
-    assert_eq!(model.notes.len(), 2);
+    assert!(model.notes.is_empty(), "{:?}", model.notes);
 
     // The joints carry the mesh; the place of its own node means nothing.
     let baked = &model.baked()[0].mesh.positions;

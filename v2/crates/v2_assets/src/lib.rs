@@ -2,6 +2,7 @@
 //! readers for `.obj`, `.gltf`, `.png`, `.jpg` and `.wav` (long sounds are read while they play),
 //! and `AssetServer` with mtime hot-reload.
 
+mod bones;
 mod gltf;
 mod handle;
 mod image;
@@ -16,6 +17,7 @@ mod reader;
 mod server;
 mod wav;
 
+pub use bones::{Bone, BoundModel, BoundVertex, MAX_BONES};
 pub use gltf::{parse_gltf, resolve_uri};
 pub use handle::{AssetStorage, Handle};
 pub use image::{ImageData, decode_image};

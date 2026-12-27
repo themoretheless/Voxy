@@ -37,6 +37,21 @@ pub(crate) struct Carrier {
     tick: u64,
 }
 
+v2_ecs::pack!(Link {
+    child,
+    parent,
+    above,
+    at,
+    turn,
+    seen,
+    seen_parent
+});
+v2_ecs::pack!(Carrier {
+    links,
+    parents,
+    tick
+});
+
 /// The nearest object above that has a place, or the parent when none has.
 fn holder(world: &World, child: Entity) -> Option<Entity> {
     let above = |e: &Entity| world.get::<Parent>(*e).map(|p| p.entity);
@@ -50,6 +65,12 @@ fn pose(tr: &TransformComponent) -> Pose {
 }
 
 impl Carrier {
+    /// Whether it can belong to this world.
+    pub fn is_sound(&self, world: &World) -> bool {
+        let fits = |e: Entity| (e.index as usize) < world.slots();
+        self.links.iter().all(|l| fits(l.child))
+    }
+
     /// Learns who hangs on whom. Has to see a new parent before it is moved.
     pub fn learn(&mut self, world: &World) {
         let parents = world.column::<Parent>();

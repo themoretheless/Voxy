@@ -1,19 +1,26 @@
 use crate::carry::Carrier;
+use crate::decals::step_decals;
 use crate::hearing::Hearing;
-use crate::{EngineContext, InputState, MAIN_SCENE};
+use crate::scenes::take_requests;
+use crate::skins::sync_skins;
+use crate::terrain::Streamer;
+use crate::{EngineContext, InputState, LoadGame, MAIN_SCENE, Recorder, SaveGame};
 use std::collections::HashMap;
 use std::sync::Arc;
+use v2_animation::{animate, plant_feet, refresh};
 use v2_assets::{EmbeddedFiles, Generator};
 use v2_audio::{
     AudioEngine, AudioSource, PlaySoundEvent, Sound, is_builtin_clip, sync_audio_world,
 };
 use v2_ecs::{
-    BlockEdit, EditTarget, Entity, MeshRenderer, TypeRegistry, World, WorldSnapshot,
-    restore_snapshot,
+    BlockEdit, Decal, EditTarget, Entity, MeshRenderer, Sprite, Tilemap, TriggerDecal,
+    TypeRegistry, World, WorldSnapshot, restore_snapshot, step_sprites,
 };
+use v2_math::DVec3;
 use v2_physics::{CollisionMesh, MeshCollider, Physics, step_switches};
 use v2_render::{FrameStats, Outline, RenderCamera, WorldRenderer};
 use v2_ui::UiDrawList;
+use v2_ui::game::{UiPainter, UiPlayer};
 use v2_world::{BlockId, VoxelWorld};
 
 /// Strict DAG extension trait implemented by every game crate (no dependency on `v2_editor`!).
@@ -70,7 +77,18 @@ impl Default for FixedClock {
     }
 }
 
+v2_ecs::pack!(FixedClock {
+    fixed_dt,
+    accumulator,
+    ticks
+});
+
 impl FixedClock {
+    /// Whether it can run.
+    pub(crate) fn is_sound(&self) -> bool {
+        self.fixed_dt > 0.0 && self.fixed_dt < 1.0 && self.accumulator.abs() < 1.0
+    }
+
     pub fn accumulate(&mut self, frame_dt: f32) -> u32 {
         self.accumulator += frame_dt.clamp(0.0, 0.1);
         let mut steps = 0;
@@ -100,8 +118,16 @@ pub struct EngineRuntime {
     pub(crate) carrier: Carrier,
     pub(crate) problems: Vec<String>,
     /// Every clip asset already handed to this runtime's mixer.
-    mixer_clips: HashMap<String, Sound>,
-    hearing: Hearing,
+    pub(crate) mixer_clips: HashMap<String, Sound>,
+    pub(crate) hearing: Hearing,
+    pub(crate) terrain: Streamer,
+    /// Where a tool looks at the world. Terrain is loaded there and not around its viewer.
+    pub viewer: Option<DVec3>,
+    /// Who uses the interface of the world and who draws it.
+    pub(crate) player: UiPlayer,
+    pub(crate) painter: UiPainter,
+    /// Writes down what the player does.
+    pub recorder: Option<Recorder>,
 }
 
 impl EditTarget for EngineRuntime {
@@ -124,6 +150,29 @@ pub fn collider_mesh<'a>(world: &'a World, entity: Entity, collider: &'a MeshCol
     drawn.map_or("", |r| &r.mesh)
 }
 
+pub(crate) fn sync_colliders(world: &mut World, ctx: &mut EngineContext) {
+    let mut changes = Vec::new();
+    for (entity, collider) in world.iter::<MeshCollider>() {
+        let key = collider_mesh(world, entity, collider);
+        let (mesh, now) = (ctx.solid(key), world.get::<CollisionMesh>(entity));
+        if mesh.as_ref().map(Arc::as_ptr) != now.map(|now| Arc::as_ptr(&now.0)) {
+            changes.push((entity, mesh));
+        }
+    }
+    for (entity, _) in world.iter::<CollisionMesh>() {
+        if !world.has::<MeshCollider>(entity) {
+            changes.push((entity, None));
+        }
+    }
+    for (entity, mesh) in changes {
+        if let Some(mesh) = mesh {
+            world.insert(entity, CollisionMesh(mesh));
+        } else {
+            world.remove::<CollisionMesh>(entity);
+        }
+    }
+}
+
 impl EngineRuntime {
     pub fn new(ctx: &EngineContext) -> Result<Self, String> {
         let renderer = WorldRenderer::new(&ctx.gpu)?;
@@ -142,6 +191,11 @@ impl EngineRuntime {
             problems: Vec::new(),
             mixer_clips: HashMap::new(),
             hearing: Hearing::default(),
+            terrain: Streamer::default(),
+            viewer: None,
+            player: UiPlayer::default(),
+            painter: UiPainter::default(),
+            recorder: None,
         })
     }
 
@@ -163,8 +217,11 @@ impl EngineRuntime {
         self.carrier = Carrier::default();
         self.carrier.learn(&self.world);
         self.hearing = Hearing::default();
+        self.player = UiPlayer::default();
         self.input.start_over(&self.world);
         self.sync_derived(ctx);
+        self.stop_streaming();
+        self.finish_streaming(ctx);
     }
 
     /// The last thing that went wrong in the game, for display in tools.
@@ -188,9 +245,15 @@ impl EngineRuntime {
     /// One step of the game. Whatever it moves takes along what hangs on it. A scene that it asks
     /// for is there when the step is over.
     pub fn step(&mut self, ctx: &mut EngineContext, plugin: &mut dyn GamePlugin, dt: f32) {
+        match &mut self.recorder {
+            Some(recorder) => recorder.note(&mut self.input),
+            None => self.input.log = None,
+        }
         self.carrier.learn(&self.world);
         self.world.advance_tick();
+        self.stream(ctx, false);
         self.input.sync_actions(&self.world);
+        self.step_ui();
         plugin.fixed_update(&mut self.world, &mut self.voxels, &self.input, dt);
         self.world.sync_active();
         for problem in step_switches(&mut self.world) {
@@ -198,8 +261,16 @@ impl EngineRuntime {
         }
         self.carrier.carry(&mut self.world);
         self.sync_colliders(ctx);
+        let mut problems = sync_skins(&mut self.world, ctx);
+        problems.extend(animate(&mut self.world, dt));
         self.physics.step(&mut self.world, &self.voxels, dt);
+        step_sprites(&mut self.world, dt);
+        step_decals(&mut self.world, dt);
+        self.edit_by_zones();
+        self.voxels.relight();
         self.carrier.carry(&mut self.world);
+        problems.extend(plant_feet(&mut self.world, &self.voxels));
+        problems.into_iter().for_each(|p| self.report(p));
         self.sync_clips(ctx);
         self.hearing.update(&mut self.world, &self.voxels);
         if let Ok(mut mixer) = self.audio.mixer.lock() {
@@ -207,7 +278,11 @@ impl EngineRuntime {
             sync_audio_world(&mut self.world, &mut mixer);
         }
         self.clock.ticks += 1;
+        // They would be gone with the scene.
+        let saves = take_requests::<SaveGame>(&mut self.world);
+        let loads = take_requests::<LoadGame>(&mut self.world);
         self.change_scene(ctx, plugin);
+        self.serve(ctx, saves, loads);
     }
 
     /// Brings everything up to date that is derived from the components: what is switched off and
@@ -220,26 +295,7 @@ impl EngineRuntime {
     /// Gives mesh colliders their geometry. Has to follow any change to them before the next ray
     /// or step.
     pub fn sync_colliders(&mut self, ctx: &mut EngineContext) {
-        let mut changes = Vec::new();
-        for (entity, collider) in self.world.iter::<MeshCollider>() {
-            let key = collider_mesh(&self.world, entity, collider);
-            let (mesh, now) = (ctx.solid(key), self.world.get::<CollisionMesh>(entity));
-            if mesh.as_ref().map(Arc::as_ptr) != now.map(|now| Arc::as_ptr(&now.0)) {
-                changes.push((entity, mesh));
-            }
-        }
-        for (entity, _) in self.world.iter::<CollisionMesh>() {
-            if !self.world.has::<MeshCollider>(entity) {
-                changes.push((entity, None));
-            }
-        }
-        for (entity, mesh) in changes {
-            if let Some(mesh) = mesh {
-                self.world.insert(entity, CollisionMesh(mesh));
-            } else {
-                self.world.remove::<CollisionMesh>(entity);
-            }
-        }
+        sync_colliders(&mut self.world, ctx);
     }
 
     /// Loads everything that the world uses. Drawing includes it; a tool that draws nothing calls
@@ -256,8 +312,23 @@ impl EngineRuntime {
             }
             last = (&renderer.mesh, &renderer.texture);
         }
+        let sprites = self.world.iter::<Sprite>().map(|(_, s)| &s.texture);
+        let maps = self.world.iter::<Tilemap>().map(|(_, m)| &m.texture);
+        let marks = self.world.iter::<Decal>().map(|(_, d)| &d.texture);
+        let templates = self.world.iter::<TriggerDecal>();
+        let templates = templates.map(|(_, d)| &d.texture);
+        for texture in sprites.chain(maps).chain(marks).chain(templates) {
+            if texture != last.1 {
+                ctx.ensure_texture(texture);
+            }
+            last.1 = texture;
+        }
         self.sync_derived(ctx);
+        // A step tells what is wrong with them.
+        sync_skins(&mut self.world, ctx);
+        refresh(&mut self.world);
         self.sync_clips(ctx);
+        ctx.sync_ui(&self.world);
     }
 
     /// Loads sounds referenced by components, including events spawned during this tick.
@@ -290,6 +361,7 @@ impl EngineRuntime {
         outlines: &[Outline],
     ) -> FrameStats {
         self.sync_assets(ctx);
+        self.voxels.relight();
         let stats = self.renderer.render_scene(
             &ctx.gpu,
             &ctx.meshes,

@@ -29,6 +29,32 @@ impl EntityAllocator {
         self.generations.len()
     }
 
+    /// Generations of all slots and the free ones, the next one to be taken last.
+    pub(crate) fn parts(&self) -> (&[u32], &[u32]) {
+        (&self.generations, &self.free)
+    }
+
+    pub(crate) fn from_parts(generations: Vec<u32>, free: Vec<u32>) -> Option<Self> {
+        let mut alive = vec![true; generations.len()];
+        for &index in &free {
+            let slot = alive.get_mut(index as usize)?;
+            if !std::mem::take(slot) {
+                return None;
+            }
+        }
+        (!generations.contains(&0)).then_some(Self {
+            generations,
+            alive,
+            free,
+        })
+    }
+
+    /// Who lives in a slot.
+    pub(crate) fn living(&self, index: u32) -> Option<Entity> {
+        let generation = *self.generations.get(index as usize)?;
+        Some(Entity { index, generation }).filter(|&e| self.is_alive(e))
+    }
+
     pub(crate) fn spawn(&mut self) -> Entity {
         if let Some(index) = self.free.pop() {
             self.alive[index as usize] = true;

@@ -572,9 +572,6 @@ impl Gltf {
                 return Err(format!("node {i}: a vertex has an unknown joint"));
             }
         }
-        if !model.skins.is_empty() {
-            model.notes.push("the skeleton does not move".into());
-        }
         Ok(())
     }
 
@@ -584,9 +581,6 @@ impl Gltf {
             let animation = self.read_animation(from, model.nodes.len(), &mut left);
             let animation = animation.map_err(|e| format!("animation {i}: {e}"))?;
             model.animations.push(animation);
-        }
-        if !model.animations.is_empty() {
-            model.notes.push("animations are not played".into());
         }
         Ok(())
     }

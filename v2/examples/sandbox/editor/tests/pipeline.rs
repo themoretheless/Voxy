@@ -9,17 +9,21 @@ use v2_assets::{AssetSource, AudioClip, FilesystemSource, encode_wav_pcm16};
 use v2_audio::{AudioBus, AudioSource, Occlusion, ReverbZone, room_at, spawn_sfx};
 use v2_ecs::{EditorCommand, Entity, MeshRenderer, TransformComponent, World};
 use v2_editor::{EditorState, McpServer};
-use v2_math::{DVec3, IVec3, Ray, Vec3};
+use v2_math::{DVec3, IVec3, Ray, Vec2, Vec3};
 use v2_physics::{
     CharacterController, CollisionMesh, Joint, JointKind, Layers, MeshCollider, Mover, RigidBody,
     SphereCollider, Surface, Trigger, body_of, pick_entity_or_voxel,
 };
 use v2_runtime::{
-    EngineContext, EngineRuntime, GamePlugin, GameSource, InputKey, InputState, PadControl,
-    SceneDocument, capture_frame, load_game,
+    EngineContext, EngineRuntime, GamePlugin, GameSource, InputKey, InputState, MouseBtn,
+    PadControl, SceneDocument, capture_frame, load_game,
 };
 use v2_sandbox_game::SandboxGame;
+use v2_ui::game::{Locale, LocalizedText, UiControl, UiElement};
 use v2_world::{BlockId, VoxelWorld};
+
+#[path = "../../../../crates/v2_ui/tests/common/mod.rs"]
+mod fonts;
 
 const ROCK: &str = "meshes/rock.obj";
 const HUM: &str = "sounds/hum.wav";
@@ -1528,4 +1532,246 @@ fn the_sandbox_has_wind_an_echo_and_a_hidden_chime() {
     let (gain, has_echo) = hear(&mut runtime, &mut ctx, DVec3::new(0.5, 9.9, -13.5));
     assert!(gain.unwrap() == 1.0 && has_echo, "in sight {gain:?}");
     assert_eq!(ctx.asset_error(), None);
+}
+
+const PAGE: &str = "text/page.json";
+const FONT: &str = "fonts/blocks.ttf";
+
+/// A project whose scene has a text in a font of its own, in two languages, and a button that
+/// asks a switch to put a lamp out.
+fn write_page(project: &Path) -> EditorState {
+    let assets = project.join("assets");
+    fs::create_dir_all(assets.join("text")).unwrap();
+    fs::create_dir_all(assets.join("fonts")).unwrap();
+    let table = r#"{"default":"en","strings":{"off":{"en":"Off {n}","ru":"Выкл {n}"}}}"#;
+    fs::write(assets.join(PAGE), table).unwrap();
+    let font = fonts::TestFont::blocks("Ofabc Вык", 600);
+    fs::write(assets.join(FONT), font.build()).unwrap();
+    let mut state = open_editor(project);
+    let spawn = |state: &mut EditorState, components: &str| {
+        let args = format!(r#"{{"components":{components}}}"#);
+        call_ok(state, "entity.spawn", &args);
+    };
+    spawn(
+        &mut state,
+        r#"{"core.name":{"value":"Lamp"},"scene.group":{"name":"lamp"},"core.transform":{}}"#,
+    );
+    spawn(
+        &mut state,
+        r#"{"core.name":{"value":"Off"},
+            "ui.element":{"x":0.1,"y":0.1,"w":0.4,"h":0.2,"action":"off","color":[0.1,0.2,0.4,1]},
+            "ui.text":{"content":"abc","font":"fonts/blocks.ttf","size":22},
+            "ui.localized_text":{"key":"off","args":[{"name":"n","value":"7"}]},
+            "scene.switch":{"disable":["lamp"]}}"#,
+    );
+    // The first object with a locale counts, and that is the one of the sandbox.
+    set(
+        &mut state,
+        "Language",
+        "ui.locale.table",
+        &format!("\"{PAGE}\""),
+    );
+    state
+}
+
+#[test]
+fn a_user_interface_plays_the_same_from_its_pak() {
+    let tmp = TempDir::new("ui_pak");
+    let mut state = write_page(&tmp.0);
+    // The texts of the sandbox are in another table now.
+    let error = call(&mut state, "project.pack", "{}");
+    assert!(
+        error.contains(PAGE) && error.contains("has no text"),
+        "{error}"
+    );
+    let world = &state.edit_runtime.world;
+    let others = world.iter::<LocalizedText>();
+    let others = others.filter(|(_, t)| t.key != "off").map(|(e, _)| e.index);
+    for index in others.collect::<Vec<_>>() {
+        let args = format!(r#"{{"entity":{index},"component":"ui.localized_text"}}"#);
+        call_ok(&mut state, "component.remove", &args);
+    }
+    // Undo, redo and the file keep all of it.
+    let text = |state: &EditorState| {
+        let runtime = &state.edit_runtime;
+        let scene = SceneDocument::capture(&runtime.world, &runtime.voxels, &state.ctx.types);
+        scene.to_json().unwrap()
+    };
+    let before = text(&state);
+    set(&mut state, "Off", "ui.text.size", "30");
+    let changed = text(&state);
+    assert_ne!(changed, before);
+    call_ok(&mut state, "editor.undo", "{}");
+    assert!(text(&state) == before);
+    call_ok(&mut state, "editor.redo", "{}");
+    call_ok(&mut state, "scene.save", "{}");
+    call_ok(&mut state, "scene.load", "{}");
+    assert!(text(&state) == changed);
+
+    let pak = state.pak_path();
+    call_ok(&mut state, "project.pack", "{}");
+    state.enter_play(&mut SandboxGame).unwrap();
+    let mut played = state.play_runtime.take().unwrap();
+    let run = |ctx: &mut EngineContext, runtime: &mut EngineRuntime| {
+        let mut game = SandboxGame;
+        let (w, h) = (480, 270);
+        runtime.input.viewport_size = Vec2::new(w as f32, h as f32);
+        let lamp = named(&runtime.world, "Lamp");
+        let mut seen = Vec::new();
+        for (step, language) in ["", "ru", ""].into_iter().enumerate() {
+            let locale = named(&runtime.world, "Language");
+            let locale = runtime.world.get_mut::<Locale>(locale).unwrap();
+            locale.language = language.into();
+            runtime.input.on_pointer(Vec2::new(60.0, 40.0));
+            runtime.input.on_button(MouseBtn::Left, step == 1);
+            runtime.step(ctx, &mut game, runtime.clock.fixed_dt);
+            runtime.input.end_step();
+            let ui = runtime.draw_ui(ctx, None, w, h);
+            assert_eq!(ctx.asset_error(), None);
+            // The clock of the HUD is left out: it shows how long the picture took.
+            let (pixels, _) = capture_frame(ctx, runtime, None, w, h).unwrap();
+            let is_off = runtime.world.has::<v2_ecs::Inactive>(lamp);
+            let shapes: Vec<_> = ui.vertices.iter().map(|v| (v.pos, v.uv, v.color)).collect();
+            seen.push((is_off, shapes, pixels));
+        }
+        seen
+    };
+    let expected = run(&mut state.ctx, &mut played);
+    assert_eq!(
+        expected.iter().map(|s| s.0).collect::<Vec<_>>(),
+        [false, false, true]
+    );
+    assert!(expected[0].1 != expected[1].1, "the languages look alike");
+    drop(state);
+    fs::remove_dir_all(tmp.0.join("assets")).unwrap();
+    let mut ctx = EngineContext::new_headless().unwrap();
+    let mut runtime = load_game(&mut ctx, &mut SandboxGame, &GameSource::Pak(pak)).unwrap();
+    assert!(run(&mut ctx, &mut runtime) == expected);
+}
+
+#[test]
+fn broken_texts_block_packing() {
+    let tmp = TempDir::new("ui_errors");
+    let mut state = write_page(&tmp.0);
+    let words = format!("\"{}\"", v2_sandbox_game::WORDS);
+    set(&mut state, "Language", "ui.locale.table", &words);
+    let error = call(&mut state, "project.pack", "{}");
+    assert!(
+        error.contains("has no text `off`, which `Off` shows"),
+        "{error}"
+    );
+    set(&mut state, "Off", "ui.localized_text.key", "\"menu.start\"");
+    call_ok(&mut state, "project.pack", "{}");
+    set(&mut state, "Off", "ui.text.content", "\"漢\"");
+    let error = call(&mut state, "project.pack", "{}");
+    assert!(
+        error.contains("no font of `Off` has the letter `漢`"),
+        "{error}"
+    );
+    set(&mut state, "Off", "ui.text.content", "\"\"");
+    set(&mut state, "Off", "ui.text.font", "\"fonts/gone.ttf\"");
+    let error = call(&mut state, "project.pack", "{}");
+    assert!(
+        error.contains("fonts/gone.ttf") && error.contains("`Off`"),
+        "{error}"
+    );
+    fs::write(tmp.0.join("assets/fonts/gone.ttf"), b"no font").unwrap();
+    let error = call(&mut state, "project.pack", "{}");
+    assert!(error.contains("fonts/gone.ttf"), "{error}");
+    set(&mut state, "Off", "ui.text.font", &format!("\"{FONT}\""));
+    call_ok(&mut state, "project.pack", "{}");
+    let foreign = r#"{"default":"en","strings":{"off":{"en":"Off","ja":"漢"}}}"#;
+    fs::write(tmp.0.join("assets").join(PAGE), foreign).unwrap();
+    let others = state.edit_runtime.world.iter::<LocalizedText>();
+    let others = others.filter(|(_, t)| t.key != "menu.start");
+    let others: Vec<_> = others.map(|(e, _)| e).collect();
+    for e in others {
+        state.edit_runtime.world.remove::<LocalizedText>(e);
+    }
+    set(
+        &mut state,
+        "Language",
+        "ui.locale.table",
+        &format!("\"{PAGE}\""),
+    );
+    let shown: Vec<_> = {
+        let texts = state.edit_runtime.world.iter::<LocalizedText>();
+        texts.map(|(e, _)| e).collect()
+    };
+    for e in shown {
+        state
+            .edit_runtime
+            .world
+            .insert(e, LocalizedText::new("off"));
+    }
+    let error = call(&mut state, "project.pack", "{}");
+    assert!(error.contains("has the letter `漢`"), "{error}");
+    let broken = r#"{"default":"en","strings":{"a":{"en":"{when:date}"}}}"#;
+    fs::write(tmp.0.join("assets").join(PAGE), broken).unwrap();
+    set(
+        &mut state,
+        "Language",
+        "ui.locale.table",
+        &format!("\"{PAGE}\""),
+    );
+    let error = call(&mut state, "project.pack", "{}");
+    assert!(error.contains(PAGE) && error.contains("key `a`"), "{error}");
+}
+
+#[test]
+fn the_sandbox_is_played_with_its_menu() {
+    let tmp = TempDir::new("ui_menu");
+    let mut state = open_editor(&tmp.0);
+    let click = |state: &mut EditorState, action: &str| {
+        let reply = call(state, "ui.click", &format!(r#"{{"action":"{action}"}}"#));
+        call_ok(state, "editor.step", "{}");
+        reply
+    };
+    let error = call(&mut state, "ui.click", r#"{"action":"menu"}"#);
+    assert!(error.contains("editor.play"), "{error}");
+    call_ok(&mut state, "editor.play", "{}");
+    let value = |state: &EditorState, name: &str| {
+        let world = &state.play_runtime.as_ref().unwrap().world;
+        world
+            .get::<UiControl>(named(world, name))
+            .map(|c| c.checked)
+    };
+    assert!(click(&mut state, "nothing").contains("no element"));
+    // It is closed, so nothing in it can be clicked.
+    assert!(click(&mut state, "language_ru").contains("not on the screen"));
+    assert!(!click(&mut state, "menu").contains("error"));
+    assert!(!click(&mut state, "language_ru").contains("error"));
+    call_ok(&mut state, "editor.step", "{}");
+    assert_eq!(
+        ["language_en", "language_ru"].map(|n| value(&state, n)),
+        [Some(false), Some(true)]
+    );
+    let world = &state.play_runtime.as_ref().unwrap().world;
+    assert_eq!(Locale::of(world).unwrap().language, "ru");
+    let slot = named(world, "slot_2");
+    let color = world.get::<UiElement>(slot).unwrap().color;
+    let reply = click(&mut state, "slot_2");
+    assert!(!reply.contains("error"), "{reply}");
+    let world = &state.play_runtime.as_ref().unwrap().world;
+    assert_ne!(world.get::<UiElement>(slot).unwrap().color, color);
+    let start = named(world, "Start").index;
+    call_ok(&mut state, "ui.click", &format!(r#"{{"entity":{start}}}"#));
+    call_ok(&mut state, "editor.step", "{}");
+    assert!(click(&mut state, "language_ru").contains("not on the screen"));
+    // Of several with one action it is the one that can be clicked, whichever came first.
+    let world = &mut state.play_runtime.as_mut().unwrap().world;
+    let shown = world.spawn();
+    let twin = UiElement::new(0.4, 0.4, 0.2, 0.2).acting("language_ru");
+    world.insert(
+        shown,
+        UiElement {
+            layer: 1000,
+            ..twin
+        },
+    );
+    let reply = click(&mut state, "language_ru");
+    assert!(
+        reply.contains(&format!("{}", shown.index)) && !reply.contains("error"),
+        "{reply}"
+    );
 }

@@ -86,6 +86,11 @@ impl Feed {
         }
     }
 
+    /// For a feed that nobody has filled yet.
+    pub fn start_at(&self, frame: usize) {
+        *lock(&self.next) = frame % self.stream.header.frames.max(1);
+    }
+
     pub fn has_failed(&self) -> bool {
         self.has_failed.load(Ordering::Acquire)
     }

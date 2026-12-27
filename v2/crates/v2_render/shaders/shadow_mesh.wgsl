@@ -8,13 +8,17 @@ struct VsOut {
     @location(1) alpha: vec2<f32>,
 };
 
-@vertex
-fn vs_main(in: MeshIn) -> VsOut {
+fn mesh_vertex(in: MeshIn) -> VsOut {
     var out: VsOut;
     out.clip_pos = frame.light_view_proj * vec4<f32>(mesh_position(in), 1.0);
     out.uv = in.uv;
     out.alpha = vec2<f32>(in.color.a * in.base_color.a, in.more.y);
     return out;
+}
+
+@vertex
+fn vs_main(in: MeshIn) -> VsOut {
+    return mesh_vertex(in);
 }
 
 @fragment

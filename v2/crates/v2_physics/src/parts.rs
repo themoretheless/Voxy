@@ -81,6 +81,29 @@ pub(crate) struct Attached {
     seen: (DVec3, Quat),
 }
 
+v2_ecs::pack!(Attached {
+    entity,
+    body,
+    at,
+    turn,
+    seen
+});
+v2_ecs::pack!(Piece {
+    entity,
+    shape,
+    surface,
+    at,
+    turn,
+    offset,
+    axes,
+    size
+});
+v2_ecs::pack!(Mass {
+    center,
+    inv_inertia,
+    turn
+});
+
 impl Attached {
     /// All parts of all bodies, ordered by entity. `old` is the result of the previous step: a
     /// part that was not moved from outside keeps its exact place in the body.
@@ -243,6 +266,17 @@ impl Mass {
             inv_inertia: finite(Vec3::new(inv[0], inv[1], inv[2])),
             turn,
         }
+    }
+
+    /// The same for a body that can turn only about the Z axis of its frame.
+    pub fn flat(mut self) -> Self {
+        let z = self.turn.conjugate().rotate_vec3(Vec3::Z);
+        let share = |z: f32, inv: f32| if z == 0.0 { 0.0 } else { z * z / inv };
+        let inv = self.inv_inertia;
+        let moment = share(z.x, inv.x) + share(z.y, inv.y) + share(z.z, inv.z);
+        self.inv_inertia = finite(Vec3::Z * (1.0 / moment));
+        self.turn = Quat::IDENTITY;
+        self
     }
 }
 

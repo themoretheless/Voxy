@@ -34,3 +34,10 @@ fn vs_ui(
 fn fs_ui(in: UiOut) -> @location(0) vec4<f32> {
     return textureSample(ui_tex, ui_sampler, in.uv) * in.color;
 }
+
+// The texture tells how much of a pixel a glyph covers.
+@fragment
+fn fs_glyph(in: UiOut) -> @location(0) vec4<f32> {
+    let coverage = textureSample(ui_tex, ui_sampler, in.uv).r;
+    return vec4<f32>(in.color.rgb, in.color.a * coverage);
+}

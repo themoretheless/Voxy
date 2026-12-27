@@ -2,6 +2,7 @@
 
 use crate::edit::{OBJECT_KINDS, model_name};
 use crate::prefabs::prefab_label;
+use crate::ui::UI_KINDS;
 use crate::{EditorMode, EditorState, Tool};
 use v2_assets::is_model_key;
 use v2_ecs::{Entity, Inactive, MeshRenderer, Name, PrefabInstance, TransformComponent};
@@ -25,6 +26,8 @@ const JOINT_KINDS: [JointKind; 5] = [
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Menu {
     Add,
+    /// Elements of the user interface, behind the last entry of `Add`.
+    Ui,
     Join,
 }
 
@@ -32,21 +35,22 @@ impl EditorState {
     pub(crate) fn draw_left_column(&mut self, ui: &mut UiContext, column: Rect) {
         let rows = self.edit_runtime.voxels.blocks.ids().count() as f32;
         let editing = self.mode == EditorMode::Edit;
-        let blocks_h = if editing {
+        // A menu needs the room more than the blocks do.
+        let blocks_h = if editing && self.menu.is_none() {
             (PANEL_TOP + rows * ROW + 6.0).min((column.h - 200.0).max(0.0))
         } else {
             0.0
         };
         let scene = Rect::new(column.x, column.y, column.w, column.h - blocks_h);
         self.scene_rect = scene;
-        self.draw_scene_panel(ui, scene, editing);
-        if editing {
+        self.draw_scene_panel(ui, scene, column.h, editing);
+        if blocks_h > 0.0 {
             let rect = Rect::new(column.x, column.y + scene.h, column.w, blocks_h);
             self.draw_block_panel(ui, rect);
         }
     }
 
-    fn draw_scene_panel(&mut self, ui: &mut UiContext, rect: Rect, editing: bool) {
+    fn draw_scene_panel(&mut self, ui: &mut UiContext, rect: Rect, most: f32, editing: bool) {
         ui.begin_panel(rect, "Scene");
         let mut used = 0.0;
         if editing {
@@ -67,8 +71,8 @@ impl EditorState {
                         self.prefabs = self.prefab_keys();
                         let models = self.model_files();
                         // As many as leave some room for the list of objects.
-                        let rows = ((rect.h - 160.0) / 27.0) as usize;
-                        let others = OBJECT_KINDS.len() + self.prefabs.len();
+                        let rows = ((most - 176.0) / 27.0) as usize;
+                        let others = OBJECT_KINDS.len() + self.prefabs.len() + 1;
                         self.models = models.clone().unwrap_or_default();
                         self.models.truncate((rows * 2).saturating_sub(others));
                         self.report(models);
@@ -107,8 +111,10 @@ impl EditorState {
                 let prefabs = self.prefabs.iter().map(|key| prefab_label(key));
                 let models = self.models.iter().map(|key| model_name(key));
                 let labels = OBJECT_KINDS.into_iter().chain(prefabs).chain(models);
-                labels.map(|l| l.chars().take(12).collect()).collect()
+                let labels = labels.map(|l| l.chars().take(12).collect());
+                labels.chain(["UI ...".to_string()]).collect()
             }
+            Menu::Ui => UI_KINDS.map(String::from).to_vec(),
             Menu::Join => {
                 let joints = JOINT_KINDS.iter().map(|k| format!("{k:?}"));
                 let mut labels: Vec<_> = joints.chain(["Part of".to_string()]).collect();
@@ -126,6 +132,11 @@ impl EditorState {
             if ui.button_at(button, label, Color::hex(0x1F4B43)) && !just_opened {
                 self.menu = None;
                 match menu {
+                    Menu::Add if i + 1 == labels.len() => self.menu = Some(Menu::Ui),
+                    Menu::Ui => {
+                        let result = self.add_object(UI_KINDS[i]);
+                        self.report(result);
+                    }
                     Menu::Add => {
                         let file = i.checked_sub(OBJECT_KINDS.len());
                         let prefab = file.and_then(|i| self.prefabs.get(i).cloned());

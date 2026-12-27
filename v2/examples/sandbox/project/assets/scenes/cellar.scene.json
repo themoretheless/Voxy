@@ -161,6 +161,62 @@
         }
       },
       "id": 3
+    },
+    {
+      "components": {
+        "core.name": {
+          "value": "Language"
+        },
+        "ui.locale": {
+          "fallbacks": "",
+          "language": "",
+          "table": "text/sandbox.json"
+        }
+      },
+      "id": 20
+    },
+    {
+      "components": {
+        "core.name": {
+          "value": "BackButton"
+        },
+        "ui.element": {
+          "action": "scene.load:main",
+          "color": [
+            0.12,
+            0.28,
+            0.55,
+            1
+          ],
+          "enabled": true,
+          "h": 0.07,
+          "layer": 0,
+          "w": 0.3,
+          "x": 0.35,
+          "y": 0.9
+        },
+        "ui.localized_text": {
+          "args": [],
+          "key": "cellar.back"
+        },
+        "ui.text": {
+          "align": "Center",
+          "color": [
+            0.95,
+            0.97,
+            1,
+            1
+          ],
+          "content": "",
+          "font": "",
+          "line_spacing": 1,
+          "max_lines": 0,
+          "reference_height": 540,
+          "size": 11,
+          "valign": "Center"
+        }
+      },
+      "id": 21
     }
   ],
   "instances": [

@@ -1,0 +1,20 @@
+{
+  "default": "en",
+  "strings": {
+    "block.brick": { "en": "3 BRICK", "ru": "3 КИРПИЧ" },
+    "block.glow": { "en": "4 GLOW", "ru": "4 СВЕТ" },
+    "block.grass": { "en": "1 GRASS", "ru": "1 ТРАВА" },
+    "block.stone": { "en": "2 STONE", "ru": "2 КАМЕНЬ" },
+    "cellar.back": { "en": "Back to the island", "ru": "Назад на остров" },
+    "menu.cellar": { "en": "To the cellar", "ru": "В подвал" },
+    "menu.language": { "en": "Language", "ru": "Язык" },
+    "menu.open": { "en": "Menu", "ru": "Меню" },
+    "menu.start": { "en": "Start", "ru": "Начать" },
+    "menu.title": { "en": "Voxel Island", "ru": "Воксельный остров" },
+    "menu.volume": { "en": "Volume", "ru": "Громкость" },
+    "stats.placed": {
+      "en": "Placed: {n} {n:plural,one=block|other=blocks}",
+      "ru": "Поставлено: {n} {n:plural,one=блок|few=блока|many=блоков|other=блока}"
+    }
+  }
+}
