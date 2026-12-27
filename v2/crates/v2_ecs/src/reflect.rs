@@ -562,8 +562,8 @@ pub fn dynamic_to_json(val: &DynamicValue) -> JsonValue {
     match val {
         DynamicValue::Null | DynamicValue::Entity(None) => JsonValue::Null,
         DynamicValue::Bool(b) => JsonValue::Bool(*b),
-        DynamicValue::I64(v) => JsonValue::Number(*v as f64),
-        DynamicValue::U64(v) => JsonValue::Number(*v as f64),
+        DynamicValue::I64(v) => JsonValue::whole(*v as i128),
+        DynamicValue::U64(v) => JsonValue::whole(*v as i128),
         DynamicValue::F32(v) => JsonValue::Number(*v as f64),
         DynamicValue::F64(v) => JsonValue::Number(*v),
         DynamicValue::String(s) => JsonValue::String(s.clone()),
@@ -620,6 +620,11 @@ pub fn dynamic_from_json(json: &JsonValue) -> DynamicValue {
         JsonValue::Null => DynamicValue::Null,
         JsonValue::Bool(b) => DynamicValue::Bool(*b),
         JsonValue::Number(n) => DynamicValue::F64(*n),
+        JsonValue::Integer(n) => match (i64::try_from(*n), u64::try_from(*n)) {
+            (Ok(n), _) => DynamicValue::I64(n),
+            (_, Ok(n)) => DynamicValue::U64(n),
+            _ => DynamicValue::F64(*n as f64),
+        },
         JsonValue::String(s) => DynamicValue::String(s.clone()),
         JsonValue::Array(a) => DynamicValue::List(a.iter().map(dynamic_from_json).collect()),
         JsonValue::Object(m) => {

@@ -81,6 +81,16 @@ impl VoxelWorld {
         self.chunks.get(&pos)
     }
 
+    /// Chunks that exist between two blocks, in order.
+    pub fn chunks_between(&self, lo: IVec3, hi: IVec3) -> impl Iterator<Item = (ChunkPos, &Chunk)> {
+        let (lo, hi) = (ChunkPos::from_block(lo).0, ChunkPos::from_block(hi).0);
+        let columns = (lo.x..=hi.x).flat_map(move |x| (lo.y..=hi.y).map(move |y| (x, y)));
+        columns.flat_map(move |(x, y)| {
+            let ends = ChunkPos::new(x, y, lo.z)..=ChunkPos::new(x, y, hi.z);
+            self.chunks.range(ends).map(|(&at, chunk)| (at, chunk))
+        })
+    }
+
     pub fn chunk_count(&self) -> usize {
         self.chunks.len()
     }

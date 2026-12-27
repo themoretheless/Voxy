@@ -1,6 +1,7 @@
 //! Self-written binary archive format `V2PK\x01` with per-entry CRC-32 integrity checks.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::Path;
 
 const MAGIC: &[u8; 5] = b"V2PK\x01";
@@ -73,8 +74,22 @@ impl PakWriter {
         {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        std::fs::write(path, self.write_to_vec()).map_err(|e| e.to_string())
+        replace_file(path.as_ref(), &self.write_to_vec())
     }
+}
+
+/// Writes a file so that a failure on the way leaves the old one as it was.
+pub fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut name = path.file_name().ok_or("not a file name")?.to_os_string();
+    name.push(".tmp");
+    let fresh = path.with_file_name(name);
+    let done = std::fs::File::create(&fresh)
+        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
+        .and_then(|()| std::fs::rename(&fresh, path));
+    done.map_err(|e| {
+        let _ = std::fs::remove_file(&fresh);
+        e.to_string()
+    })
 }
 
 #[derive(Clone, Debug)]

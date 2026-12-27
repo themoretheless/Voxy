@@ -1,18 +1,30 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+/// Whole numbers below it are exact in an `f64`.
+const EXACT: f64 = 9_007_199_254_740_992.0;
+
 /// Self-written JSON value type.
 #[derive(Clone, Debug, PartialEq)]
 pub enum JsonValue {
     Null,
     Bool(bool),
     Number(f64),
+    /// A whole number too large for `Number` to hold exactly.
+    Integer(i128),
     String(String),
     Array(Vec<JsonValue>),
     Object(BTreeMap<String, JsonValue>),
 }
 
 impl JsonValue {
+    pub fn whole(n: i128) -> Self {
+        match (n as f64).abs() < EXACT {
+            true => Self::Number(n as f64),
+            false => Self::Integer(n),
+        }
+    }
+
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Self::String(s) => Some(s),
@@ -23,6 +35,7 @@ impl JsonValue {
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Self::Number(n) => Some(*n),
+            Self::Integer(n) => Some(*n as f64),
             _ => None,
         }
     }
@@ -293,6 +306,11 @@ impl<'a> Parser<'a> {
         if !n.is_finite() {
             return Err(self.err("non-finite number"));
         }
+        if n.abs() >= EXACT
+            && let Ok(whole) = s.parse::<i128>()
+        {
+            return Ok(JsonValue::Integer(whole));
+        }
         Ok(JsonValue::Number(n))
     }
 }
@@ -340,7 +358,7 @@ fn write_json(value: &JsonValue, out: &mut String, step: Option<usize>, depth: u
         JsonValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         JsonValue::Number(n) => {
             if n.is_finite() {
-                if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 {
+                if n.fract() == 0.0 && n.abs() < EXACT {
                     out.push_str(&format!("{:.0}", n));
                 } else {
                     out.push_str(&format!("{n}"));
@@ -349,6 +367,7 @@ fn write_json(value: &JsonValue, out: &mut String, step: Option<usize>, depth: u
                 out.push_str("null");
             }
         }
+        JsonValue::Integer(n) => out.push_str(&n.to_string()),
         JsonValue::String(s) => write_escaped(s, out),
         JsonValue::Array(arr) => {
             if arr.is_empty() {

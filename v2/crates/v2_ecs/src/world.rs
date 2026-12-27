@@ -51,6 +51,16 @@ impl World {
         self.allocator.spawn()
     }
 
+    /// Handles for entities that later `EditorCommand::Respawn`s create, so that commands of one
+    /// batch can refer to each other's objects.
+    pub fn reserve(&mut self, count: usize) -> Vec<Entity> {
+        let entities: Vec<Entity> = (0..count).map(|_| self.spawn()).collect();
+        for &entity in &entities {
+            self.despawn(entity);
+        }
+        entities
+    }
+
     /// Revives a despawned entity under its original handle (used by Undo). The entity comes
     /// back without components. Fails if its slot is occupied.
     pub(crate) fn revive(&mut self, entity: Entity) -> bool {

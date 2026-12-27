@@ -103,11 +103,12 @@ impl AssetServer {
         {
             return Ok(h);
         }
+        // Taken first, so that a file that is still being written is read again.
+        let mtime = self.source.modified(key);
         let bytes = self.source.read_bytes(key)?;
         let text = std::str::from_utf8(&bytes).map_err(|e| format!("OBJ UTF-8 error: {e}"))?;
         let mesh = parse_obj(text)?;
         let handle = self.meshes.insert(mesh);
-        let mtime = self.source.modified(key);
         self.watched.insert(
             key.to_string(),
             WatchEntry {
@@ -125,10 +126,11 @@ impl AssetServer {
         {
             return Ok(h);
         }
+        // Taken first, so that a file that is still being written is read again.
+        let mtime = self.source.modified(key);
         let bytes = self.source.read_bytes(key)?;
         let clip = parse_wav(&bytes)?;
         let handle = self.clips.insert(clip);
-        let mtime = self.source.modified(key);
         self.watched.insert(
             key.to_string(),
             WatchEntry {
@@ -140,41 +142,23 @@ impl AssetServer {
         Ok(handle)
     }
 
-    /// Re-reads any watched asset whose source `mtime` changed, updating its `Handle<T>` slot in place.
-    pub fn poll_hot_reload(&mut self) -> Vec<String> {
-        let mut reloaded = Vec::new();
-        let keys: Vec<String> = self.watched.keys().cloned().collect();
-        for key in keys {
-            let cur_mtime = self.source.modified(&key);
-            let Some(prev) = self.watched.get(&key) else {
-                continue;
-            };
-            if cur_mtime.is_none() || cur_mtime == prev.mtime {
-                continue;
+    /// Forgets every asset whose file has changed or is gone and returns their keys. The next
+    /// `load_*` reads the file again and tells what is wrong with it.
+    pub fn forget_changed(&mut self) -> Vec<String> {
+        let mut changed = Vec::new();
+        self.watched.retain(|key, entry| {
+            if self.source.modified(key) == entry.mtime {
+                return true;
             }
-            let (mesh_h, audio_h) = (prev.mesh, prev.audio);
-            let Ok(bytes) = self.source.read_bytes(&key) else {
-                continue;
-            };
-            let mut ok = false;
-            if let Some(h) = mesh_h
-                && let Ok(text) = std::str::from_utf8(&bytes)
-                && let Ok(mesh) = parse_obj(text)
-            {
-                ok = self.meshes.replace(h, mesh);
+            if let Some(mesh) = entry.mesh {
+                self.meshes.remove(mesh);
             }
-            if let Some(h) = audio_h
-                && let Ok(clip) = parse_wav(&bytes)
-            {
-                ok = self.clips.replace(h, clip) || ok;
+            if let Some(audio) = entry.audio {
+                self.clips.remove(audio);
             }
-            if ok {
-                if let Some(entry) = self.watched.get_mut(&key) {
-                    entry.mtime = cur_mtime;
-                }
-                reloaded.push(key);
-            }
-        }
-        reloaded
+            changed.push(key.clone());
+            false
+        });
+        changed
     }
 }

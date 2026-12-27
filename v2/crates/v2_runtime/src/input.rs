@@ -89,7 +89,14 @@ impl InputState {
         }
     }
 
-    pub fn end_frame(&mut self) {
+    /// The window is no longer in front, so nobody will tell when the keys come up.
+    pub fn release_all(&mut self) {
+        self.keys_down.clear();
+        self.buttons_released.extend(self.buttons_down.drain());
+    }
+
+    /// Forgets what one step has seen.
+    pub fn end_step(&mut self) {
         self.mouse_delta = Vec2::ZERO;
         self.scroll_delta = 0.0;
         self.keys_pressed.clear();

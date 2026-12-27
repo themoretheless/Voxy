@@ -1,7 +1,6 @@
 use crate::{UiContext, UiTextState};
 use v2_ecs::{
-    CommandBus, DynamicValue, EditorCommand, Entity, TypeRegistry, ValueKind, World,
-    clear_dead_refs,
+    DynamicValue, EditorCommand, Entity, TypeRegistry, ValueKind, World, clear_dead_refs,
 };
 use v2_math::{DVec3, Vec3};
 
@@ -26,18 +25,30 @@ fn field_widget_id(entity: Entity, comp_id: &str, field: &str, sub: &str) -> u64
     h
 }
 
-/// Automatically draws every reflected component on `entity` and routes mutations through `CommandBus`.
+/// Values that have no widget. The length of a list comes first, as the rest may not fit.
+fn brief(value: &DynamicValue) -> String {
+    match value {
+        DynamicValue::Entity(Some(e)) => format!("#{}", e.index),
+        DynamicValue::List(items) if !items.is_empty() => {
+            let items: Vec<_> = items.iter().map(brief).collect();
+            format!("{}: {}", items.len(), items.join(" "))
+        }
+        DynamicValue::Entity(None) | DynamicValue::Null | DynamicValue::List(_) => "None".into(),
+        _ => "<composite>".into(),
+    }
+}
+
+/// Automatically draws every reflected component on `entity` and returns the edits made this frame.
 pub fn draw_entity_inspector(
     ui: &mut UiContext,
     text_state: &mut UiTextState,
-    world: &mut World,
+    world: &World,
     types: &TypeRegistry,
-    bus: &mut CommandBus,
     entity: Entity,
-) {
+) -> Vec<EditorCommand> {
     if !world.is_alive(entity) {
         ui.label("No entity selected", v2_math::Color::hex(0x8B949E));
-        return;
+        return Vec::new();
     }
     ui.kv_row(
         "Entity",
@@ -315,15 +326,7 @@ pub fn draw_entity_inspector(
                 DynamicValue::Color(c) => {
                     ui.color_swatch_row(field.name, *c);
                 }
-                DynamicValue::Entity(Some(e)) => {
-                    ui.kv_row(field.name, &format!("#{}", e.index));
-                }
-                DynamicValue::Entity(None) | DynamicValue::Null => {
-                    ui.kv_row(field.name, "None");
-                }
-                _ => {
-                    ui.kv_row(field.name, "<composite>");
-                }
+                other => ui.kv_row(field.name, &brief(other)),
             }
         }
         ui.space(4.0);
@@ -356,7 +359,23 @@ pub fn draw_entity_inspector(
         text_state.buffer.clear();
     }
 
-    for cmd in pending {
-        let _ = bus.apply(world, types, cmd);
+    pending
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_are_shown_with_their_length() {
+        let entity = |index| {
+            let generation = 1;
+            DynamicValue::Entity(Some(Entity { index, generation }))
+        };
+        assert_eq!(brief(&entity(3)), "#3");
+        assert_eq!(brief(&DynamicValue::List(Vec::new())), "None");
+        let gone = DynamicValue::Entity(None);
+        let list = DynamicValue::List(vec![entity(3), entity(17), gone]);
+        assert_eq!(brief(&list), "3: #3 #17 None");
     }
 }

@@ -43,6 +43,8 @@ pub struct AudioMixer {
     pub listener_rot: Quat,
     clips: HashMap<String, Arc<AudioClip>>,
     voices: Vec<Voice>,
+    /// Sources whose sound came to its end since the last sync.
+    finished: Vec<Entity>,
 }
 
 impl AudioMixer {
@@ -55,6 +57,7 @@ impl AudioMixer {
             listener_rot: Quat::IDENTITY,
             clips: HashMap::new(),
             voices: Vec::new(),
+            finished: Vec::new(),
         };
         mixer.preload_builtin_sfx();
         mixer
@@ -66,8 +69,8 @@ impl AudioMixer {
         }
     }
 
-    pub fn register_clip(&mut self, name: impl Into<String>, clip: AudioClip) {
-        self.clips.insert(name.into(), Arc::new(clip));
+    pub fn register_clip(&mut self, name: impl Into<String>, clip: impl Into<Arc<AudioClip>>) {
+        self.clips.insert(name.into(), clip.into());
     }
 
     pub fn has_clip(&self, name: &str) -> bool {
@@ -99,7 +102,10 @@ impl AudioMixer {
             return;
         };
         if self.voices.len() >= MAX_VOICES {
-            self.voices.remove(0);
+            // The oldest passing sound makes room, not the music.
+            let oldest = self.voices.iter().position(|v| v.source_entity.is_none());
+            let Some(oldest) = oldest else { return };
+            self.voices.remove(oldest);
         }
         self.voices.push(Voice {
             clip,
@@ -184,6 +190,8 @@ impl AudioMixer {
 
             if alive {
                 keep.push(voice);
+            } else {
+                self.finished.extend(voice.source_entity);
             }
         }
         self.voices = keep;
@@ -228,6 +236,14 @@ pub fn sync_audio_world(world: &mut World, mixer: &mut AudioMixer) {
         }
     }
 
+    for entity in std::mem::take(&mut mixer.finished) {
+        if let Some(src) = world.get_mut::<AudioSource>(entity) {
+            src.playing &= src.looping;
+        }
+    }
+    let is_heard = |v: &Voice| v.source_entity.is_none_or(|e| world.has::<AudioSource>(e));
+    mixer.voices.retain(is_heard);
+
     // Sync looping/active AudioSource components.
     for (entity, src) in world.iter::<AudioSource>() {
         let pos = src
@@ -240,6 +256,12 @@ pub fn sync_audio_world(world: &mut World, mixer: &mut AudioMixer) {
             .position(|v| v.source_entity == Some(entity));
         match (src.playing, existing_idx) {
             (true, Some(i)) => {
+                if let Some(clip) = mixer.clips.get(&src.clip)
+                    && !Arc::ptr_eq(clip, &mixer.voices[i].clip)
+                {
+                    mixer.voices[i].clip = clip.clone();
+                    mixer.voices[i].pos_frames = 0.0;
+                }
                 mixer.voices[i].gain = src.gain;
                 mixer.voices[i].pitch = src.pitch;
                 mixer.voices[i].position = pos;

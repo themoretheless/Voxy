@@ -1,20 +1,19 @@
 use crate::edit::Stroke;
-use crate::pack::build_pak;
+use crate::pack::{build_pak, scene_text};
 use crate::panels::Menu;
 use crate::{EditorCamera, Tool, run_mcp_stdio};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
-use v2_assets::FilesystemSource;
-use v2_ecs::{CommandBus, Entity, Name, TransformComponent, capture_scene_snapshot};
-use v2_math::{Aabb, Color, Ray, Vec2};
-use v2_physics::{PickHit, collider_bounds, pick_entity_or_voxel};
+use v2_assets::{FilesystemSource, replace_file};
+use v2_ecs::{CommandBus, Entity, Name, capture_scene_snapshot};
+use v2_math::{Color, Ray, Vec2};
 use v2_render::{GpuContext, read_texture_rgba, write_png_rgba};
 use v2_runtime::{
     ASSET_DIR, EngineContext, EngineRuntime, GamePlugin, PAK_FILE, SCENE_FILE, SceneDocument,
     map_mouse_btn,
 };
-use v2_ui::{Rect, UiContext, UiInput, UiTextState, draw_entity_inspector};
+use v2_ui::{Rect, UiContext, UiDrawList, UiInput, UiTextState, draw_entity_inspector};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
@@ -156,6 +155,7 @@ impl EditorState {
         if scene.is_file() {
             state.load_scene(&scene)?;
         }
+        state.edit_runtime.sync_colliders(&mut state.ctx);
         Ok(state)
     }
 
@@ -166,7 +166,8 @@ impl EditorState {
     /// Starts Play-in-Editor by cloning the authored `World` + `VoxelWorld` into an isolated runtime.
     pub fn enter_play(&mut self, _plugin: &mut dyn GamePlugin) -> Result<(), String> {
         let snap = capture_scene_snapshot(&self.edit_runtime.world, &self.ctx.types);
-        let play = EngineRuntime::from_scene(&self.ctx, &snap, self.edit_runtime.voxels.clone())?;
+        let play =
+            EngineRuntime::from_scene(&mut self.ctx, &snap, self.edit_runtime.voxels.clone())?;
         // Play gets fresh entity handles in the same order, so carry the selection over by row.
         self.edit_selection = self.selected;
         let row = self
@@ -200,15 +201,14 @@ impl EditorState {
     pub fn step_once(&mut self, plugin: &mut dyn GamePlugin) {
         if let Some(play) = self.play_runtime.as_mut() {
             play.step(&mut self.ctx, plugin, play.clock.fixed_dt);
+            play.input.end_step();
             self.last_status = format!("Tick {}", play.clock.ticks);
         }
     }
 
     pub fn save_scene(&mut self, path: &Path) -> Result<(), String> {
-        let runtime = &self.edit_runtime;
-        let text =
-            SceneDocument::capture(&runtime.world, &runtime.voxels, &self.ctx.types).to_json()?;
-        std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        let text = scene_text(&self.ctx, &self.edit_runtime)?;
+        replace_file(path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         self.last_status = format!("Saved {}", path.display());
         Ok(())
     }
@@ -226,10 +226,12 @@ impl EditorState {
             .voxels
             .unwrap_or_else(|| self.edit_runtime.voxels.clone());
         self.edit_runtime =
-            EngineRuntime::from_scene(&self.ctx, &scene.entities, voxels).map_err(fail)?;
+            EngineRuntime::from_scene(&mut self.ctx, &scene.entities, voxels).map_err(fail)?;
         self.bus.clear();
         self.stroke = None;
-        self.selected = self.edit_runtime.world.entities().into_iter().next();
+        // The new scene may have another object under the same handle.
+        self.select(None);
+        self.select(self.edit_runtime.world.entities().into_iter().next());
         self.last_status = format!("Loaded {}{note}", path.display());
         Ok(())
     }
@@ -354,23 +356,11 @@ impl EditorState {
         self.ensure_viewport_tex(vp_rect.w as u32, vp_rect.h as u32, format);
         let (_, vp_view, vp_w, vp_h, _) = self.offscreen_viewport.as_ref().unwrap();
 
-        // Compute selection highlight AABB in Edit mode.
-        let sel_aabb = if self.mode == EditorMode::Edit && matches!(self.tool, Tool::Brush(_)) {
-            vp_rect
-                .contains(self.ui_mouse_pos)
-                .then(|| self.brush_preview(self.pointer_ray(vp_rect)))
-                .flatten()
-        } else if self.mode == EditorMode::Edit {
-            self.selected.and_then(|e| {
-                let world = &self.edit_runtime.world;
-                collider_bounds(world, e).or_else(|| {
-                    let tr = world.get::<TransformComponent>(e)?;
-                    let half = tr.scale * 0.6;
-                    Some(Aabb::from_center_half(tr.position.as_vec3(), half))
-                })
-            })
+        let outlines = if self.mode == EditorMode::Edit {
+            let pointer = vp_rect.contains(self.ui_mouse_pos);
+            self.outlines(pointer.then(|| self.pointer_ray(vp_rect)))
         } else {
-            None
+            Vec::new()
         };
 
         if self.last_asset_poll.elapsed().as_millis() >= 500 {
@@ -386,27 +376,16 @@ impl EditorState {
             }
             EditorMode::Play | EditorMode::Paused => None,
         };
-        let stats = if let Some(play) = self.play_runtime.as_mut() {
-            play.render_to_target(
-                &mut self.ctx,
-                vp_view,
-                *vp_w,
-                *vp_h,
-                format,
-                cam_override,
-                None,
-            )
-        } else {
-            self.edit_runtime.render_to_target(
-                &mut self.ctx,
-                vp_view,
-                *vp_w,
-                *vp_h,
-                format,
-                cam_override,
-                sel_aabb,
-            )
-        };
+        let runtime = self.play_runtime.as_mut();
+        let stats = runtime.unwrap_or(&mut self.edit_runtime).render_to_target(
+            &mut self.ctx,
+            vp_view,
+            *vp_w,
+            *vp_h,
+            format,
+            cam_override,
+            &outlines,
+        );
 
         // Build immediate-mode editor chrome around the viewport.
         let mut ui = UiContext::new(UiInput {
@@ -518,24 +497,17 @@ impl EditorState {
             ui.input.mouse_pos = Vec2::new(-1.0, -1.0);
         }
         if let Some(sel) = self.selected {
+            let (text, types) = (&mut self.text_state, &self.ctx.types);
             if let Some(play) = self.play_runtime.as_mut() {
-                draw_entity_inspector(
-                    &mut ui,
-                    &mut self.text_state,
-                    &mut play.world,
-                    &self.ctx.types,
-                    &mut self.play_bus,
-                    sel,
-                );
+                for cmd in draw_entity_inspector(&mut ui, text, &play.world, types, sel) {
+                    let _ = self.play_bus.apply(&mut play.world, types, cmd);
+                }
             } else {
-                draw_entity_inspector(
-                    &mut ui,
-                    &mut self.text_state,
-                    &mut self.edit_runtime.world,
-                    &self.ctx.types,
-                    &mut self.bus,
-                    sel,
-                );
+                let world = &self.edit_runtime.world;
+                for cmd in draw_entity_inspector(&mut ui, text, world, types, sel) {
+                    let result = self.apply(cmd);
+                    self.report(result);
+                }
             }
         } else {
             ui.label("Click an entity to inspect", Color::hex(0x8B949E));
@@ -549,22 +521,24 @@ impl EditorState {
         let by = fh - bot_h;
         ui.draw.rect(0.0, by, fw, bot_h, Color::hex(0x12161D));
         ui.draw.rect(0.0, by, fw, 1.0, Color::hex(0x2E3846));
+        // The end of a long line is cut off, so what matters most comes first.
+        let mut x = 10.0;
+        if let Some(e) = self.ctx.asset_error() {
+            ui.draw.text(x, by + 7.0, e, 1.15, Color::hex(0xFF7B72));
+            x += UiDrawList::text_width(e, 1.15) + 20.0;
+        }
         let status = format!(
-            "{:?} | {:.2} ms | chunks {} | quads {} | draws {} | undo {} | {}",
+            "{:?} | {} | {:.2} ms | chunks {} | quads {} | draws {} | undo {}",
             self.mode,
+            self.last_status,
             stats.cpu_render_ms,
             stats.voxel_chunks,
             stats.voxel_quads,
             stats.mesh_draws,
-            self.bus.undo_len(),
-            self.last_status
+            self.bus.undo_len()
         );
-        let status = match self.ctx.asset_error() {
-            Some(e) => format!("{status} | {e}"),
-            None => status,
-        };
         ui.draw
-            .text(10.0, by + 7.0, &status, 1.15, Color::hex(0x9FB1C6));
+            .text(x, by + 7.0, &status, 1.15, Color::hex(0x9FB1C6));
 
         let draw_list = ui.finish();
 
@@ -619,18 +593,16 @@ impl EditorState {
                     let result = self.join_under(ray, kind);
                     self.report(result);
                 }
+            } else if self.tool == Tool::Attach {
+                if pressed {
+                    let result = self.attach_under(ray);
+                    self.report(result);
+                }
             } else if self.tool != Tool::Select || self.stroke.is_some() {
                 let result = self.update_brush(ray, pressed, self.ui_mouse_down);
                 self.report(result);
-            } else if pressed
-                && let Some(PickHit::Entity { entity, .. }) = pick_entity_or_voxel(
-                    &self.edit_runtime.world,
-                    &self.edit_runtime.voxels,
-                    ray,
-                    120.0,
-                )
-            {
-                self.select(Some(entity));
+            } else if pressed {
+                self.select_under(ray);
             }
         }
 
@@ -827,6 +799,11 @@ impl ApplicationHandler for EditorWindowApp<'_> {
                 };
                 state.scroll(s);
             }
+            WindowEvent::Focused(false) => {
+                if let Some(play) = state.play_runtime.as_mut() {
+                    play.input.release_all();
+                }
+            }
             WindowEvent::KeyboardInput { event: kev, .. } => {
                 if let PhysicalKey::Code(code) = kev.physical_key {
                     let pressed = kev.state == ElementState::Pressed;
@@ -840,11 +817,7 @@ impl ApplicationHandler for EditorWindowApp<'_> {
                 if state.mode == EditorMode::Play
                     && let Some(play) = state.play_runtime.as_mut()
                 {
-                    let steps = play.clock.accumulate(dt);
-                    for _ in 0..steps {
-                        play.step(&mut state.ctx, self.plugin, play.clock.fixed_dt);
-                    }
-                    play.input.end_frame();
+                    play.advance(&mut state.ctx, self.plugin, dt);
                 }
 
                 let frame = match surface.get_current_texture() {

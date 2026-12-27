@@ -9,7 +9,7 @@ mod wav;
 
 pub use handle::{AssetStorage, Handle};
 pub use obj::{MeshData, parse_obj};
-pub use pak::{PakReader, PakWriter, crc32};
+pub use pak::{PakReader, PakWriter, crc32, replace_file};
 pub use server::{AssetServer, AssetSource, FilesystemSource, PakSource};
 pub use wav::{AudioClip, encode_wav_pcm16, parse_wav};
 

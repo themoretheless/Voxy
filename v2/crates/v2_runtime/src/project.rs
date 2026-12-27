@@ -30,6 +30,7 @@ pub fn load_game(
         GameSource::Code => {
             let mut runtime = EngineRuntime::new(ctx)?;
             plugin.setup_world(&mut runtime.world, &mut runtime.voxels);
+            runtime.sync_colliders(ctx);
             return Ok(runtime);
         }
         GameSource::Pak(path) => path,

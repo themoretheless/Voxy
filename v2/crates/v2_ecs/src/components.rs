@@ -25,7 +25,7 @@ impl Name {
     id = "core.parent",
     category = "Core",
     persist,
-    doc = "Optional scene parent entity"
+    doc = "Object this one belongs to. Below a RigidBody it becomes a part of that body"
 )]
 pub struct Parent {
     #[reflect(entity)]
@@ -185,7 +185,9 @@ impl DirectionalLight {
     doc = "PBR 3D mesh rendered in the unified Forward+ pass"
 )]
 pub struct MeshRenderer {
-    #[reflect(doc = "Built-in shape (cube, sphere, cylinder, plane, pyramid) or .obj asset path")]
+    #[reflect(
+        doc = "Built-in shape (cube, sphere, capsule, cylinder, plane, pyramid) or .obj asset path"
+    )]
     pub mesh: String,
     #[reflect(color)]
     pub base_color: Color,

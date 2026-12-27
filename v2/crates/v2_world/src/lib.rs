@@ -86,6 +86,42 @@ mod tests {
     }
 
     #[test]
+    fn rays_along_block_faces_and_from_far_away_hit() {
+        let mut world = VoxelWorld::new();
+        world.set_block(IVec3::new(5, 2, 0), BlockId::BRICK);
+        let hit = |from: DVec3, dir: Vec3, max: f32| {
+            raycast_voxels(&world, from, dir, max).map(|h| h.block.x)
+        };
+        for dir in [
+            Vec3::X,
+            Vec3::new(1.0, 1e-9, 0.0),
+            Vec3::new(1.0, -0.0, 0.0),
+        ] {
+            assert_eq!(hit(DVec3::new(0.0, 2.0, 0.0), dir, 20.0), Some(5));
+        }
+        let far = DVec3::new(-1200.0, 2.5, 0.5);
+        assert_eq!(hit(far, Vec3::X, 2000.0), Some(5));
+        assert_eq!(hit(far, Vec3::X, 1200.0), None);
+    }
+
+    #[test]
+    fn chunks_between_two_blocks() {
+        let mut world = VoxelWorld::new();
+        for x in [-20, -1, 0, 40] {
+            world.set_block(IVec3::new(x, 0, x), BlockId::BRICK);
+        }
+        let found = |lo: i32, hi: i32| {
+            let chunks = world.chunks_between(IVec3::splat(lo), IVec3::splat(hi));
+            chunks.map(|(at, _)| at.x).collect::<Vec<_>>()
+        };
+        assert_eq!(found(-1, 0), [-1, 0]);
+        assert_eq!(found(-17, 15), [-2, -1, 0]);
+        assert_eq!(found(1, 31), [0]);
+        assert_eq!(found(16, 31), []);
+        assert_eq!(found(-1000, 1000), [-2, -1, 0, 2]);
+    }
+
+    #[test]
     fn sandbox_island_generates_non_empty_chunks() {
         let world = VoxelWorld::generate_sandbox_island();
         assert!(

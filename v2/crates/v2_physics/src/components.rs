@@ -1,3 +1,5 @@
+use crate::TriMesh;
+use std::sync::Arc;
 use v2_ecs::{Entity, Reflect, TypeRegistry};
 use v2_math::{DVec3, Quat, Vec3};
 
@@ -7,7 +9,7 @@ use v2_math::{DVec3, Quat, Vec3};
     category = "Physics",
     persist,
     validate = Self::validate,
-    doc = "Axis-aligned box collider centered on the entity transform"
+    doc = "Box collider centered on the entity transform, turns with it"
 )]
 pub struct BoxCollider {
     #[reflect(speed = 0.05, doc = "Half-size extents along X/Y/Z")]
@@ -67,11 +69,94 @@ impl SphereCollider {
 
 #[derive(Reflect, Clone, Copy, Debug, PartialEq)]
 #[reflect(
+    id = "physics.capsule_collider",
+    category = "Physics",
+    persist,
+    validate = Self::validate,
+    doc = "Capsule collider along the local Y axis, ignored next to a box or sphere collider"
+)]
+pub struct CapsuleCollider {
+    #[reflect(speed = 0.05, doc = "Multiplied by the larger of the X and Z scale")]
+    pub radius: f32,
+    #[reflect(
+        speed = 0.05,
+        doc = "From end to end with both caps, multiplied by the Y scale"
+    )]
+    pub height: f32,
+    pub is_static: bool,
+}
+
+impl Default for CapsuleCollider {
+    fn default() -> Self {
+        Self {
+            radius: 0.5,
+            height: 2.0,
+            is_static: true,
+        }
+    }
+}
+
+impl CapsuleCollider {
+    fn validate(&mut self) -> Result<(), String> {
+        if self.radius <= 0.0 || self.height <= 0.0 {
+            return Err("radius and height must be > 0".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Reflect, Clone, Debug, Default, PartialEq)]
+#[reflect(
+    id = "physics.mesh_collider",
+    category = "Physics",
+    persist,
+    doc = "Triangles as an immovable surface for floors, slopes and props, ignored next to any other collider"
+)]
+pub struct MeshCollider {
+    #[reflect(doc = "Built-in mesh or OBJ asset. When empty, the mesh of the MeshRenderer")]
+    pub mesh: String,
+    #[reflect(doc = "Stops things from behind too. Meant for thin sheets, not for closed meshes")]
+    pub two_sided: bool,
+}
+
+/// Triangles of a `MeshCollider`, which does nothing without them. The runtime puts them next to
+/// it and keeps them up to date. They are not saved.
+#[derive(Clone, Debug)]
+pub struct CollisionMesh(pub Arc<TriMesh>);
+
+/// The physics writes the lists at the end of each step, so the game sees every change in exactly
+/// one `fixed_update`. They are ordered by entity and are saved with the scene.
+#[derive(Reflect, Clone, Debug, Default, PartialEq)]
+#[reflect(
+    id = "physics.trigger",
+    category = "Physics",
+    persist,
+    doc = "Makes a zone of the collider next to it: everything passes through, and the lists tell which characters and objects with a RigidBody are inside"
+)]
+pub struct Trigger {
+    #[reflect(
+        entity,
+        read_only,
+        doc = "An assembly is listed by the object that has the RigidBody"
+    )]
+    pub inside: Vec<Entity>,
+    #[reflect(entity, read_only, doc = "Who came in during the last step")]
+    pub entered: Vec<Entity>,
+    #[reflect(
+        entity,
+        read_only,
+        doc = "Who left during the last step. Whoever got through within one step is in both lists"
+    )]
+    pub left: Vec<Entity>,
+}
+
+#[derive(Reflect, Clone, Copy, Debug, PartialEq)]
+#[reflect(
     id = "physics.rigid_body",
     category = "Physics",
     persist,
     validate = Self::validate,
-    doc = "Body moved by gravity and contacts. Needs a collider that is not static"
+    doc = "Body moved by gravity and contacts. Its shapes are its own collider, which must not be static, and the colliders of all objects below it except meshes and zones"
 )]
 pub struct RigidBody {
     #[reflect(speed = 0.1)]
@@ -114,12 +199,21 @@ impl Default for RigidBody {
 }
 
 impl RigidBody {
-    fn validate(&mut self) -> Result<(), String> {
-        if !self.mass.is_finite() || self.mass <= 0.0 {
-            return Err("mass must be > 0".into());
+    pub(crate) fn validate(&mut self) -> Result<(), String> {
+        // The body counts with one over it.
+        let inv_mass = 1.0 / self.mass;
+        if !inv_mass.is_normal() || inv_mass < 0.0 {
+            return Err("mass must be > 0 and below 8e37".into());
         }
         if !self.velocity.is_finite() || !self.angular_velocity.is_finite() {
             return Err("velocity must be finite".into());
+        }
+        if !self.gravity_scale.is_finite() {
+            return Err("gravity_scale must be finite".into());
+        }
+        let amounts = [self.friction, self.restitution, self.angular_damping];
+        if amounts.iter().any(|x| !x.is_finite() || *x < 0.0) {
+            return Err("friction, restitution and angular_damping must be >= 0".into());
         }
         Ok(())
     }
@@ -130,7 +224,8 @@ impl RigidBody {
     id = "physics.character",
     category = "Physics",
     persist,
-    doc = "Swept AABB character controller for voxel + static scenes"
+    validate = Self::validate,
+    doc = "Box that walks, slides along whatever is in its way and pushes bodies, but never turns"
 )]
 pub struct CharacterController {
     #[reflect(speed = 0.05)]
@@ -139,6 +234,12 @@ pub struct CharacterController {
     pub move_speed: f32,
     #[reflect(range = 1.0..=20.0, speed = 0.2)]
     pub jump_speed: f32,
+    #[reflect(
+        range = 0.0..=1e5,
+        speed = 10.0,
+        doc = "Force in newtons with which it pulls what is joined to it and pushes bodies, those at most with 20 times their weight"
+    )]
+    pub strength: f32,
     #[reflect(read_only)]
     pub velocity: Vec3,
     #[reflect(speed = 0.02)]
@@ -155,11 +256,28 @@ impl Default for CharacterController {
             half_extents: Vec3::new(0.32, 0.85, 0.32),
             move_speed: 6.5,
             jump_speed: 8.2,
+            strength: 400.0,
             velocity: Vec3::ZERO,
             yaw: 0.0,
             pitch: 0.0,
             grounded: false,
         }
+    }
+}
+
+impl CharacterController {
+    pub(crate) fn validate(&mut self) -> Result<(), String> {
+        let h = self.half_extents;
+        if !(h.x > 0.0 && h.y > 0.0 && h.z > 0.0) {
+            return Err("half_extents must be > 0".into());
+        }
+        if self.strength.is_nan() || self.strength < 0.0 {
+            return Err("strength must be >= 0".into());
+        }
+        if !self.velocity.is_finite() {
+            return Err("velocity must be finite".into());
+        }
+        Ok(())
     }
 }
 
@@ -248,7 +366,22 @@ impl Default for Joint {
     }
 }
 
+/// Larger numbers of a joint have no meaning and overflow.
+const FAR: f32 = 1e9;
+
 impl Joint {
+    /// Whether the solver can count with it. Amounts below zero do no harm there.
+    pub(crate) fn is_usable(&self) -> bool {
+        let places = [self.anchor, self.target_anchor.as_vec3(), self.axis];
+        let angles = [self.min_angle, self.max_angle, self.motor_speed];
+        let amounts = [self.rest_length, self.stiffness, self.damping];
+        let turn = self.rest_rotation.length();
+        places.iter().all(|p| p.length_sq() < FAR * FAR)
+            && angles.iter().chain(&amounts).all(|x| x.abs() < FAR)
+            && turn.is_finite()
+            && turn > 0.0
+    }
+
     fn validate(&mut self) -> Result<(), String> {
         let r = self.rest_rotation;
         let limits = Vec3::new(self.min_angle, self.max_angle, self.motor_speed);
@@ -280,6 +413,9 @@ impl Joint {
 pub fn register_physics_types(registry: &mut TypeRegistry) {
     registry.register::<BoxCollider>();
     registry.register::<SphereCollider>();
+    registry.register::<CapsuleCollider>();
+    registry.register::<MeshCollider>();
+    registry.register::<Trigger>();
     registry.register::<RigidBody>();
     registry.register::<CharacterController>();
     registry.register::<Joint>();

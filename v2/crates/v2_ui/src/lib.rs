@@ -1,5 +1,5 @@
 //! Self-written immediate-mode UI with a persistent glyph atlas and
-//! automatic Reflect-driven entity Inspector backed by CommandBus.
+//! automatic Reflect-driven entity Inspector.
 
 mod ctx;
 mod draw;
@@ -54,7 +54,9 @@ mod tests {
         ));
 
         ui.begin_panel(Rect::new(900.0, 40.0, 360.0, 640.0), "Inspector");
-        draw_entity_inspector(&mut ui, &mut text_state, &mut world, &types, &mut bus, e);
+        for cmd in draw_entity_inspector(&mut ui, &mut text_state, &world, &types, e) {
+            bus.apply(&mut world, &types, cmd).unwrap();
+        }
         ui.end_panel();
 
         let list = ui.finish();
@@ -81,7 +83,9 @@ mod tests {
             ..UiInput::default()
         });
         ui.begin_panel(Rect::new(900.0, 40.0, 360.0, 640.0), "Inspector");
-        draw_entity_inspector(&mut ui, &mut text_state, &mut world, &types, &mut bus, e);
+        for cmd in draw_entity_inspector(&mut ui, &mut text_state, &world, &types, e) {
+            bus.apply(&mut world, &types, cmd).unwrap();
+        }
         ui.end_panel();
         assert!(text_state.focused_id.is_some());
 
@@ -94,7 +98,9 @@ mod tests {
         });
         text_state.buffer.clear();
         ui.begin_panel(Rect::new(900.0, 40.0, 360.0, 640.0), "Inspector");
-        draw_entity_inspector(&mut ui, &mut text_state, &mut world, &types, &mut bus, e);
+        for cmd in draw_entity_inspector(&mut ui, &mut text_state, &world, &types, e) {
+            bus.apply(&mut world, &types, cmd).unwrap();
+        }
         ui.end_panel();
         assert_eq!(world.get::<Name>(e).unwrap().value, "NewName");
         assert!(text_state.focused_id.is_none());

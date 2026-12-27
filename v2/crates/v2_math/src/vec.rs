@@ -481,6 +481,18 @@ impl IVec3 {
         Self { x, y, z }
     }
 
+    pub const fn splat(v: i32) -> Self {
+        Self::new(v, v, v)
+    }
+
+    pub fn min(self, o: Self) -> Self {
+        Self::new(self.x.min(o.x), self.y.min(o.y), self.z.min(o.z))
+    }
+
+    pub fn max(self, o: Self) -> Self {
+        Self::new(self.x.max(o.x), self.y.max(o.y), self.z.max(o.z))
+    }
+
     #[inline]
     pub fn as_vec3(self) -> Vec3 {
         Vec3::new(self.x as f32, self.y as f32, self.z as f32)

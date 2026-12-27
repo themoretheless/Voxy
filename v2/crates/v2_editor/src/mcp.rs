@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use v2_ecs::{
-    BlockEdit, DynamicValue, EditorCommand, Entity, EntitySnapshot, JsonValue, Reflect, ValueKind,
-    clear_dead_refs, dynamic_from_json, dynamic_to_json, parse_json, to_json_string,
+    BlockEdit, DynamicValue, EditorCommand, Entity, EntitySnapshot, FieldInfo, JsonValue, Reflect,
+    ValueKind, clear_dead_refs, dynamic_from_json, dynamic_to_json, parse_json, to_json_string,
 };
 use v2_math::{DVec3, IVec3, Vec3};
 use v2_physics::JointKind;
@@ -54,7 +54,18 @@ impl McpServer {
                     .and_then(JsonValue::as_str)
                     .unwrap_or("");
                 let args = params.and_then(|p| p.get("arguments"));
-                self.call_tool(state, plugin, name, args).map(|payload| {
+                // The window looks for files while it draws, which nobody does here.
+                state.ctx.poll_assets();
+                let done = self.call_tool(state, plugin, name, args);
+                let runtime = state.play_runtime.as_mut();
+                let runtime = runtime.unwrap_or(&mut state.edit_runtime);
+                runtime.sync_assets(&mut state.ctx);
+                done.map(|mut payload| {
+                    if let JsonValue::Object(map) = &mut payload
+                        && let Some(problem) = state.ctx.asset_error()
+                    {
+                        map.insert("asset_error".into(), JsonValue::String(problem.into()));
+                    }
                     json_obj([(
                         "content",
                         JsonValue::Array(vec![json_obj([
@@ -91,13 +102,18 @@ impl McpServer {
                 | "entity.spawn"
                 | "entity.despawn"
                 | "entity.join"
+                | "entity.attach"
                 | "component.add"
                 | "component.remove"
                 | "voxel.set"
+                | "editor.undo"
+                | "editor.redo"
+                | "scene.load"
         );
         if edits && state.mode != EditorMode::Edit {
             return Err(format!("`{name}` edits the scene: call editor.stop first"));
         }
+        check_arguments(name, args)?;
         match name {
             "schema.list" => {
                 let ids: Vec<JsonValue> = state
@@ -173,8 +189,8 @@ impl McpServer {
                 let info = state.ctx.types.info(&comp);
                 let kind = info.and_then(|i| i.fields.iter().find(|f| f.name == field));
                 let mut new_value = value_from_json(&state.edit_runtime.world, val_json)?;
-                if kind.is_some_and(|f| f.kind == ValueKind::Entity) {
-                    check_reference(&field, &mut new_value)?;
+                if let Some(kind) = kind {
+                    check_references(kind, &mut new_value)?;
                 }
                 state.apply(EditorCommand::SetField {
                     entity: e,
@@ -236,6 +252,13 @@ impl McpServer {
                         .map_err(|e| format!("`axis`: {e}"))?;
                 }
                 state.join(owner, target, kind, pivot, axis)?;
+                Ok(json_obj([("status", JsonValue::String("ok".into()))]))
+            }
+            "entity.attach" => {
+                let world = &state.edit_runtime.world;
+                let entity = req_entity(world, args, "entity")?;
+                let to = req_entity(world, args, "to")?;
+                state.attach(entity, to)?;
                 Ok(json_obj([("status", JsonValue::String("ok".into()))]))
             }
             "component.add" | "component.remove" => {
@@ -309,6 +332,7 @@ impl McpServer {
                 state.stop_play();
                 Ok(json_obj([("mode", JsonValue::String("edit".into()))]))
             }
+            "editor.step" if state.play_runtime.is_none() => Err("call editor.play first".into()),
             "editor.step" => {
                 let ticks = args
                     .and_then(|a| a.get("ticks"))
@@ -405,15 +429,20 @@ fn value_from_json(world: &v2_ecs::World, json: &JsonValue) -> Result<DynamicVal
 }
 
 /// A bare number would be stored without checking what it points to.
-fn check_reference(field: &str, value: &mut DynamicValue) -> Result<(), String> {
+fn check_references(field: &FieldInfo, value: &mut DynamicValue) -> Result<(), String> {
     match value {
+        _ if field.kind != ValueKind::Entity && !field.meta.entity_ref => Ok(()),
+        DynamicValue::List(items) if field.kind == ValueKind::List => items
+            .iter_mut()
+            .try_for_each(|item| check_references(field, item)),
         DynamicValue::Entity(_) => Ok(()),
         DynamicValue::Null => {
             *value = DynamicValue::Entity(None);
             Ok(())
         }
         _ => Err(format!(
-            "`{field}` refers to an object: use {{\"entity\": index}} or null"
+            "`{}` refers to an object: use {{\"entity\": index}} or null",
+            field.name
         )),
     }
 }
@@ -433,9 +462,7 @@ fn component_from_json(
         for (name, v) in map {
             let field = info.fields.iter().find(|f| f.name == name.as_str());
             let field = field.ok_or_else(|| format!("`{id}` has no field `{name}`"))?;
-            if field.kind == ValueKind::Entity {
-                check_reference(name, v)?;
-            }
+            check_references(field, v)?;
         }
     }
     Ok(value)
@@ -479,77 +506,171 @@ fn error_reply(id: JsonValue, code: i32, msg: &str) -> String {
     ]))
 }
 
-fn tool_defs() -> Vec<JsonValue> {
-    const TOOLS: [(&str, &str); 20] = [
-        ("schema.list", "List all reflected component IDs."),
-        (
-            "schema.describe",
-            "Return generated JSON Schema for a component ID.",
-        ),
-        (
-            "world.query",
-            "List alive entities and their reflected components.",
-        ),
-        (
-            "entity.inspect",
-            "Read all reflected component values on an entity.",
-        ),
-        (
-            "entity.patch",
-            "Mutate one component field via CommandBus (undoable).",
-        ),
-        ("entity.spawn", "Spawn an entity via CommandBus (undoable)."),
-        (
-            "entity.despawn",
-            "Despawn an entity via CommandBus (undoable).",
-        ),
-        (
-            "entity.join",
-            "Join `entity` to `target` (or to the world) at x, y, z as a Weld, Point, Hinge, Distance or Spring; optional hinge `axis` (undoable).",
-        ),
-        (
-            "component.add",
-            "Add or replace a component; omitted fields take defaults (undoable).",
-        ),
-        ("component.remove", "Remove a component (undoable)."),
-        ("voxel.get", "Read block ID at integer voxel coordinate."),
-        (
-            "voxel.set",
-            "Set block ID at integer voxel coordinate (undoable).",
-        ),
-        ("editor.undo", "Undo last CommandBus action."),
-        ("editor.redo", "Redo last undone CommandBus action."),
-        ("editor.play", "Start isolated Play-in-Editor runtime."),
-        ("editor.stop", "Stop Play-in-Editor and restore Edit world."),
-        ("editor.step", "Advance Play simulation by N fixed ticks."),
-        (
-            "scene.save",
-            "Save the Edit scene (entities and voxels) to JSON. Default: project scene file.",
-        ),
-        (
-            "scene.load",
-            "Load a scene JSON into the Edit world. Default: project scene file.",
-        ),
-        (
-            "project.pack",
-            "Pack the scene and the assets folder into a playable .pak. Default: project pak file.",
-        ),
-    ];
-    TOOLS
-        .iter()
-        .map(|(name, desc)| {
-            json_obj([
-                ("name", JsonValue::String((*name).into())),
-                ("description", JsonValue::String((*desc).into())),
-                (
-                    "inputSchema",
-                    json_obj([("type", JsonValue::String("object".into()))]),
-                ),
-            ])
-        })
-        .collect()
+/// Name, description and arguments. A `?` marks an argument that may be left out.
+const TOOLS: [(&str, &str, &str); 21] = [
+    ("schema.list", "List all reflected component IDs.", ""),
+    (
+        "schema.describe",
+        "Return generated JSON Schema for a component ID.",
+        "id:string",
+    ),
+    (
+        "world.query",
+        "List alive entities and their reflected components.",
+        "",
+    ),
+    (
+        "entity.inspect",
+        "Read all reflected component values on an entity.",
+        "entity:integer",
+    ),
+    (
+        "entity.patch",
+        "Mutate one component field via CommandBus (undoable).",
+        "entity:integer component:string field:string value:any",
+    ),
+    (
+        "entity.spawn",
+        "Spawn an entity via CommandBus (undoable).",
+        "components?:object",
+    ),
+    (
+        "entity.despawn",
+        "Despawn an entity and everything below it via CommandBus (undoable).",
+        "entity:integer",
+    ),
+    (
+        "entity.join",
+        "Join `entity` to `target` (or to the world) at x, y, z as a Weld, Point, Hinge, Distance or Spring; optional hinge `axis` (undoable).",
+        "entity:integer target?:integer kind:string x:number y:number z:number axis?:any",
+    ),
+    (
+        "entity.attach",
+        "Make `entity` a part of the rigid body `to`: they move and collide as one (undoable).",
+        "entity:integer to:integer",
+    ),
+    (
+        "component.add",
+        "Add or replace a component; omitted fields take defaults (undoable).",
+        "entity:integer component:string value?:any",
+    ),
+    (
+        "component.remove",
+        "Remove a component (undoable).",
+        "entity:integer component:string",
+    ),
+    (
+        "voxel.get",
+        "Read block ID at integer voxel coordinate.",
+        "x:integer y:integer z:integer",
+    ),
+    (
+        "voxel.set",
+        "Set block ID at integer voxel coordinate (undoable).",
+        "x:integer y:integer z:integer block:integer",
+    ),
+    ("editor.undo", "Undo last CommandBus action.", ""),
+    ("editor.redo", "Redo last undone CommandBus action.", ""),
+    ("editor.play", "Start isolated Play-in-Editor runtime.", ""),
+    (
+        "editor.stop",
+        "Stop Play-in-Editor and restore Edit world.",
+        "",
+    ),
+    (
+        "editor.step",
+        "Advance Play simulation by N fixed ticks.",
+        "ticks?:integer",
+    ),
+    (
+        "scene.save",
+        "Save the Edit scene (entities and voxels) to JSON. Default: project scene file.",
+        "path?:string",
+    ),
+    (
+        "scene.load",
+        "Load a scene JSON into the Edit world. Default: project scene file.",
+        "path?:string",
+    ),
+    (
+        "project.pack",
+        "Pack the scene and the assets folder into a playable .pak. Default: project pak file.",
+        "path?:string",
+    ),
+];
+
+/// The arguments of a tool: name, type and whether it is needed.
+fn arguments(spec: &str) -> impl Iterator<Item = (&str, &str, bool)> {
+    spec.split_whitespace().filter_map(|arg| {
+        let (name, kind) = arg.split_once(':')?;
+        let needed = !name.ends_with('?');
+        Some((name.trim_end_matches('?'), kind, needed))
+    })
 }
 
-// Keep unused imports clean if needed.
-#[allow(dead_code)]
-fn _use_dyn(_: DynamicValue) {}
+/// A misspelled argument must not turn into the default one: that could be the project's own scene.
+fn check_arguments(tool: &str, args: Option<&JsonValue>) -> Result<(), String> {
+    let Some((_, _, spec)) = TOOLS.iter().find(|t| t.0 == tool) else {
+        return Err(format!("unknown MCP tool `{tool}`"));
+    };
+    let none = BTreeMap::new();
+    let given = match args {
+        None | Some(JsonValue::Null) => &none,
+        Some(args) => args.as_object().ok_or("arguments must be an object")?,
+    };
+    if let Some(name) = given.keys().find(|k| arguments(spec).all(|a| a.0 != **k)) {
+        let known: Vec<_> = arguments(spec).map(|a| a.0).collect();
+        let known = known.join(", ");
+        return Err(format!(
+            "`{tool}` has no argument `{name}`, it takes: {known}"
+        ));
+    }
+    for (name, kind, needed) in arguments(spec) {
+        let fits = match given.get(name) {
+            None => !needed,
+            Some(JsonValue::Null) => !needed || kind == "any",
+            Some(value) => match kind {
+                "string" => value.as_str().is_some(),
+                "number" => value.as_f64().is_some(),
+                "integer" => value
+                    .as_f64()
+                    .is_some_and(|n| n.fract() == 0.0 && n.abs() <= i32::MAX as f64),
+                "object" => value.as_object().is_some(),
+                _ => true,
+            },
+        };
+        if !fits {
+            return Err(format!("`{tool}` needs `{name}` of type {kind}"));
+        }
+    }
+    Ok(())
+}
+
+fn tool_defs() -> Vec<JsonValue> {
+    let text = |s: &str| JsonValue::String(s.into());
+    let tool = |&(name, desc, spec): &(&str, &str, &str)| {
+        let schema = |(name, kind, _): (&str, &str, bool)| {
+            let kind = match kind {
+                "any" => json_obj([]),
+                _ => json_obj([("type", text(kind))]),
+            };
+            (name.to_string(), kind)
+        };
+        let needed = arguments(spec).filter(|a| a.2).map(|a| text(a.0));
+        let input = json_obj([
+            ("type", text("object")),
+            (
+                "properties",
+                JsonValue::Object(arguments(spec).map(schema).collect()),
+            ),
+            ("required", JsonValue::Array(needed.collect())),
+            ("additionalProperties", JsonValue::Bool(false)),
+        ]);
+        json_obj([
+            ("name", text(name)),
+            ("description", text(desc)),
+            ("inputSchema", input),
+        ])
+    };
+    TOOLS.iter().map(tool).collect()
+}

@@ -3,11 +3,14 @@
 
 use v2_audio::{AudioListener, AudioSource, spawn_sfx};
 use v2_ecs::{
-    Camera3D, DirectionalLight, Entity, MeshRenderer, Name, Reflect, TransformComponent,
+    Camera3D, DirectionalLight, Entity, MeshRenderer, Name, Parent, Reflect, TransformComponent,
     TypeRegistry, World,
 };
 use v2_math::{Color, DVec3, Quat, Ray, Vec3};
-use v2_physics::{BoxCollider, CharacterController, Joint, JointKind, RigidBody, SphereCollider};
+use v2_physics::{
+    BoxCollider, CapsuleCollider, CharacterController, Joint, JointKind, MeshCollider, RigidBody,
+    SphereCollider, Trigger,
+};
 use v2_runtime::{FrameStats, GamePlugin, InputKey, InputState, MouseBtn};
 use v2_ui::UiDrawList;
 use v2_world::{BlockId, VoxelWorld, raycast_voxels};
@@ -40,6 +43,29 @@ impl Default for BuilderState {
     fn default() -> Self {
         Self {
             selected_block: BlockId::BRICK.0 as u32,
+        }
+    }
+}
+
+#[derive(Reflect, Clone, Copy, Debug)]
+#[reflect(
+    id = "sandbox.welcome",
+    category = "Sandbox",
+    persist,
+    doc = "Next to a Trigger: the target spins faster while a character is in the zone"
+)]
+pub struct Welcome {
+    #[reflect(entity, doc = "Object with a Rotator")]
+    pub target: Entity,
+    #[reflect(speed = 0.1)]
+    pub times: f32,
+}
+
+impl Default for Welcome {
+    fn default() -> Self {
+        Self {
+            target: Entity::INVALID,
+            times: 5.0,
         }
     }
 }
@@ -136,6 +162,71 @@ fn spawn_lantern(world: &mut World) {
     }
 }
 
+/// Stool made of five boxes that falls, slides and tips over as one body.
+fn spawn_stool(world: &mut World) {
+    let at = DVec3::new(-0.9, 6.77, 4.4);
+    let seat = spawn_box(world, "Stool", at, Vec3::new(0.9, 0.12, 0.9), 0xA9713F);
+    let body = RigidBody {
+        mass: 4.0,
+        ..RigidBody::default()
+    };
+    make_dynamic(world, seat, body);
+    for (x, z) in [(-0.36, -0.36), (0.36, -0.36), (-0.36, 0.36), (0.36, 0.36)] {
+        let foot = at + DVec3::new(x, -0.41, z);
+        let leg = spawn_box(
+            world,
+            "StoolLeg",
+            foot,
+            Vec3::new(0.12, 0.7, 0.12),
+            0x6B4A2E,
+        );
+        world.insert(leg, Parent { entity: seat });
+    }
+}
+
+/// Log that rolls away when it is kicked.
+fn spawn_log(world: &mut World) {
+    let scale = Vec3::new(0.5, 0.9, 0.5);
+    let at = DVec3::new(0.7, 6.25, 5.4);
+    let log = spawn_box(world, "Log", at, scale, 0x7A5230);
+    world.remove::<BoxCollider>(log);
+    let collider = CapsuleCollider {
+        is_static: false,
+        ..CapsuleCollider::default()
+    };
+    world.insert(log, collider);
+    let body = RigidBody {
+        mass: 6.0,
+        ..RigidBody::default()
+    };
+    world.insert(log, body);
+    if let Some(look) = world.get_mut::<MeshRenderer>(log) {
+        look.mesh = "capsule".into();
+    }
+    if let Some(tr) = world.get_mut::<TransformComponent>(log) {
+        tr.rotation = Quat::from_axis_angle(Vec3::Z, std::f32::consts::FRAC_PI_2);
+    }
+}
+
+/// Zone around the beacon in which it notices the player.
+fn spawn_welcome_zone(world: &mut World, beacon: Entity) {
+    let zone = world.spawn();
+    world.insert(zone, Name::new("BeaconZone"));
+    let at = DVec3::new(0.5, 8.0, 0.5);
+    world.insert(zone, TransformComponent::from_position(at));
+    let collider = BoxCollider {
+        half_extents: Vec3::new(3.6, 2.0, 3.6),
+        is_static: true,
+    };
+    world.insert(zone, collider);
+    world.insert(zone, Trigger::default());
+    let welcome = Welcome {
+        target: beacon,
+        ..Welcome::default()
+    };
+    world.insert(zone, welcome);
+}
+
 #[derive(Default)]
 pub struct SandboxGame;
 
@@ -147,6 +238,7 @@ impl GamePlugin for SandboxGame {
     fn register_types(&mut self, types: &mut TypeRegistry) {
         types.register::<Rotator>();
         types.register::<BuilderState>();
+        types.register::<Welcome>();
     }
 
     fn setup_world(&mut self, world: &mut World, voxels: &mut VoxelWorld) {
@@ -328,6 +420,9 @@ impl GamePlugin for SandboxGame {
                         is_static,
                     },
                 );
+            } else if p.mesh == "cylinder" {
+                // Round, like it looks.
+                world.insert(e, MeshCollider::default());
             } else {
                 world.insert(
                     e,
@@ -344,6 +439,9 @@ impl GamePlugin for SandboxGame {
 
         spawn_vane(world);
         spawn_lantern(world);
+        spawn_stool(world);
+        spawn_log(world);
+        spawn_welcome_zone(world, beacon);
 
         // A pile of crates to walk into.
         for (row, count) in [(0, 3), (1, 2), (2, 1)] {
@@ -386,11 +484,34 @@ impl GamePlugin for SandboxGame {
         input: &InputState,
         dt: f32,
     ) {
+        // Zones that notice the player.
+        let (mut hurried, mut greeted) = (Vec::new(), Vec::new());
+        for (zone, welcome) in world.iter::<Welcome>() {
+            let player = |list: &[Entity]| {
+                let mut list = list.iter();
+                list.any(|&e| world.has::<CharacterController>(e))
+            };
+            if let Some(trigger) = world.get::<Trigger>(zone) {
+                if player(&trigger.inside) {
+                    hurried.push(*welcome);
+                }
+                if player(&trigger.entered) {
+                    let place = world.get::<TransformComponent>(welcome.target);
+                    greeted.extend(place.map(|tr| tr.position));
+                }
+            }
+        }
+        for at in greeted {
+            spawn_sfx(world, "chime", 0.6, 1.5, Some(at));
+        }
+
         // Rotate animated entities.
         let rotators: Vec<_> = world.iter::<Rotator>().map(|(e, &r)| (e, r)).collect();
         for (e, rot) in rotators {
+            let times = hurried.iter().find(|w| w.target == e);
+            let times = times.map_or(1.0, |w| w.times);
             if let Some(tr) = world.get_mut::<TransformComponent>(e) {
-                let d = rot.speed_deg * dt;
+                let d = rot.speed_deg * dt * times;
                 let dq = Quat::from_euler_yxz(d.y.to_radians(), d.x.to_radians(), d.z.to_radians());
                 tr.rotation = (tr.rotation * dq).normalize();
             }

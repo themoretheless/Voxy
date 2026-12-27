@@ -1,4 +1,4 @@
-use crate::GpuContext;
+use crate::{GpuContext, Outline};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 use v2_math::{ByteBuf, Vec3};
@@ -24,7 +24,48 @@ impl std::fmt::Debug for GpuMesh {
     }
 }
 
-const BUILTIN_MESHES: [&str; 5] = ["cube", "sphere", "cylinder", "pyramid", "plane"];
+impl GpuMesh {
+    pub fn new(gpu: &GpuContext, verts: &[MeshVertex], indices: &[u32]) -> Self {
+        let mut vb = ByteBuf::with_capacity(verts.len() * 24);
+        for v in verts {
+            vb.push_f32_array(v.pos);
+            vb.push_f32_array(v.normal);
+        }
+        let mut ib = ByteBuf::with_capacity(indices.len() * 4);
+        for &idx in indices {
+            ib.push_u32(idx);
+        }
+        let buffer = |label, contents, usage| {
+            let label = Some(label);
+            let desc = wgpu::util::BufferInitDescriptor {
+                label,
+                contents,
+                usage,
+            };
+            gpu.device.create_buffer_init(&desc)
+        };
+        Self {
+            vertex_buffer: buffer("mesh_vb", vb.as_bytes(), wgpu::BufferUsages::VERTEX),
+            index_buffer: buffer("mesh_ib", ib.as_bytes(), wgpu::BufferUsages::INDEX),
+            index_count: indices.len() as u32,
+        }
+    }
+}
+
+const BUILTIN_MESHES: [&str; 6] = ["cube", "sphere", "capsule", "cylinder", "pyramid", "plane"];
+
+/// Geometry of a procedural shape that exists without any asset file.
+pub fn builtin_mesh(name: &str) -> Option<(Vec<MeshVertex>, Vec<u32>)> {
+    Some(match name {
+        "cube" => build_cube(),
+        "sphere" => build_sphere(20, 14, 0.0),
+        "capsule" => build_sphere(20, 14, 0.5),
+        "cylinder" => build_cylinder(20),
+        "pyramid" => build_pyramid(),
+        "plane" => build_plane(),
+        _ => return None,
+    })
+}
 
 /// Shared pool of built-in procedural meshes plus uploaded mesh assets.
 #[derive(Debug)]
@@ -37,51 +78,17 @@ impl MeshPool {
         let mut pool = Self {
             meshes: HashMap::new(),
         };
-        let (v, i) = build_cube();
-        pool.upload(gpu, "cube", &v, &i);
-        let (v, i) = build_sphere(20, 14);
-        pool.upload(gpu, "sphere", &v, &i);
-        let (v, i) = build_cylinder(20);
-        pool.upload(gpu, "cylinder", &v, &i);
-        let (v, i) = build_pyramid();
-        pool.upload(gpu, "pyramid", &v, &i);
-        let (v, i) = build_plane();
-        pool.upload(gpu, "plane", &v, &i);
+        for name in BUILTIN_MESHES {
+            if let Some((v, i)) = builtin_mesh(name) {
+                pool.upload(gpu, name, &v, &i);
+            }
+        }
         pool
     }
 
     pub fn upload(&mut self, gpu: &GpuContext, name: &str, verts: &[MeshVertex], indices: &[u32]) {
-        let mut vb = ByteBuf::with_capacity(verts.len() * 24);
-        for v in verts {
-            vb.push_f32_array(v.pos);
-            vb.push_f32_array(v.normal);
-        }
-        let mut ib = ByteBuf::with_capacity(indices.len() * 4);
-        for &idx in indices {
-            ib.push_u32(idx);
-        }
-        let vertex_buffer = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mesh_vb"),
-                contents: vb.as_bytes(),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        let index_buffer = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mesh_ib"),
-                contents: ib.as_bytes(),
-                usage: wgpu::BufferUsages::INDEX,
-            });
-        self.meshes.insert(
-            name.to_string(),
-            GpuMesh {
-                vertex_buffer,
-                index_buffer,
-                index_count: indices.len() as u32,
-            },
-        );
+        let mesh = GpuMesh::new(gpu, verts, indices);
+        self.meshes.insert(name.to_string(), mesh);
     }
 
     /// Procedural shapes that exist without any asset file.
@@ -150,6 +157,36 @@ fn build_cube() -> (Vec<MeshVertex>, Vec<u32>) {
     (v, i)
 }
 
+/// A bar along every edge of the boxes, relative to the middle of the first one.
+pub(crate) fn build_frames(boxes: &[Outline]) -> (Vec<MeshVertex>, Vec<u32>) {
+    const THICKNESS: f32 = 0.045;
+    let (bar, bar_indices) = build_cube();
+    let mut v = Vec::with_capacity(12 * bar.len() * boxes.len());
+    let mut i = Vec::with_capacity(12 * bar_indices.len() * boxes.len());
+    let vec = |[x, y, z]: [f32; 3]| Vec3::new(x, y, z);
+    for edge in 0..12 * boxes.len() {
+        let (outline, axis, nth) = (&boxes[edge / 12], edge % 3, edge / 3);
+        let side = |bit: usize| if nth >> bit & 1 == 0 { -1.0 } else { 1.0 };
+        let half = outline.half.to_array();
+        let (mut middle, mut size) = ([0.0; 3], [THICKNESS; 3]);
+        size[axis] += 2.0 * half[axis];
+        for (bit, k) in [(axis + 1) % 3, (axis + 2) % 3].into_iter().enumerate() {
+            middle[k] = side(bit) * half[k];
+        }
+        let center = (outline.center - boxes[0].center).as_vec3();
+        let base = v.len() as u32;
+        v.extend(bar.iter().map(|corner| {
+            let at = vec(middle) + vec(corner.pos) * vec(size);
+            MeshVertex {
+                pos: (center + outline.rotation.rotate_vec3(at)).to_array(),
+                normal: outline.rotation.rotate_vec3(vec(corner.normal)).to_array(),
+            }
+        }));
+        i.extend(bar_indices.iter().map(|k| base + k));
+    }
+    (v, i)
+}
+
 fn build_plane() -> (Vec<MeshVertex>, Vec<u32>) {
     let mut v = Vec::new();
     let mut i = Vec::new();
@@ -167,10 +204,19 @@ fn build_plane() -> (Vec<MeshVertex>, Vec<u32>) {
     (v, i)
 }
 
-fn build_sphere(segs: u32, rings: u32) -> (Vec<MeshVertex>, Vec<u32>) {
+/// Ball, or a capsule whose halves are moved up and down by `apart`.
+fn build_sphere(segs: u32, rings: u32, apart: f32) -> (Vec<MeshVertex>, Vec<u32>) {
     let mut v = Vec::new();
     let mut i = Vec::new();
-    for r in 0..=rings {
+    let mut circles: Vec<(u32, f32)> = (0..=rings).map(|r| (r, 0.0)).collect();
+    if apart > 0.0 {
+        // Both halves have the circle in the middle.
+        let upper = (0..=rings / 2).map(|r| (r, apart));
+        circles = upper
+            .chain((rings / 2..=rings).map(|r| (r, -apart)))
+            .collect();
+    }
+    for &(r, shift) in &circles {
         let theta = (r as f32 / rings as f32) * std::f32::consts::PI;
         let (st, ct) = theta.sin_cos();
         for s in 0..=segs {
@@ -178,13 +224,13 @@ fn build_sphere(segs: u32, rings: u32) -> (Vec<MeshVertex>, Vec<u32>) {
             let (sp, cp) = phi.sin_cos();
             let n = [st * cp, ct, st * sp];
             v.push(MeshVertex {
-                pos: [n[0] * 0.5, n[1] * 0.5, n[2] * 0.5],
+                pos: [n[0] * 0.5, n[1] * 0.5 + shift, n[2] * 0.5],
                 normal: n,
             });
         }
     }
     let stride = segs + 1;
-    for r in 0..rings {
+    for r in 0..circles.len() as u32 - 1 {
         for s in 0..segs {
             let a = r * stride + s;
             let b = a + stride;

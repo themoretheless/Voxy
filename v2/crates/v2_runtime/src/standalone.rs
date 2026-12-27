@@ -37,7 +37,7 @@ pub fn capture_frame(
         view_formats: &[],
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    let mut stats = runtime.render_to_target(ctx, &view, width, height, format, None, None);
+    let mut stats = runtime.render_to_target(ctx, &view, width, height, format, None, &[]);
 
     if let Some(plugin) = hud_plugin {
         let mut hud = UiDrawList::new(width, height);
@@ -235,6 +235,7 @@ impl ApplicationHandler for StandaloneApp<'_> {
                 surface.configure(&ctx.gpu.device, config);
                 runtime.input.viewport_size = Vec2::new(config.width as f32, config.height as f32);
             }
+            WindowEvent::Focused(false) => runtime.input.release_all(),
             WindowEvent::KeyboardInput { event: kev, .. } => {
                 if let PhysicalKey::Code(code) = kev.physical_key {
                     let pressed = kev.state == ElementState::Pressed;
@@ -269,10 +270,7 @@ impl ApplicationHandler for StandaloneApp<'_> {
                 let dt = now.duration_since(self.last_frame).as_secs_f32();
                 self.last_frame = now;
 
-                let steps = runtime.clock.accumulate(dt);
-                for _ in 0..steps {
-                    runtime.step(ctx, self.plugin, runtime.clock.fixed_dt);
-                }
+                runtime.advance(ctx, self.plugin, dt);
 
                 let frame = match surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(f)
@@ -293,7 +291,7 @@ impl ApplicationHandler for StandaloneApp<'_> {
                     config.height,
                     config.format,
                     None,
-                    None,
+                    &[],
                 );
                 let mut hud = UiDrawList::new(config.width, config.height);
                 self.plugin.draw_hud(
@@ -315,7 +313,6 @@ impl ApplicationHandler for StandaloneApp<'_> {
                     None,
                 );
                 ctx.gpu.queue.present(frame);
-                runtime.input.end_frame();
             }
             _ => {}
         }

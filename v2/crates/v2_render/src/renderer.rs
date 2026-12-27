@@ -1,8 +1,9 @@
+use crate::mesh::{GpuMesh, build_frames};
 use crate::{GpuContext, MeshPool, load_shader_source};
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 use v2_ecs::{DirectionalLight, MeshRenderer, TransformComponent, World};
-use v2_math::{Aabb, ByteBuf, Color, DVec3, Mat4, Quat, Vec2, Vec3, Vec4};
+use v2_math::{ByteBuf, Color, DVec3, Mat4, Quat, Vec2, Vec3, Vec4};
 use v2_ui::{UiDrawList, UiTexture, build_font_atlas_rgba};
 use v2_world::{ChunkPos, VoxelWorld, mesh_chunk};
 use wgpu::util::DeviceExt;
@@ -18,6 +19,15 @@ pub struct RenderCamera {
     pub fov_deg: f32,
     pub near: f32,
     pub far: f32,
+}
+
+/// Edges of a box, drawn over the scene by tools.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outline {
+    pub center: DVec3,
+    pub rotation: Quat,
+    pub half: Vec3,
+    pub color: Color,
 }
 
 impl Default for RenderCamera {
@@ -97,6 +107,8 @@ pub struct WorldRenderer {
 
     gpu_chunks: BTreeMap<ChunkPos, GpuChunk>,
     mesh_slots: Vec<MeshDrawSlot>,
+    /// Outlines of the last picture, those of one colour in one mesh.
+    frames: Vec<(Vec<Outline>, GpuMesh)>,
 }
 
 impl std::fmt::Debug for WorldRenderer {
@@ -518,6 +530,7 @@ impl WorldRenderer {
             cached_viewport_bg: None,
             gpu_chunks: BTreeMap::new(),
             mesh_slots: Vec::new(),
+            frames: Vec::new(),
         })
     }
 
@@ -739,6 +752,26 @@ impl WorldRenderer {
         }
     }
 
+    /// Every zone of a level has an outline, so they are built again only when something changes.
+    fn sync_frames(&mut self, gpu: &GpuContext, outlines: &[Outline]) {
+        let mut groups: Vec<Vec<Outline>> = Vec::new();
+        for &outline in outlines {
+            match groups.iter_mut().find(|g| g[0].color == outline.color) {
+                Some(group) => group.push(outline),
+                None => groups.push(vec![outline]),
+            }
+        }
+        let mut old = std::mem::take(&mut self.frames);
+        for group in groups {
+            let same = old.iter().position(|(outlines, _)| *outlines == group);
+            let mesh = same.map(|i| old.swap_remove(i).1).unwrap_or_else(|| {
+                let (vertices, indices) = build_frames(&group);
+                GpuMesh::new(gpu, &vertices, &indices)
+            });
+            self.frames.push((group, mesh));
+        }
+    }
+
     /// Runs the unified 3-pass Forward+ PBR RenderGraph:
     /// `ShadowPass (3D + Voxels) -> SkyAndOpaquePbrPass (3D + Voxels) -> TonemapPass`.
     #[allow(clippy::too_many_arguments)]
@@ -753,7 +786,7 @@ impl WorldRenderer {
         height: u32,
         target_format: wgpu::TextureFormat,
         camera_override: Option<RenderCamera>,
-        selected_aabb: Option<Aabb>,
+        outlines: &[Outline],
     ) -> FrameStats {
         let started = Instant::now();
         let w = width.max(1);
@@ -813,14 +846,17 @@ impl WorldRenderer {
         self.sync_voxel_chunks(gpu, voxels, cam.position);
 
         // Prepare per-mesh uniform uploads.
-        let mut draw_list: Vec<(String, bool, Mat4, Color, Vec3, f32, f32)> = Vec::new();
+        self.sync_frames(gpu, outlines);
+        let frames = std::mem::take(&mut self.frames);
+        let mut draw_list: Vec<(&GpuMesh, bool, Mat4, Color, Vec3, f32, f32)> = Vec::new();
         for (entity, mr) in world.iter::<MeshRenderer>() {
-            let Some(tr) = world.get::<TransformComponent>(entity) else {
+            let tr = world.get::<TransformComponent>(entity);
+            let (Some(tr), Some(mesh)) = (tr, meshes.get(&mr.mesh)) else {
                 continue;
             };
             let model = tr.to_transform().to_camera_relative_mat4(cam.position);
             draw_list.push((
-                mr.mesh.clone(),
+                mesh,
                 mr.cast_shadows,
                 model,
                 mr.base_color,
@@ -830,35 +866,12 @@ impl WorldRenderer {
             ));
         }
 
-        // Optional crisp selection highlight box rendered through the exact same PBR pipeline.
-        if let Some(aabb) = selected_aabb {
-            let c = aabb.center();
-            let h_ext = aabb.half_extents();
-            let rel_c = (c.as_dvec3() - cam.position).as_vec3();
-            let t = 0.045;
-            let glow = Vec3::new(0.25, 2.2, 1.9);
-            let col = Color::hex(0x3FB9B0);
-            for sy in [-1.0f32, 1.0] {
-                for sz in [-1.0f32, 1.0] {
-                    let p = rel_c + Vec3::new(0.0, sy * h_ext.y, sz * h_ext.z);
-                    let m = Mat4::from_trs(p, Quat::IDENTITY, Vec3::new(h_ext.x * 2.0 + t, t, t));
-                    draw_list.push(("cube".into(), false, m, col, glow, 0.2, 0.0));
-                }
-            }
-            for sx in [-1.0f32, 1.0] {
-                for sz in [-1.0f32, 1.0] {
-                    let p = rel_c + Vec3::new(sx * h_ext.x, 0.0, sz * h_ext.z);
-                    let m = Mat4::from_trs(p, Quat::IDENTITY, Vec3::new(t, h_ext.y * 2.0 + t, t));
-                    draw_list.push(("cube".into(), false, m, col, glow, 0.2, 0.0));
-                }
-            }
-            for sx in [-1.0f32, 1.0] {
-                for sy in [-1.0f32, 1.0] {
-                    let p = rel_c + Vec3::new(sx * h_ext.x, sy * h_ext.y, 0.0);
-                    let m = Mat4::from_trs(p, Quat::IDENTITY, Vec3::new(t, t, h_ext.z * 2.0 + t));
-                    draw_list.push(("cube".into(), false, m, col, glow, 0.2, 0.0));
-                }
-            }
+        // Crisp frames for tools, rendered through the exact same PBR pipeline.
+        for (outlines, mesh) in &frames {
+            let (center, color) = (outlines[0].center, outlines[0].color);
+            let model = Mat4::from_translation((center - cam.position).as_vec3());
+            let glow = Vec3::new(color.r, color.g, color.b) * 4.5;
+            draw_list.push((mesh, false, model, color, glow, 0.2, 0.0));
         }
 
         self.ensure_mesh_slots(&gpu.device, draw_list.len());
@@ -896,16 +909,14 @@ impl WorldRenderer {
             });
             sp.set_bind_group(0, &self.shadow_frame_bg, &[]);
             sp.set_pipeline(&self.shadow_mesh_pipe);
-            for (i, (mesh_name, cast, ..)) in draw_list.iter().enumerate() {
+            for (i, (m, cast, ..)) in draw_list.iter().enumerate() {
                 if !cast {
                     continue;
                 }
-                if let Some(m) = meshes.get(mesh_name) {
-                    sp.set_bind_group(1, &self.mesh_slots[i].bind_group, &[]);
-                    sp.set_vertex_buffer(0, m.vertex_buffer.slice(..));
-                    sp.set_index_buffer(m.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                    sp.draw_indexed(0..m.index_count, 0, 0..1);
-                }
+                sp.set_bind_group(1, &self.mesh_slots[i].bind_group, &[]);
+                sp.set_vertex_buffer(0, m.vertex_buffer.slice(..));
+                sp.set_index_buffer(m.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                sp.draw_indexed(0..m.index_count, 0, 0..1);
             }
             sp.set_pipeline(&self.shadow_voxel_pipe);
             for gc in self.gpu_chunks.values() {
@@ -946,13 +957,11 @@ impl WorldRenderer {
             rp.draw(0..3, 0..1);
 
             rp.set_pipeline(&self.mesh_pbr_pipe);
-            for (i, (mesh_name, ..)) in draw_list.iter().enumerate() {
-                if let Some(m) = meshes.get(mesh_name) {
-                    rp.set_bind_group(1, &self.mesh_slots[i].bind_group, &[]);
-                    rp.set_vertex_buffer(0, m.vertex_buffer.slice(..));
-                    rp.set_index_buffer(m.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                    rp.draw_indexed(0..m.index_count, 0, 0..1);
-                }
+            for (i, (m, ..)) in draw_list.iter().enumerate() {
+                rp.set_bind_group(1, &self.mesh_slots[i].bind_group, &[]);
+                rp.set_vertex_buffer(0, m.vertex_buffer.slice(..));
+                rp.set_index_buffer(m.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                rp.draw_indexed(0..m.index_count, 0, 0..1);
             }
 
             rp.set_pipeline(&self.voxel_pbr_pipe);
@@ -988,9 +997,11 @@ impl WorldRenderer {
 
         gpu.queue.submit(Some(encoder.finish()));
 
+        let mesh_draws = draw_list.len() as u32;
+        self.frames = frames;
         FrameStats {
             cpu_render_ms: started.elapsed().as_secs_f32() * 1000.0,
-            mesh_draws: draw_list.len() as u32,
+            mesh_draws,
             voxel_chunks: self.gpu_chunks.len() as u32,
             voxel_quads,
             ui_batches: 0,

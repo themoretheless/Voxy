@@ -505,24 +505,30 @@ fn joined_bodies_sleep_and_wake_together() {
 fn removing_the_joint_or_its_target_drops_the_load() {
     for target_goes in [false, true] {
         let mut sim = Sim::default();
-        let hook = sim.wall(v(0.0, 5.0, 0.0), Vec3::splat(0.1));
-        let load = sim.cube(v(0.0, 4.0, 0.0), Vec3::splat(0.2), FREE);
-        sim.join(
-            load,
-            Some(hook),
-            JointKind::Distance,
-            v(0.0, 5.0, 0.0),
-            |_| {},
-        );
+        let hung = [0.0, 2.0].map(|x| {
+            let hook = sim.wall(v(x, 5.0, 0.0), Vec3::splat(0.1));
+            let load = sim.cube(v(x, 4.0, 0.0), Vec3::splat(0.2), FREE);
+            sim.join(
+                load,
+                Some(hook),
+                JointKind::Distance,
+                v(x, 5.0, 0.0),
+                |_| {},
+            );
+            (hook, load)
+        });
         sim.run(120);
-        assert!(sim.rb(load).sleeping);
-        if target_goes {
-            sim.world.despawn(hook);
-        } else {
-            sim.world.remove::<Joint>(load);
+        assert!(hung.iter().all(|&(_, load)| sim.rb(load).sleeping));
+        for (i, (hook, load)) in hung.into_iter().enumerate() {
+            if target_goes {
+                sim.world.despawn(hook);
+            } else {
+                sim.world.remove::<Joint>(load);
+            }
+            sim.run(60);
+            let fallen = hung.map(|(_, load)| sim.at(load).position.y < 0.0);
+            assert_eq!(fallen, [true, i == 1], "target goes: {target_goes}");
         }
-        sim.run(60);
-        assert!(sim.at(load).position.y < 0.0, "target goes: {target_goes}");
     }
 }
 
@@ -569,6 +575,38 @@ fn fast_joined_bodies_do_not_pass_through_a_wall() {
             assert!(sim.at(e).position.x < 5.0, "{step}: {:?}", sim.at(e));
         }
     }
+}
+
+#[test]
+fn a_body_that_was_just_hit_passes_what_holds_it() {
+    let fly = |is_solid: bool| {
+        let mut sim = Sim::default();
+        // Too far for the ball.
+        let at = v(1.1, 0.0, 0.0);
+        let hook = match is_solid {
+            true => sim.wall(at, Vec3::splat(0.3)),
+            false => marker(&mut sim, at),
+        };
+        // The ball gives all its speed to the body, which goes much further than expected.
+        let bouncy = RigidBody {
+            restitution: 1.0,
+            ..WEIGHTLESS
+        };
+        let body = sim.cube(DVec3::ZERO, Vec3::splat(0.2), bouncy);
+        sim.join(body, Some(hook), JointKind::Spring, at, |j| {
+            j.max_force = 1.0;
+        });
+        let velocity = Vec3::X * 150.0;
+        sim.ball(v(-1.0, 0.0, 0.0), 0.2, RigidBody { velocity, ..bouncy });
+        [(); 3].map(|()| {
+            sim.run(1);
+            sim.at(body).position.x
+        })
+    };
+    let (solid, empty) = (fly(true), fly(false));
+    assert!(solid[0] > 0.9, "{solid:?}");
+    let same = solid.iter().zip(&empty).all(|(a, b)| (a - b).abs() < 1e-3);
+    assert!(same, "{solid:?} {empty:?}");
 }
 
 #[test]
@@ -744,6 +782,59 @@ fn joint_does_not_drag_a_body_through_blocks_or_walls() {
 }
 
 #[test]
+fn a_shaken_joint_does_not_work_a_body_through_a_wall() {
+    use v2_math::IVec3;
+    use v2_physics::{MeshCollider, TriMesh};
+    use v2_world::BlockId;
+    let mut random = random();
+    for i in 0..160 {
+        // All four walls begin at x = 0, and the last one is not thicker than a triangle.
+        let mut sim = Sim::default();
+        let (at, half) = (v(0.05, 0.0, 0.0), Vec3::new(0.05, 8.0, 8.0));
+        match i % 4 {
+            0 => {
+                for at in 0..16 * 16 {
+                    let cell = IVec3::new(0, at / 16 - 8, at % 16 - 8);
+                    sim.voxels.set_block(cell, BlockId::STONE);
+                }
+            }
+            1 => _ = sim.wall(at, half),
+            2 => _ = mesh(&mut sim, at, closed(half)),
+            _ => {
+                let corners = [(-8.0, -8.0), (-8.0, 8.0), (8.0, 8.0), (8.0, -8.0)];
+                let corners = corners.map(|(y, z)| [0.0, y, z]);
+                let sheet = TriMesh::new(&corners, &[0, 1, 2, 0, 2, 3]).unwrap();
+                let wall = mesh(&mut sim, DVec3::ZERO, sheet);
+                let both = |c: &mut MeshCollider| c.two_sided = true;
+                sim.world.get_mut::<MeshCollider>(wall).map(both);
+            }
+        }
+        let start = v(-1.2, 0.0, 0.0);
+        let hook = marker(&mut sim, start);
+        let axis = Vec3::new(random(), random(), random()).normalize_or_zero();
+        let turn = Quat::from_axis_angle(axis, 3.0 * random());
+        let body = match i / 4 % 4 {
+            0 => sim.cube(start, Vec3::new(0.05, 0.6, 0.05), FREE),
+            1 => sim.cube(start, Vec3::new(0.3, 0.2, 0.2), FREE),
+            2 => sim.cube(start, Vec3::new(0.5, 0.03, 0.4), FREE),
+            _ => sim.capsule(start, turn, (0.12, 1.2), FREE),
+        };
+        sim.turned(body, turn);
+        let kind = [JointKind::Point, JointKind::Weld][i / 16 % 2];
+        sim.join(body, Some(hook), kind, start, |_| {});
+        for step in 0..300 {
+            let x = (step as f64 * 0.1 - 1.2).min(2.0);
+            let place = v(x, 0.3 * random() as f64, 0.3 * random() as f64);
+            let tr = sim.world.get_mut::<TransformComponent>(hook).unwrap();
+            tr.position = place;
+            sim.run(1);
+            let x = sim.at(body).position.x;
+            assert!(x < 0.0, "{i} {kind:?} {step}: {x}");
+        }
+    }
+}
+
+#[test]
 fn cargo_follows_a_platform_that_creeps() {
     for creep in [0.0008, -0.0008] {
         let mut sim = Sim::default();
@@ -841,7 +932,60 @@ fn object_shrunk_to_nothing_does_not_spoil_its_partner() {
         }
         let p = sim.at(a).position;
         assert!((p.y - 1.2).abs() < 0.05, "{kind:?}: {p:?}");
+        // Joined while it is flat.
+        sim.world.get_mut::<TransformComponent>(b).unwrap().scale = Vec3::new(0.0, 1.0, 1.0);
+        sim.join(b, Some(a), kind, p + v(0.5, 0.0, 0.0), |j| {
+            assert!(j.anchor.is_finite() && j.anchor.x == 0.0, "{j:?}");
+        });
+        sim.run(60);
+        assert!(sim.at(a).position.is_finite() && sim.at(b).position.is_finite());
+        // Nothing can turn what has no size, not even the world.
+        let nothing = sim.cube(v(2.0, 3.0, 0.0), Vec3::ZERO, FREE);
+        sim.join(nothing, None, kind, v(2.0, 3.0, 0.0), |_| {});
+        sim.run(60);
+        let p = sim.at(nothing).position;
+        assert!((p - v(2.0, 3.0, 0.0)).length() < 0.01, "{kind:?}: {p:?}");
     }
+}
+
+#[test]
+fn a_joint_far_from_its_body_holds() {
+    for arm in [10.0, 100.0, 1000.0, 2000.0, 3000.0] {
+        for kind in [JointKind::Weld, JointKind::Hinge] {
+            let mut sim = Sim::default();
+            let half = Vec3::new(0.1, 0.2, 0.15);
+            let e = sim.cube(v(arm, 0.0, 0.0), half, RigidBody::default());
+            sim.turned(e, Quat::from_euler_yxz(0.4, 0.5, 0.3));
+            sim.join(e, None, kind, DVec3::ZERO, |_| {});
+            sim.run(240);
+            let p = sim.at(e).position;
+            let off = match kind {
+                JointKind::Weld => (p - v(arm, 0.0, 0.0)).length(),
+                _ => (p.length() - arm).abs(),
+            };
+            assert!(off < 0.005, "{kind:?} {arm}: {p:?}");
+        }
+    }
+    // This is too far for the numbers, but the body must not fly away for good.
+    let mut sim = Sim::default();
+    let far = v(1.0e7, 0.0, 0.0);
+    let e = sim.cube(far, Vec3::splat(0.1), RigidBody::default());
+    sim.join(e, None, JointKind::Weld, DVec3::ZERO, |_| {});
+    sim.run(60);
+    assert!((sim.at(e).position - far).length() < 201.0);
+    assert!(sim.rb(e).velocity.length() < 201.0);
+}
+
+#[test]
+fn a_motor_does_not_spin_faster_than_anything_may() {
+    let mut sim = Sim::default();
+    let wheel = sim.ball(DVec3::ZERO, 0.5, FREE);
+    sim.join(wheel, None, JointKind::Hinge, DVec3::ZERO, |j| {
+        (j.motor_speed, j.motor_torque) = (1.0e6, 1.0e6);
+    });
+    sim.run(60);
+    let spin = sim.rb(wheel).angular_velocity.length();
+    assert!((390.0..401.0).contains(&spin), "{spin}");
 }
 
 #[test]
@@ -910,6 +1054,37 @@ fn flat_plates_are_not_pulled_through_blocks() {
                     assert!(x < 3.15, "{thick} {side} {kind:?} {step}: {x}");
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn numbers_without_a_meaning_do_not_end_the_game() {
+    let spoil: [fn(&mut Joint); 7] = [
+        |j| j.motor_torque = -10.0,
+        |j| j.motor_torque = f32::NAN,
+        |j| j.motor_speed = f32::NAN,
+        |j| j.min_angle = f32::NAN,
+        |j| j.anchor = Vec3::splat(f32::NAN),
+        |j| j.target_anchor = v(1e300, 0.0, 0.0),
+        |j| j.rest_rotation = Quat::new(0.0, 0.0, 0.0, 0.0),
+    ];
+    for (case, spoil) in spoil.into_iter().enumerate() {
+        let mut sim = Sim::with_floor(4);
+        let stack: Vec<_> = (0..3)
+            .map(|i| sim.cube(v(0.0, 1.5 + i as f64, 0.0), HALF, RigidBody::default()))
+            .collect();
+        let at = v(0.5, 2.5, 0.0);
+        let hinge = JointKind::Hinge;
+        let mut j = Joint::connect(&sim.world, stack[1], None, hinge, at, Vec3::Y).unwrap();
+        (j.min_angle, j.max_angle, j.motor_speed) = (-10.0, 10.0, 30.0);
+        sim.world.insert(stack[1], j);
+        sim.run(30);
+        spoil(sim.world.get_mut::<Joint>(stack[1]).unwrap());
+        sim.run(30);
+        for &e in &stack {
+            let at = sim.at(e).position;
+            assert!(at.is_finite() && at.y > 1.4, "{case}: {at:?}");
         }
     }
 }

@@ -61,6 +61,7 @@ pub enum EditorCommand {
         new_value: DynamicValue,
         merge_key: Option<u64>,
     },
+    /// One Undo step. Merges with the previous one by its first command.
     Batch(Vec<EditorCommand>),
 }
 
@@ -165,20 +166,24 @@ impl CommandBus {
         types: &TypeRegistry,
         cmd: EditorCommand,
     ) -> Result<Option<Entity>, CommandError> {
-        let merge = match &cmd {
-            EditorCommand::SetField {
+        let first = match &cmd {
+            EditorCommand::Batch(cmds) => cmds.first(),
+            _ => Some(&cmd),
+        };
+        let merge = match first {
+            Some(EditorCommand::SetField {
                 entity,
                 component_id,
                 field,
                 merge_key: Some(key),
                 ..
-            } => Some(MergeKey::Field(
+            }) => Some(MergeKey::Field(
                 *entity,
                 component_id.clone(),
                 field.clone(),
                 *key,
             )),
-            EditorCommand::SetBlocks { stroke, .. } => Some(MergeKey::Stroke(*stroke)),
+            Some(EditorCommand::SetBlocks { stroke, .. }) => Some(MergeKey::Stroke(*stroke)),
             _ => None,
         };
 
@@ -274,8 +279,16 @@ fn exec_command(
         EditorCommand::Batch(cmds) => {
             let mut inverses = Vec::with_capacity(cmds.len());
             for c in cmds {
-                let (inv, _) = exec_command(target, types, c)?;
-                inverses.push(inv);
+                match exec_command(target, types, c) {
+                    Ok((inverse, _)) => inverses.push(inverse),
+                    Err(e) => {
+                        // All or nothing.
+                        for inverse in inverses.iter().rev() {
+                            exec_command(target, types, inverse)?;
+                        }
+                        return Err(e);
+                    }
+                }
             }
             inverses.reverse();
             Ok((EditorCommand::Batch(inverses), None))

@@ -7,9 +7,9 @@ mod renderer;
 mod shaders;
 
 pub use gpu::GpuContext;
-pub use mesh::{MeshPool, MeshVertex};
+pub use mesh::{MeshPool, MeshVertex, builtin_mesh};
 pub use png::{encode_png_rgba, write_png_rgba};
-pub use renderer::{FrameStats, RenderCamera, WorldRenderer, read_texture_rgba};
+pub use renderer::{FrameStats, Outline, RenderCamera, WorldRenderer, read_texture_rgba};
 pub use shaders::load_shader_source;
 
 #[cfg(test)]

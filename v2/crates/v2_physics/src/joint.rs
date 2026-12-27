@@ -1,5 +1,6 @@
 //! Joint constraints, solved in the same substeps as contacts and warm started the same way.
-use crate::contact::{Body, Row, Soft, mul};
+use crate::contact::{Body, Row, Soft};
+use crate::narrow::{UNIT, mul};
 use crate::{Joint, JointKind};
 use v2_ecs::{Entity, TransformComponent, World};
 use v2_math::{DVec3, Quat, Vec3};
@@ -109,10 +110,16 @@ pub struct Link {
     pub active: bool,
     /// An end is being moved from outside, so the bodies must not fall asleep.
     pub driven: bool,
-    /// Attachment points in the frames of the bodies, in metres.
+    /// Greatest force, or torque at an arm of a metre, of a character that holds something.
+    pub strength: f32,
+    /// Attachment points in the frames of the joined objects, in metres.
     anchors: [Vec3; 2],
-    /// Hinge axis in the frame of the target.
+    /// The same in the frames of the bodies, which can consist of several objects.
+    held: [Vec3; 2],
+    /// Hinge axis in the frame of body A.
     axis: Vec3,
+    /// Rotation of B relative to A at rest.
+    rest: Quat,
     /// From the origin of A to the origin of B at the start of the step.
     d: Vec3,
     impulses: Impulses,
@@ -123,6 +130,10 @@ impl Link {
     pub fn collect(world: &World, out: &mut Vec<Link>) {
         out.clear();
         out.extend(world.iter::<Joint>().filter_map(|(owner, &joint)| {
+            // It would take everything along that it holds.
+            if !joint.is_usable() {
+                return None;
+            }
             let own = End::of(world, owner)?;
             let (target, target_anchor) = if joint.to_world {
                 (End::world_point(joint.target_anchor), Vec3::ZERO)
@@ -139,8 +150,11 @@ impl Link {
                 bodies: [0; 2],
                 active: false,
                 driven: false,
+                strength: f32::INFINITY,
                 anchors: [target_anchor, joint.anchor * own.scale],
+                held: [Vec3::ZERO; 2],
                 axis: unit_or(joint.axis, Vec3::Y),
+                rest: joint.rest_rotation,
                 d: Vec3::ZERO,
                 impulses: Impulses::default(),
             })
@@ -169,8 +183,16 @@ impl Link {
         self.anchors != old.anchors
     }
 
-    pub fn attach(&mut self, bodies: [usize; 2], origins: [DVec3; 2]) {
+    /// `frames` are the poses of the joined objects in their bodies.
+    pub fn attach(&mut self, bodies: [usize; 2], origins: [DVec3; 2], frames: [(Vec3, Quat); 2]) {
         self.bodies = bodies;
+        let [(_, turn_a), (_, turn_b)] = frames;
+        self.held = std::array::from_fn(|i| {
+            let (at, turn) = frames[i];
+            at + turn.rotate_vec3(self.anchors[i])
+        });
+        self.axis = turn_a.rotate_vec3(self.axis);
+        self.rest = turn_a * self.rest * turn_b.conjugate();
         self.d = (origins[1] - origins[0]).as_vec3();
         self.active = true;
     }
@@ -204,8 +226,8 @@ impl Link {
 
     fn arms(&self, a: &Body, b: &Body) -> [Vec3; 2] {
         [
-            a.rot.rotate_vec3(self.anchors[0]),
-            b.rot.rotate_vec3(self.anchors[1]),
+            a.rot.rotate_vec3(self.held[0]),
+            b.rot.rotate_vec3(self.held[1]),
         ]
     }
 
@@ -223,7 +245,7 @@ impl Link {
 
     /// Rotation of B away from its rest orientation, world space.
     fn twist(&self, a: &Body, b: &Body) -> Quat {
-        b.rot * (a.rot * self.joint.rest_rotation).conjugate()
+        b.rot * (a.rot * self.rest).conjugate()
     }
 
     fn angle(&self, a: &Body, b: &Body) -> f32 {
@@ -259,7 +281,7 @@ impl Link {
         let (mut a, mut b) = self.load(bodies);
         match self.joint.kind {
             JointKind::Weld | JointKind::Hinge => self.solve_fixed(&mut a, &mut b, soft, h),
-            JointKind::Point => self.solve_point(&mut a, &mut b, soft),
+            JointKind::Point => self.solve_point(&mut a, &mut b, soft, h),
             JointKind::Distance => self.solve_distance(&mut a, &mut b, soft, h),
             // A spring has no position error to correct, so it is done after the first pass.
             JointKind::Spring if soft.is_some() => self.solve_distance(&mut a, &mut b, soft, h),
@@ -278,7 +300,7 @@ impl Link {
         }
     }
 
-    fn solve_point(&mut self, a: &mut Body, b: &mut Body, soft: Option<Soft>) {
+    fn solve_point(&mut self, a: &mut Body, b: &mut Body, soft: Option<Soft>, h: f32) {
         let soft = soft.unwrap_or(Soft::RIGID);
         let arms = self.arms(a, b);
         let [ra, rb] = arms;
@@ -291,8 +313,8 @@ impl Link {
         let speed = b.v + b.w.cross(rb) - a.v - a.w.cross(ra);
         let old = self.impulses.linear;
         let add = solve3(&k, speed + pull) * -soft.mass_scale - old * soft.impulse_scale;
-        self.impulses.linear = old + add;
-        push(a, b, arms, add);
+        self.impulses.linear = capped(old + add, self.strength * h);
+        push(a, b, arms, self.impulses.linear - old);
     }
 
     /// Weld or hinge: the attachment point and the rotation solved as one system. Solved in turn
@@ -304,7 +326,7 @@ impl Link {
         let axis = a.rot.rotate_vec3(self.axis);
         let (dirs, error) = if is_hinge {
             let t1 = across(axis);
-            let own = self.joint.rest_rotation.conjugate();
+            let own = self.rest.conjugate();
             let own = b.rot.rotate_vec3(own.rotate_vec3(self.axis));
             let lean = axis.cross(own);
             // Opposite axes have no preferred way back, so pick one.
@@ -339,18 +361,20 @@ impl Link {
             wanted[5] *= block.inv[5];
         }
         let add = block.backward(wanted);
-        let linear = Vec3::new(add[0], add[1], add[2]);
-        let across_axis = dirs[0] * add[3] + dirs[1] * add[4];
-        let angular = across_axis + dirs[2] * add[5];
-        push(a, b, arms, linear);
-        turn(a, b, angular);
-        self.impulses.linear = old.linear + linear;
-        self.impulses.angular = if is_hinge {
+        let most = self.strength * h;
+        self.impulses.linear = capped(old.linear + Vec3::new(add[0], add[1], add[2]), most);
+        push(a, b, arms, self.impulses.linear - old.linear);
+        let (mut before, mut add_turn) = (old.angular, dirs[0] * add[3] + dirs[1] * add[4]);
+        let around = dirs[2] * add[5];
+        if is_hinge {
             // The axis turned since the impulse was stored.
-            old.angular - axis * axis.dot(old.angular) + across_axis
+            before -= axis * axis.dot(before);
+            turn(a, b, around);
         } else {
-            old.angular + angular
-        };
+            add_turn += around;
+        }
+        self.impulses.angular = capped(before + add_turn, most);
+        turn(a, b, self.impulses.angular - before);
     }
 
     /// Motor and limits of a hinge. Returns the impulse to add around the axis.
@@ -368,7 +392,8 @@ impl Link {
         if mass <= 0.0 {
             return 0.0;
         }
-        let cap = j.motor_torque * h;
+        // A game may write anything here, and `clamp` would panic.
+        let cap = (j.motor_torque * h).max(0.0);
         let wanted = mass * (j.motor_speed.to_radians() - speed);
         let total = (self.impulses.motor + wanted).clamp(-cap, cap);
         speed += (total - self.impulses.motor) / mass;
@@ -388,9 +413,9 @@ impl Link {
             };
             let old = self.impulses.limits[i];
             // Yields to a load, but not to the motor that pushes against it.
-            let load = (old + sign * self.impulses.motor).clamp(0.0, old);
+            let load = (old + sign * self.impulses.motor).max(0.0).min(old);
             let add = -mass * s.mass_scale * (sign * speed + bias) - s.impulse_scale * load;
-            let total = (old + add).max(0.0);
+            let total = (old + add).max(0.0).min(self.strength * h);
             speed += sign * (total - old) / mass;
             self.impulses.limits[i] = total;
         }
@@ -417,10 +442,11 @@ impl Link {
             let pull = (stretch * soft.bias_rate).clamp(-MAX_PULL_SPEED, MAX_PULL_SPEED);
             -row.mass * soft.mass_scale * (row.speed(a, b) + pull) - soft.impulse_scale * old
         };
-        let mut total = old + add;
+        let mut most = self.strength * h;
         if j.max_force > 0.0 {
-            total = total.clamp(-j.max_force * h, j.max_force * h);
+            most = most.min(j.max_force * h);
         }
+        let total = (old + add).clamp(-most, most);
         row.apply(a, b, total - old);
         self.impulses.along = total;
     }
@@ -536,17 +562,29 @@ impl Block {
             l: [[0.0; 6]; 6],
             inv: [0.0; 6],
         };
-        let (still_a, still_b) = (at_rest(a), at_rest(b));
-        for i in 0..6 {
-            let (mut ra, mut rb) = (still_a, still_b);
-            if i < 3 {
-                let e = [Vec3::X, Vec3::Y, Vec3::Z][i];
-                push(&mut ra, &mut rb, arms, e);
-            } else {
-                turn(&mut ra, &mut rb, dirs[i - 3]);
+        // For a small body on a long arm only a tiny part of these numbers is left for the last
+        // rows, so all of this needs the extra digits.
+        let straight = f64::from(a.inv_mass) + f64::from(b.inv_mass);
+        let mut rows: [[f64; 6]; 6] = Default::default();
+        for (i, row) in rows.iter_mut().enumerate().take(3) {
+            row[i] = straight;
+        }
+        for (body, arm) in [(a, arms[0]), (b, arms[1])] {
+            if body.inv_inertia == [Vec3::ZERO; 3] {
+                continue;
             }
-            // Nearly singular for long arms, so the factors need the extra digits.
-            let mut row = block.speeds(&ra, &rb).map(f64::from);
+            let [x, y, z] = UNIT.map(|e| arm.cross(e));
+            let moments = [x, y, z, dirs[0], dirs[1], dirs[2]].map(double);
+            let [x, y, z] = body.inv_inertia.map(double);
+            for i in 0..6 {
+                let m = moments[i];
+                let spin = [dot(x, m), dot(y, m), dot(z, m)];
+                for j in 0..=i {
+                    rows[i][j] += dot(spin, moments[j]);
+                }
+            }
+        }
+        for (i, mut row) in rows.into_iter().enumerate() {
             let scale = row[i];
             for j in 0..i {
                 for k in 0..j {
@@ -557,7 +595,7 @@ impl Block {
                 block.l[i][j] = row[j] * block.inv[j];
                 row[i] -= row[j] * block.l[i][j];
             }
-            block.inv[i] = if row[i] > scale * 1e-9 {
+            block.inv[i] = if row[i] > scale * 1e-12 {
                 1.0 / row[i]
             } else {
                 0.0
@@ -602,7 +640,15 @@ impl Block {
     }
 }
 
-fn solve3(k: &[Vec3; 3], v: Vec3) -> Vec3 {
+fn double(v: Vec3) -> [f64; 3] {
+    v.to_array().map(f64::from)
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+pub fn solve3(k: &[Vec3; 3], v: Vec3) -> Vec3 {
     let across = k[1].cross(k[2]);
     let det = k[0].dot(across);
     if det.abs() < f32::MIN_POSITIVE {
@@ -626,7 +672,7 @@ fn wrap(angle: f32) -> f32 {
 }
 
 /// Axis times angle of the shorter way around.
-fn rotation_vector(q: Quat) -> Vec3 {
+pub fn rotation_vector(q: Quat) -> Vec3 {
     let sign = if q.w < 0.0 { -1.0 } else { 1.0 };
     let v = Vec3::new(q.x, q.y, q.z) * sign;
     let len = v.length();

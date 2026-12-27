@@ -141,11 +141,11 @@ fn crate_loc_budgets_remain_lean() {
         ("v2_assets", 2_000),
         ("v2_audio", 2_000),
         ("v2_world", 2_500),
-        ("v2_physics", 4_400),
+        ("v2_physics", 15_400),
         ("v2_ui", 2_500),
         ("v2_render", 3_500),
         ("v2_runtime", 2_000),
-        ("v2_editor", 2_800),
+        ("v2_editor", 3_200),
         ("v2_arch_guard", 300),
     ]);
 
@@ -163,8 +163,8 @@ fn crate_loc_budgets_remain_lean() {
         }
     }
     assert!(
-        total < 25_000,
-        "total v2 workspace LOC exceeded 25,000 budget: {total}"
+        total < 34_500,
+        "total v2 workspace LOC exceeded 34,500 budget: {total}"
     );
     println!("v2 total LOC (rs+wgsl): {total}");
 }

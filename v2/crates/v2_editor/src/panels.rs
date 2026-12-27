@@ -92,7 +92,10 @@ impl EditorState {
     ) -> f32 {
         let labels: Vec<String> = match menu {
             Menu::Add => OBJECT_KINDS.iter().map(|k| k.to_string()).collect(),
-            Menu::Join => JOINT_KINDS.iter().map(|k| format!("{k:?}")).collect(),
+            Menu::Join => {
+                let joints = JOINT_KINDS.iter().map(|k| format!("{k:?}"));
+                joints.chain(["Part of".to_string()]).collect()
+            }
         };
         for (i, label) in labels.iter().enumerate() {
             let (column, row) = ((i % 2) as f32, (i / 2) as f32);
@@ -104,7 +107,9 @@ impl EditorState {
                         let result = self.add_object(label);
                         self.report(result);
                     }
-                    Menu::Join => self.tool = Tool::Join(JOINT_KINDS[i]),
+                    Menu::Join => {
+                        self.tool = JOINT_KINDS.get(i).map_or(Tool::Attach, |&k| Tool::Join(k))
+                    }
                 }
             }
         }
@@ -113,24 +118,25 @@ impl EditorState {
 
     fn draw_object_rows(&mut self, ui: &mut UiContext, height: f32) {
         let world = &self.active_runtime().world;
-        let entities = world.entities();
+        let entities = world.outline();
         let visible = ((height / ROW) as usize).max(1);
         let last_top = entities.len().saturating_sub(visible) as f32;
         let mut top = self.scene_scroll.clamp(0.0, last_top);
 
         // Follow the selection when it changes, e.g. after a click in the viewport.
         if self.revealed != self.selected
-            && let Some(row) = entities.iter().position(|&e| Some(e) == self.selected)
+            && let Some(row) = entities.iter().position(|e| Some(e.0) == self.selected)
         {
             top = top.clamp((row + 1).saturating_sub(visible) as f32, row as f32);
         }
 
         let mut clicked = None;
-        for &e in entities.iter().skip(top as usize).take(visible) {
+        for &(e, depth) in entities.iter().skip(top as usize).take(visible) {
             let label = world
                 .get::<Name>(e)
                 .map(|n| n.value.clone())
                 .unwrap_or_else(|| format!("Entity #{}", e.index));
+            let label = "  ".repeat(depth.min(4)) + &label;
             if ui.selectable_row(&label, self.selected == Some(e)) {
                 clicked = Some(e);
             }
@@ -200,6 +206,7 @@ impl EditorState {
             Tool::Join(kind) => {
                 format!("{kind:?}: click the object or block to join to   Esc: cancel")
             }
+            Tool::Attach => "Part of: click the body to attach to   Esc: cancel".to_string(),
             Tool::Brush(block) if block == BlockId::AIR || self.shift => {
                 "Erase: drag to remove blocks   Esc: select tool".to_string()
             }

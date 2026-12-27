@@ -6,6 +6,7 @@ extern crate self as v2_ecs;
 mod command;
 mod components;
 mod entity;
+mod hierarchy;
 mod json;
 mod reflect;
 mod scene;
@@ -281,6 +282,33 @@ mod tests {
         assert_eq!(w.get::<Patrol>(e).unwrap().speed, 5.0);
         assert!(bus.redo(&mut w, &types).unwrap());
         assert_eq!(w.get::<Patrol>(e).unwrap().speed, 15.0);
+    }
+
+    #[test]
+    fn large_whole_numbers_survive_json() {
+        for value in [
+            DynamicValue::U64(u64::MAX),
+            DynamicValue::U64((1 << 53) + 1),
+            DynamicValue::I64(i64::MIN),
+        ] {
+            let text = to_json_string(&dynamic_to_json(&value));
+            let back = dynamic_from_json(&parse_json(&text).unwrap());
+            let (mut a, mut b) = (0u64, 0u64);
+            let (mut c, mut d) = (0i64, 0i64);
+            if let DynamicValue::U64(_) = value {
+                a.apply_dynamic(&value).unwrap();
+                b.apply_dynamic(&back).unwrap();
+            } else {
+                c.apply_dynamic(&value).unwrap();
+                d.apply_dynamic(&back).unwrap();
+            }
+            assert_eq!((a, c), (b, d), "{text}");
+        }
+        assert_eq!(parse_json("1e17").unwrap(), JsonValue::Number(1e17));
+        let mut f = 0.0f64;
+        let whole = parse_json("100000000000000000").unwrap();
+        f.apply_dynamic(&dynamic_from_json(&whole)).unwrap();
+        assert_eq!(f, 1e17);
     }
 
     #[test]

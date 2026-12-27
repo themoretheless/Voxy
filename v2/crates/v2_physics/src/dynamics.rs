@@ -1,22 +1,42 @@
 //! Owns everything that has to survive between steps: contact impulses and the last known pose
 //! of every collider, which is how sleeping bodies notice that their support has changed.
-use crate::character::{Obstacles, step_characters};
-use crate::contact::{Body, Cached, Contact, Material, SLOP, solve};
-use crate::joint::Link;
-use crate::narrow::{Posed, collide};
-use crate::shape::{Shape, axes_of, surface_normal};
-use crate::{BoxCollider, CharacterController, GRAVITY, RigidBody, SphereCollider};
-use v2_ecs::{Entity, TransformComponent, World};
+use crate::character::{Walker, step_characters};
+use crate::contact::{Body, Cached, Contact, MAX_SPEED, MAX_SPIN, Material, SLOP};
+use crate::contact::{limited, pressed, solve};
+use crate::joint::{Link, rotation_vector};
+use crate::mesh::{Finder, SAME};
+use crate::narrow::{ContactPoint, Manifold, Posed, UNIT, collide};
+use crate::parts::{Attached, MAX_DEPTH, Mass, Piece, tensor};
+use crate::shape::{Shape, axes_of, colliders, middle, widest_axis};
+use crate::trigger::{Moving, report};
+use crate::{CharacterController, GRAVITY, RigidBody, Trigger};
+use std::ops::Range;
+use v2_ecs::{Entity, Parent, TransformComponent, World};
 use v2_math::{DVec3, IVec3, Quat, Ray, Vec3};
-use v2_world::{ChunkPos, VoxelWorld, raycast_voxels};
+use v2_world::{CHUNK_SIZE, ChunkPos, VoxelWorld, raycast_voxels};
 
 /// Distance at which contacts are created before the surfaces meet.
 const MARGIN: f32 = 0.02;
 /// Width of the strip along block edges that is treated with care.
 const LIP: f32 = 0.02;
+/// Most poses that are looked at to tell whether a body really runs into something ahead.
+const MAX_STOPS: usize = 16;
+/// Largest first step of a static that counts as the start of a motion.
+const NUDGE: f32 = 0.02;
+/// How far behind the surface of a contact a body looks whether there really is something.
+const PROBE: f32 = 2.0 * SLOP;
+/// Depth up to which it is not sure that a body really runs into a surface.
+const SCRATCH: f32 = 0.002;
+/// How often the way out of the ground is looked for one block further.
+const MAX_BURIED: usize = 8;
 const SLEEP_SPEED: f32 = 0.08;
 const SLEEP_TIME: f32 = 0.5;
 const VOXELS: u64 = u64::MAX;
+/// Greatest acceleration that a character gives to a body: 20 times that of its fall. With more
+/// it would press light bodies into each other.
+const PUSH: f32 = 400.0;
+/// The same for statics that the game moves. It lifts 100 times the weight of the lowest body.
+const LIFT: f32 = 2000.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
@@ -25,19 +45,48 @@ enum Kind {
     Dynamic,
 }
 
+/// Why a contact may be none.
+#[derive(Clone, Copy, PartialEq)]
+enum Doubt {
+    /// The body is about to run into it, so its way shows what it meets.
+    Ahead,
+    /// The body touches it, but does not move there. A little further on it would be in it.
+    Beside,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Proxy {
     entity: Entity,
     kind: Kind,
-    shape: Shape,
+    /// Position of the object, which differs from the centre of mass when it has parts.
+    origin: DVec3,
     pos: DVec3,
     rot: Quat,
-    axes: [Vec3; 3],
-    /// Bounds half size, grown by this step's motion.
+    /// Principal axes in the middle of the step, as far as the spin alone turns them.
+    half: Quat,
+    mass: Mass,
+    /// Range of its shapes in `Physics::pieces`.
+    first: u32,
+    end: u32,
+    /// Largest distance from the centre of mass.
+    radius: f32,
+    /// Smallest inner radius of its shapes.
+    core: f32,
+    /// Half size of the bounds around the centre of mass.
+    size: Vec3,
+    /// The same, grown by this step's motion.
     reach: Vec3,
     /// Motion that the contact margin has to cover.
     travel: f32,
+    /// The part of this step that a character has gone already.
+    way: Vec3,
+    /// Greatest force with which a character pushes.
+    strength: f32,
+    /// Static that has moved or sleeper that it has woken.
+    lifts: bool,
     rb: RigidBody,
+    /// Pose that it has not left since it became still.
+    rest: (DVec3, Quat),
     voxel_stamp: u64,
 }
 
@@ -46,12 +95,25 @@ impl Proxy {
         self.kind == Kind::Dynamic && !self.rb.sleeping
     }
 
-    fn moving(&self) -> bool {
-        self.kind != Kind::Static && !self.rb.sleeping && self.speed() > SLEEP_SPEED
+    /// Whether this is a static that the game keeps moving.
+    fn driven(&self) -> bool {
+        self.kind == Kind::Static && self.travel > 0.0
+    }
+
+    /// Whether it wakes the sleepers that it touches.
+    fn disturbs(&self) -> bool {
+        let moving = self.kind != Kind::Static && !self.rb.sleeping && self.speed() > SLEEP_SPEED;
+        moving || self.lifts
     }
 
     fn speed(&self) -> f32 {
-        self.rb.velocity.length() + self.rb.angular_velocity.length() * self.shape.outer_radius()
+        self.rb.velocity.length() + self.rb.angular_velocity.length() * self.radius
+    }
+
+    /// Whether it has a speed but does not get anywhere, like a plank that rocks by a hair.
+    fn trembles(&self) -> bool {
+        let turned = rotation_vector(self.rot * self.rest.1.conjugate()).length();
+        (self.pos - self.rest.0).length() as f32 + turned * self.radius < SLOP
     }
 
     fn overlaps(&self, other: &Self) -> bool {
@@ -61,21 +123,158 @@ impl Proxy {
     }
 
     fn same_place(&self, other: &Self) -> bool {
-        self.kind == other.kind
-            && self.pos == other.pos
-            && self.rot == other.rot
-            && self.shape == other.shape
+        self.kind == other.kind && self.origin == other.origin && self.rot == other.rot
     }
 
-    fn id(&self) -> u64 {
-        (self.entity.index as u64) << 32 | self.entity.generation as u64
+    /// What makes a body that rests start to move.
+    fn same_forces(&self, other: &Self) -> bool {
+        let forces = |p: &Self| (p.rb.mass, p.rb.gravity_scale, p.rb.friction);
+        forces(self) == forces(other)
     }
 
-    fn posed(&self) -> Posed<'_> {
-        Posed {
-            shape: self.shape,
-            axes: &self.axes,
+    /// Lets a static that the game moves go its way from the old place like a body, so that it
+    /// carries what lies on it and pushes what it meets. A jump to another place is no motion:
+    /// it is much faster than the static was before and not repeated.
+    fn drive(&mut self, old: &Self, dt: f32) {
+        self.lifts = true;
+        self.rb.velocity = (self.pos - old.pos).as_vec3() / dt;
+        self.rb.angular_velocity = rotation_vector(self.rot * old.rot.conjugate()) / dt;
+        let mut change = *self;
+        change.rb.velocity -= old.rb.velocity;
+        change.rb.angular_velocity -= old.rb.angular_velocity;
+        let starts = self.speed() * dt < NUDGE;
+        let goes_on = old.driven() && self.speed() < 4.0 * old.speed();
+        if starts || goes_on || change.speed() < 0.5 * self.speed() {
+            (self.pos, self.rot) = (old.pos, old.rot);
+            self.travel = self.speed() * dt;
+            self.reach += Vec3::splat(self.travel);
         }
+    }
+
+    /// What counts on ground that has no material of its own.
+    fn material(&self) -> Material {
+        Material {
+            friction: self.rb.friction,
+            restitution: self.rb.restitution,
+        }
+    }
+
+    fn range(&self) -> Range<usize> {
+        self.first as usize..self.end as usize
+    }
+
+    /// The same body as seen from the static `ground`, which may move.
+    fn seen_from(&self, ground: &Self, dt: f32) -> Self {
+        let mut seen = *self;
+        if ground.driven() {
+            let d = (self.pos - ground.pos).as_vec3();
+            seen.rb.velocity -= ground.rb.velocity + ground.rb.angular_velocity.cross(d);
+            seen.rb.angular_velocity -= ground.rb.angular_velocity;
+            seen.travel = seen.speed() * dt + fall(dt);
+        }
+        seen
+    }
+
+    /// Whether it takes a closer look to tell that a piece is stopped by a contact. A body that
+    /// slides over the seam between two parts of a floor comes to lie on the second one, whose
+    /// edge must not stop it before. The points of the contact are given relative to `from`, seen
+    /// from the body.
+    fn doubts(&self, m: &Manifold, from: Vec3, piece: &Piece, dt: f32) -> Option<Doubt> {
+        let (v, w) = (self.rb.velocity * dt, self.rb.angular_velocity * dt);
+        let into = |p: &ContactPoint| {
+            let way = (v + w.cross(p.pos + from)).dot(m.normal);
+            way < -1e-4 && p.separation + way < SLOP
+        };
+        if m.depth() <= -SLOP {
+            None
+        } else if m.found().iter().any(into) {
+            (self.stops(piece) <= MAX_STOPS).then_some(Doubt::Ahead)
+        } else {
+            Some(Doubt::Beside)
+        }
+    }
+
+    /// Whether a piece gets by what is in doubt. `later` tells what it meets elsewhere.
+    fn passes(
+        &self,
+        doubt: Doubt,
+        m: &Manifold,
+        piece: &Piece,
+        dt: f32,
+        later: impl Fn(Posed, Vec3) -> Option<Manifold>,
+    ) -> bool {
+        let met = |shift: Vec3, axes: &[Vec3; 3]| {
+            let shape = &piece.shape;
+            later(Posed { shape, axes }, shift).is_some_and(|l| bears_out(m.normal, &l, piece, dt))
+        };
+        match doubt {
+            Doubt::Ahead => !self.way(piece, dt).any(|(shift, axes)| met(shift, &axes)),
+            Doubt::Beside => !met(behind(m, piece), &piece.axes),
+        }
+    }
+
+    /// Number of poses to look at so that a piece cannot jump over anything between two of them.
+    fn stops(&self, piece: &Piece) -> usize {
+        ((self.travel.max(PROBE) / piece.shape.inner_radius()) as usize).saturating_add(1)
+    }
+
+    /// Where a piece comes along in this step if nothing stops it: shift and axes. A slow body
+    /// needs longer until it can be told what it meets.
+    fn way(&self, piece: &Piece, dt: f32) -> impl Iterator<Item = (Vec3, [Vec3; 3])> {
+        let (v, w) = (self.rb.velocity, self.rb.angular_velocity);
+        let (offset, axes, stops) = (piece.offset, piece.axes, self.stops(piece));
+        let dt = dt * (PROBE / (self.speed() * dt)).max(1.0);
+        (1..=stops).map(move |k| {
+            let t = dt * k as f32 / stops as f32;
+            let turn = spun(w, t);
+            let shift = v * t + turn.rotate_vec3(offset) - offset;
+            (shift, axes.map(|a| turn.rotate_vec3(a)))
+        })
+    }
+
+    /// Brings the shapes and bounds in line with the rotation.
+    fn place(&mut self, pieces: &mut [Piece]) {
+        self.size = Vec3::ZERO;
+        for piece in &mut pieces[self.range()] {
+            piece.place(self.rot);
+            self.size = self.size.max(piece.offset.abs() + piece.size);
+        }
+    }
+}
+
+/// Whether a contact that a piece has further on bears out the one with the normal `n` that seems
+/// to lie ahead. Who only scratches an edge could just as well come to lie on it.
+fn bears_out(n: Vec3, m: &Manifold, piece: &Piece, dt: f32) -> bool {
+    let scratch = SCRATCH.min(0.5 * piece.shape.inner_radius());
+    let least = match m.normal.dot(n) {
+        // The same face. If the body does not reach it on its own, it can still fall on it.
+        same if same > 1.0 - 1e-6 => n.y.max(0.0) * fall(dt) - scratch,
+        same if same > SAME => -scratch,
+        _ => -SLOP,
+    };
+    m.depth() < least
+}
+
+/// Way of a piece into what it touches, far enough to tell whether there really is something, but
+/// not through it.
+fn behind(m: &Manifold, piece: &Piece) -> Vec3 {
+    m.normal * -(m.depth().max(0.0) + PROBE.min(piece.shape.inner_radius()))
+}
+
+/// How something turns that has the spin `w` for the time `t`.
+fn spun(w: Vec3, t: f32) -> Quat {
+    Quat::from_axis_angle(w, t * w.length())
+}
+
+/// How far a body at rest falls in a step.
+fn fall(dt: f32) -> f32 {
+    GRAVITY.abs() * dt * dt
+}
+
+fn posed(piece: &Piece) -> Posed<'_> {
+    Posed {
+        shape: &piece.shape,
+        axes: &piece.axes,
     }
 }
 
@@ -83,16 +282,25 @@ impl Proxy {
 #[derive(Debug, Default)]
 pub struct Physics {
     seen: Vec<Proxy>,
+    seen_pieces: Vec<Piece>,
     cache: Vec<Cached>,
     proxies: Vec<Proxy>,
+    pieces: Vec<Piece>,
+    /// Objects carried by bodies, ordered by entity.
+    attached: Vec<Attached>,
+    old_attached: Vec<Attached>,
     pairs: Vec<(u32, u32)>,
     order: Vec<(f64, f64, u32)>,
     contacts: Vec<Contact>,
     bodies: Vec<Body>,
+    finder: Finder,
+    later: Finder,
     links: Vec<Link>,
     old_links: Vec<Link>,
     /// Proxies tied by a joint, which do not collide with each other.
     joined: Vec<(u32, u32)>,
+    /// Bodies and the statics that they can run into, ordered by body.
+    near: Vec<(u32, u32)>,
 }
 
 impl Physics {
@@ -101,47 +309,67 @@ impl Physics {
         if dt == 0.0 {
             return;
         }
-        let obstacles = Obstacles::collect(world);
-        let walkers = step_characters(world, voxels, &obstacles, dt);
+        let walkers = step_characters(world, voxels, dt);
 
         self.gather(world, &walkers, dt);
         self.gather_joints(world);
-        self.wake_disturbed(voxels);
+        self.wake_disturbed(voxels, dt);
         self.wake_joined();
         self.find_pairs();
-        if self.wake_hit() {
+        while self.wake_hit() {
             self.wake_joined();
             self.find_pairs();
         }
         self.build_bodies(dt);
-        self.build_contacts(voxels);
+        self.build_contacts(voxels, dt);
         self.attach_joints(dt);
         solve(&mut self.bodies, &mut self.contacts, &mut self.links, dt);
         self.finish(world, voxels, dt);
     }
 
-    fn gather(&mut self, world: &World, walkers: &[(Entity, Vec3)], dt: f32) {
+    fn gather(&mut self, world: &World, walkers: &[Walker], dt: f32) {
         self.proxies.clear();
-        let boxes = world.iter::<BoxCollider>().map(|(e, _)| e);
-        let spheres = world
-            .iter::<SphereCollider>()
-            .map(|(e, _)| e)
-            .filter(|&e| !world.has::<BoxCollider>(e));
-        for entity in boxes.chain(spheres) {
-            let Some(tr) = world.get::<TransformComponent>(entity) else {
+        self.pieces.clear();
+        std::mem::swap(&mut self.attached, &mut self.old_attached);
+        self.attached = Attached::collect(world, &self.old_attached);
+        let mut parts: Vec<(Entity, Piece)> = Vec::new();
+        for a in &self.attached {
+            let scale = world.get::<TransformComponent>(a.entity).map(|t| t.scale);
+            if let Some((shape, _)) = scale.and_then(|s| Shape::solid(world, a.entity, s))
+                && !shape.is_mesh()
+            {
+                parts.push((a.body, Piece::new(a.entity, shape, a.at, a.turn)));
+            }
+        }
+        parts.sort_unstable_by_key(|(body, piece)| (*body, piece.entity));
+        let parts_of = |body: Entity| {
+            let start = parts.partition_point(|p| p.0 < body);
+            let len = parts[start..].partition_point(|p| p.0 == body);
+            &parts[start..start + len]
+        };
+        for group in parts.chunk_by(|a, b| a.0 == b.0) {
+            let body = group[0].0;
+            // A body with a collider of its own comes up below.
+            if let (Some(tr), Some(&rb)) = (world.get(body), world.get::<RigidBody>(body))
+                && usable(tr, rb)
+                && Shape::solid(world, body, tr.scale).is_none()
+            {
+                self.push(body, Kind::Dynamic, None, group, tr, rb, dt);
+            }
+        }
+        for (entity, tr, shape, is_static) in colliders(world) {
+            if self.part(entity).is_some() {
                 continue;
-            };
-            let Some((shape, is_static)) = Shape::of(world, entity, tr.scale) else {
-                continue;
-            };
+            }
             let (kind, rb) = match world.get::<RigidBody>(entity) {
                 _ if is_static => (Kind::Static, RigidBody::default()),
-                Some(&rb) => (Kind::Dynamic, rb),
-                None => continue,
+                Some(&rb) if usable(tr, rb) => (Kind::Dynamic, rb),
+                _ => continue,
             };
-            self.push(entity, kind, shape, tr.position, tr.rotation, rb, dt);
+            self.push(entity, kind, Some(shape), parts_of(entity), tr, rb, dt);
         }
-        for &(entity, velocity) in walkers {
+        for walker in walkers {
+            let entity = walker.entity;
             let (Some(tr), Some(cc)) = (
                 world.get::<TransformComponent>(entity),
                 world.get::<CharacterController>(entity),
@@ -149,12 +377,16 @@ impl Physics {
                 continue;
             };
             let rb = RigidBody {
-                velocity,
+                velocity: walker.push,
                 ..RigidBody::default()
             };
             let shape = Shape::Box(cc.half_extents);
+            let upright = TransformComponent::from_position(tr.position);
             let kind = Kind::Character;
-            self.push(entity, kind, shape, tr.position, Quat::IDENTITY, rb, dt);
+            self.push(entity, kind, Some(shape), &[], &upright, rb, dt);
+            if let Some(p) = self.proxies.last_mut() {
+                (p.way, p.strength) = (walker.way, walker.strength);
+            }
         }
         // Results must not depend on the order of component storage.
         self.proxies.sort_unstable_by_key(|p| p.entity);
@@ -165,27 +397,72 @@ impl Physics {
         &mut self,
         entity: Entity,
         kind: Kind,
-        shape: Shape,
-        pos: DVec3,
-        rot: Quat,
-        rb: RigidBody,
+        own: Option<Shape>,
+        parts: &[(Entity, Piece)],
+        tr: &TransformComponent,
+        mut rb: RigidBody,
         dt: f32,
     ) {
-        let axes = axes_of(rot);
+        let first = self.pieces.len();
+        let own = own.map(|shape| {
+            let center = shape.center();
+            Piece::new(entity, shape, center, Quat::IDENTITY)
+        });
+        self.pieces.extend(own);
+        self.pieces.extend(parts.iter().map(|p| p.1.clone()));
+        let pieces = &mut self.pieces[first..];
+        let mass = Mass::of(pieces, rb.mass);
+        rb.velocity = limited(rb.velocity, MAX_SPEED);
+        rb.angular_velocity = limited(rb.angular_velocity, MAX_SPIN);
+        let (mut radius, mut core) = (0.0f32, f32::MAX);
+        for piece in pieces {
+            piece.at -= mass.center;
+            radius = radius.max(piece.at.length() + piece.shape.outer_radius());
+            core = core.min(piece.shape.inner_radius());
+        }
+        // The velocity is that of the centre of mass, which moves when parts come and go.
+        if rb.angular_velocity != Vec3::ZERO
+            && let Ok(i) = self.seen.binary_search_by_key(&entity, |o| o.entity)
+            && self.seen[i].kind == kind
+        {
+            let shift = mass.center - self.seen[i].mass.center;
+            rb.velocity += rb.angular_velocity.cross(tr.rotation.rotate_vec3(shift));
+        }
+        let pos = tr.position + tr.rotation.rotate_vec3(mass.center).as_dvec3();
         let mut p = Proxy {
             entity,
             kind,
-            shape,
+            origin: tr.position,
             pos,
-            rot,
-            axes,
-            reach: shape.extents(&axes) + Vec3::splat(MARGIN),
+            rot: tr.rotation,
+            half: tr.rotation * mass.turn,
+            mass,
+            first: first as u32,
+            end: self.pieces.len() as u32,
+            radius,
+            core,
+            size: Vec3::ZERO,
+            reach: Vec3::ZERO,
             travel: 0.0,
+            way: Vec3::ZERO,
+            strength: 0.0,
+            lifts: false,
             rb,
+            rest: (pos, tr.rotation),
             voxel_stamp: 0,
         };
+        p.place(&mut self.pieces);
+        p.reach = p.size + Vec3::splat(MARGIN);
         if kind != Kind::Static && !rb.sleeping {
-            p.travel = p.speed() * dt + GRAVITY.abs() * dt * dt;
+            p.travel = p.speed() * dt + fall(dt);
+            // The spin changes on the way there. Fast tumbling sticks would lose their momentum if
+            // that were not repeated.
+            let (start, mut w) = (p.half, rb.angular_velocity);
+            for _ in 0..if w.length() < 2.0 { 1 } else { 4 } {
+                let turn = spun(w, 0.5 * dt);
+                p.half = turn * start;
+                w = carry(rb.angular_velocity, start, p.half, p.mass.inv_inertia);
+            }
             p.reach += Vec3::splat(p.travel);
         }
         self.proxies.push(p);
@@ -193,7 +470,7 @@ impl Physics {
 
     /// Wakes bodies that were pushed or moved from outside, and everything around a collider
     /// that appeared, disappeared or changed.
-    fn wake_disturbed(&mut self, voxels: &VoxelWorld) {
+    fn wake_disturbed(&mut self, voxels: &VoxelWorld, dt: f32) {
         if self.seen.is_empty() {
             for p in self.proxies.iter_mut().filter(|p| p.rb.sleeping) {
                 p.voxel_stamp = voxel_stamp(voxels, p);
@@ -208,27 +485,52 @@ impl Physics {
             }
             let before = old.next_if(|o| o.entity == p.entity);
             if p.kind == Kind::Character {
+                // What sleeps on it notices when the game takes it away or makes it smaller.
+                let from = p.pos - p.way.as_dvec3();
+                let stays = |o: &&Proxy| {
+                    (from - o.pos).length() < 1e-3 && (p.size - o.size).length() < 1e-3
+                };
+                changed.extend(before.filter(|o| !stays(o)));
+                // However slowly it goes, from time to time what sleeps on it has to come along.
+                p.rest = before.map_or(p.rest, |o| o.rest);
+                if (p.pos - p.rest.0).length() > 0.01 {
+                    p.rest.0 = p.pos;
+                    p.lifts = true;
+                }
                 continue;
             }
             match before {
-                Some(o) if o.same_place(p) => {
-                    p.voxel_stamp = o.voxel_stamp;
+                Some(o)
+                    if o.same_place(p) && o.same_forces(p) && {
+                        let (a, b) = (&self.seen_pieces[o.range()], &self.pieces[p.range()]);
+                        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.same(b))
+                    } =>
+                {
+                    (p.rest, p.voxel_stamp) = (o.rest, o.voxel_stamp);
                     if p.rb.sleeping && (p.speed() > 0.0 || voxel_stamp(voxels, p) != o.voxel_stamp)
                     {
                         wake(p);
                     }
                 }
                 _ => {
-                    changed.extend(before);
-                    changed.push(*p);
+                    if let Some(o) = before.filter(|o| [o.kind, p.kind] == [Kind::Static; 2]) {
+                        p.drive(o, dt);
+                        p.place(&mut self.pieces);
+                    }
+                    if !p.driven() {
+                        changed.extend(before);
+                        changed.push(*p);
+                    }
                     wake(p);
                 }
             }
         }
         changed.extend(old);
         for p in self.proxies.iter_mut().filter(|p| p.rb.sleeping) {
-            if changed.iter().any(|c| c.overlaps(p)) {
+            let near = changed.iter().filter(|c| c.overlaps(p));
+            if let Some(lifts) = near.map(|c| c.lifts).max() {
                 wake(p);
+                p.lifts = lifts;
             }
         }
     }
@@ -236,6 +538,22 @@ impl Physics {
     fn proxy(&self, entity: Entity) -> Option<usize> {
         let found = self.proxies.binary_search_by_key(&entity, |p| p.entity);
         found.ok()
+    }
+
+    fn part(&self, entity: Entity) -> Option<&Attached> {
+        Attached::find(&self.attached, entity)
+    }
+
+    /// Body that an object belongs to, as itself or as a part.
+    fn carrier(&self, entity: Entity) -> Option<usize> {
+        self.proxy(self.part(entity).map_or(entity, |a| a.body))
+    }
+
+    /// Pose of an object in the frame of its body, relative to the centre of mass.
+    fn frame_in(&self, body: usize, entity: Entity) -> (Vec3, Quat) {
+        let part = self.part(entity);
+        let (at, turn) = part.map_or((Vec3::ZERO, Quat::IDENTITY), |a| (a.at, a.turn));
+        (at - self.proxies[body].mass.center, turn)
     }
 
     /// Reads the joints and wakes the bodies of those that were added, removed, edited or whose
@@ -253,7 +571,7 @@ impl Physics {
                 disturbed.extend(gone.ends.map(|e| e.entity));
             }
             let before = old.next_if(|o| o.owner == l.owner);
-            let ends = l.ends.map(|e| self.proxy(e.entity));
+            let ends = l.ends.map(|e| self.carrier(e.entity));
             if let [Some(a), Some(b)] = ends {
                 self.joined.push((a.min(b) as u32, a.max(b) as u32));
             }
@@ -264,7 +582,16 @@ impl Physics {
                     !body && l.ends[i] != o.ends[i]
                 });
             }
-            if l.driven || before.is_none_or(|o| o.joint != l.joint || l.reattached(o)) {
+            // The object that holds the joint may have been moved in its body or left it.
+            let old_places = l.ends.map(|e| Attached::find(&self.old_attached, e.entity));
+            let places = l.ends.map(|e| self.part(e.entity));
+            let replaced = (0..2).any(|i| match (places[i], old_places[i]) {
+                (Some(new), Some(old)) => !new.same(old),
+                (new, old) => new.is_some() != old.is_some(),
+            });
+            if replaced || l.driven || before.is_none_or(|o| o.joint != l.joint || l.reattached(o))
+            {
+                disturbed.extend(old_places.iter().flatten().map(|a| a.body));
                 disturbed.extend(l.ends.map(|e| e.entity));
                 disturbed.extend(before.map(|o| o.ends[0].entity));
             }
@@ -273,7 +600,7 @@ impl Physics {
         // Bodies that were saved asleep stay asleep in the first step.
         if !self.seen.is_empty() {
             for entity in disturbed {
-                if let Some(i) = self.proxy(entity) {
+                if let Some(i) = self.carrier(entity) {
                     wake(&mut self.proxies[i]);
                 }
             }
@@ -308,9 +635,15 @@ impl Physics {
     fn attach_joints(&mut self, dt: f32) {
         for i in 0..self.links.len() {
             let mut link = self.links[i];
-            let ends = link.ends.map(|e| self.proxy(e.entity));
+            let ends = link.ends.map(|e| self.carrier(e.entity));
+            let character = |&&p: &&usize| self.proxies[p].kind == Kind::Character;
+            if let Some(&p) = ends.iter().flatten().find(character) {
+                link.strength = self.proxies[p].strength;
+            }
             let ends = ends.map(|p| p.filter(|&p| self.proxies[p].kind == Kind::Dynamic));
-            if !ends.iter().flatten().any(|&p| self.proxies[p].awake()) {
+            let awake = ends.iter().flatten().any(|&p| self.proxies[p].awake());
+            // Parts of one body cannot move apart.
+            if !awake || ends[0] == ends[1] {
                 continue;
             }
             let old = self
@@ -318,9 +651,13 @@ impl Physics {
                 .binary_search_by_key(&link.owner, |l| l.owner);
             let old = old.ok().map(|o| self.old_links[o].ends);
             let (mut bodies, mut origins) = ([0; 2], [DVec3::ZERO; 2]);
+            let mut frames = [(Vec3::ZERO, Quat::IDENTITY); 2];
             for side in 0..2 {
                 (bodies[side], origins[side]) = match ends[side] {
-                    Some(p) => (p, self.proxies[p].pos),
+                    Some(p) => {
+                        frames[side] = self.frame_in(p, link.ends[side].entity);
+                        (p, self.proxies[p].pos)
+                    }
                     None => {
                         let before = old.as_ref().map(|o| &o[side]);
                         let before = before.filter(|o| o.entity == link.ends[side].entity);
@@ -330,7 +667,7 @@ impl Physics {
                     }
                 };
             }
-            link.attach(bodies, origins);
+            link.attach(bodies, origins, frames);
             self.links[i] = link;
         }
     }
@@ -339,37 +676,34 @@ impl Physics {
     fn find_pairs(&mut self) {
         self.pairs.clear();
         self.order.clear();
-        let n = self.proxies.len().max(1) as f64;
-        let (mut sum, mut sum_sq) = ([0.0; 3], [0.0; 3]);
-        for p in &self.proxies {
-            for (i, x) in p.pos.to_array().into_iter().enumerate() {
-                sum[i] += x;
-                sum_sq[i] += x * x;
-            }
-        }
-        let spread = |i: usize| sum_sq[i] - sum[i] * sum[i] / n;
-        let axis = (1..3).fold(0, |b, i| if spread(i) > spread(b) { i } else { b });
+        let axis = widest_axis(self.proxies.iter().map(|p| p.pos));
         for (i, p) in self.proxies.iter().enumerate() {
             let (x, r) = (p.pos.to_array()[axis], p.reach.to_array()[axis] as f64);
             self.order.push((x - r, x + r, i as u32));
         }
         self.order
             .sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
+        // Two things that are not bodies never make a pair, and most are walls and floors.
+        let moves = |o: &&(f64, f64, u32)| self.proxies[o.2 as usize].kind == Kind::Dynamic;
+        let bodies: Vec<_> = self.order.iter().filter(moves).copied().collect();
+        let mut before = 0;
         for (i, &(_, max, pi)) in self.order.iter().enumerate() {
             let a = &self.proxies[pi as usize];
-            for &(min, _, pj) in &self.order[i + 1..] {
+            let others = if a.kind == Kind::Dynamic {
+                before += 1;
+                &self.order[i + 1..]
+            } else {
+                &bodies[before..]
+            };
+            for &(min, _, pj) in others {
                 if min > max {
                     break;
                 }
                 let b = &self.proxies[pj as usize];
                 // Something here has to be able to move, or to be woken by a character.
-                let relevant = a.awake() || b.awake() || a.moving() || b.moving();
+                let relevant = a.awake() || b.awake() || a.disturbs() || b.disturbs();
                 let pair = (pi.min(pj), pi.max(pj));
-                if relevant
-                    && (a.kind == Kind::Dynamic || b.kind == Kind::Dynamic)
-                    && a.overlaps(b)
-                    && self.joined.binary_search(&pair).is_err()
-                {
+                if relevant && a.overlaps(b) && self.joined.binary_search(&pair).is_err() {
                     self.pairs.push(pair);
                 }
             }
@@ -377,17 +711,35 @@ impl Physics {
         self.pairs.sort_unstable();
     }
 
+    /// What lies on a static that moves wakes up as a whole. Otherwise the lowest body would be
+    /// squeezed between that and those that still sleep.
     fn wake_hit(&mut self) -> bool {
         let mut woken = false;
         for &(a, b) in &self.pairs {
-            for (x, y) in [(a, b), (b, a)] {
-                if self.proxies[x as usize].moving() && self.proxies[y as usize].rb.sleeping {
-                    wake(&mut self.proxies[y as usize]);
+            for (x, y) in [(a as usize, b as usize), (b as usize, a as usize)] {
+                if self.proxies[x].disturbs() && self.proxies[y].rb.sleeping && self.may_touch(x, y)
+                {
+                    wake(&mut self.proxies[y]);
+                    self.proxies[y].lifts = self.proxies[x].lifts;
                     woken = true;
                 }
             }
         }
         woken
+    }
+
+    /// Whether anything of a mesh comes near a body. Most of what is within its bounds may be air.
+    fn may_touch(&self, ground: usize, body: usize) -> bool {
+        let (g, p) = (&self.proxies[ground], &self.proxies[body]);
+        let mut shapes = self.pieces[g.range()].iter();
+        shapes.any(|piece| {
+            let Shape::Mesh { mesh, scale, .. } = &piece.shape else {
+                return true;
+            };
+            let d = (p.pos - g.pos).as_vec3() - piece.offset;
+            let reach = p.reach + Vec3::splat(g.travel + MARGIN);
+            mesh.meets((*scale, &piece.axes), d, reach)
+        })
     }
 
     fn build_bodies(&mut self, dt: f32) {
@@ -397,16 +749,16 @@ impl Physics {
                 rot: p.rot,
                 ..Body::default()
             };
-            if p.kind == Kind::Character {
-                body.v = p.rb.velocity;
+            if p.kind == Kind::Character || p.driven() {
+                (body.v, body.w) = (p.rb.velocity, p.rb.angular_velocity);
+                body.half = spun(body.w, 0.5 * dt);
             } else if p.awake() {
-                let inv = p.shape.inverse_inertia(p.rb.mass);
-                // An object scaled down to nothing must not spoil those it is joined to.
-                let inv = if inv.is_finite() { inv } else { Vec3::ZERO };
+                let (inv, frame) = (p.mass.inv_inertia, p.rot * p.mass.turn);
                 body.inv_mass = 1.0 / p.rb.mass;
-                body.inv_inertia = world_tensor(&p.axes, inv);
+                body.half = p.half * frame.conjugate();
+                body.inv_inertia = tensor(&axes_of(p.half), inv);
                 body.v = p.rb.velocity;
-                body.w = gyroscopic(p.rb.angular_velocity, p.rot, inv, dt);
+                body.w = carry(p.rb.angular_velocity, frame, p.half, inv);
                 body.gravity = Vec3::new(0.0, GRAVITY * p.rb.gravity_scale, 0.0);
                 body.angular_damping = p.rb.angular_damping;
             }
@@ -416,93 +768,208 @@ impl Physics {
         self.bodies.push(Body::default());
     }
 
-    fn build_contacts(&mut self, voxels: &VoxelWorld) {
+    fn build_contacts(&mut self, voxels: &VoxelWorld, dt: f32) {
         self.contacts.clear();
+        let deep = |m: &Manifold, piece: &Piece| m.depth() < -0.5 * piece.shape.inner_radius();
+        let mut grounds = Vec::new();
         for &(i, j) in &self.pairs {
+            // What cannot move comes first.
+            let fixed = self.proxies[j as usize].kind != Kind::Dynamic;
+            let (i, j) = if fixed { (j, i) } else { (i, j) };
             let (a, b) = (&self.proxies[i as usize], &self.proxies[j as usize]);
-            if !a.awake() && !b.awake() {
+            if self.pieces[a.first as usize].shape.is_mesh() {
+                grounds.push((i, j));
                 continue;
             }
             let d = (b.pos - a.pos).as_vec3();
             let margin = MARGIN + a.travel + b.travel;
-            let Some(m) = collide(a.posed(), b.posed(), d, margin) else {
-                continue;
-            };
-            let pick = |f: fn(&RigidBody) -> f32| match (a.kind, b.kind) {
-                (Kind::Dynamic, Kind::Dynamic) => f(&a.rb).max(f(&b.rb)),
-                (Kind::Dynamic, _) => f(&a.rb),
+            let pick = |f: fn(&RigidBody) -> f32| match a.kind {
+                Kind::Dynamic => f(&a.rb).max(f(&b.rb)),
                 _ => f(&b.rb),
             };
             let material = Material {
                 friction: pick(|rb| rb.friction),
                 restitution: pick(|rb| rb.restitution),
             };
-            let near = 0.2 * a.shape.inner_radius().min(b.shape.inner_radius());
-            self.contacts.push(Contact::new(
-                (i as usize, j as usize),
-                (a.id(), b.id()),
-                &m,
-                d,
-                material,
-                &self.bodies,
-                near,
-                &mut self.cache,
-            ));
+            let first = self.contacts.len();
+            let seen = b.seen_from(a, dt);
+            for pa in &self.pieces[a.range()] {
+                for pb in &self.pieces[b.range()] {
+                    let between = d + pb.offset - pa.offset;
+                    let gap = between.abs() - pa.size - pb.size;
+                    if gap.x.max(gap.y).max(gap.z) > margin {
+                        continue;
+                    }
+                    let Some(mut m) = collide(posed(pa), posed(pb), between, margin) else {
+                        continue;
+                    };
+                    for point in &mut m.points[..m.count] {
+                        point.pos += pa.offset;
+                    }
+                    let later =
+                        |pose: Posed, shift| collide(posed(pa), pose, between + shift, fall(dt));
+                    // What carried a load in the last step lies there and is no seam ahead.
+                    if a.kind == Kind::Static
+                        && let Some(doubt) = seen.doubts(&m, -d, pb, dt)
+                        && !pressed(&self.cache, (pa.id(), pb.id()), m.normal)
+                        && seen.passes(doubt, &m, pb, dt, later)
+                    {
+                        continue;
+                    }
+                    self.bodies[j as usize].deep |= a.kind == Kind::Static && deep(&m, pb);
+                    let contact = Contact::new(
+                        (i as usize, j as usize),
+                        (pa.id(), pb.id()),
+                        &m,
+                        d,
+                        [pa.shape.round(), pb.shape.round()],
+                        material,
+                        &self.bodies,
+                        0.2 * pa.shape.inner_radius().min(pb.shape.inner_radius()),
+                        &self.cache,
+                    );
+                    if a.kind == Kind::Character {
+                        let ground = self.proxies.len();
+                        self.contacts.extend(contact.split(ground, &self.bodies));
+                    } else {
+                        self.contacts.push(contact);
+                    }
+                }
+            }
+            if a.kind == Kind::Character {
+                let force = a.strength.min(PUSH * b.rb.mass);
+                Contact::limit(&mut self.contacts[first..], force, dt);
+            } else if a.driven() {
+                Contact::limit(&mut self.contacts[first..], LIFT * b.rb.mass, dt);
+            }
+            let shared = self.contacts.len() > first + 1;
+            for contact in &mut self.contacts[first..] {
+                contact.shared = shared;
+            }
         }
         // Immovable ground goes last, so that its answer is the final one.
+        for (ground, body) in grounds {
+            let first = self.contacts.len();
+            let (ground, body) = (ground as usize, body as usize);
+            let (g, p) = (&self.proxies[ground], &self.proxies[body]);
+            let seen = p.seen_from(g, dt);
+            let mesh = &self.pieces[g.first as usize];
+            let ways = [body, ground].map(|i| self.bodies[i].v * dt);
+            let motion = ways[0] - ways[1];
+            let margin = MARGIN + p.travel + g.travel - ways[0].length() - ways[1].length();
+            let between = (p.pos - g.pos).as_vec3();
+            // Only when the mesh turns it matters how far its centre is.
+            let arm = if g.driven() { between } else { Vec3::ZERO };
+            for piece in &self.pieces[p.range()] {
+                let d = between + piece.offset;
+                let found = self
+                    .finder
+                    .touch(posed(mesh), posed(piece), d, motion, margin);
+                for m in found.iter_mut() {
+                    self.bodies[body].deep |= deep(m, piece);
+                    for point in &mut m.points[..m.count] {
+                        point.pos += piece.offset + arm;
+                    }
+                }
+                // One bit for each contact that nothing bears out so far.
+                let (mut open, mut ahead) = (0u64, 0u64);
+                for (i, m) in found.iter().enumerate().take(64) {
+                    let Some(doubt) = seen.doubts(m, -arm, piece, dt) else {
+                        continue;
+                    };
+                    if pressed(&self.cache, (mesh.id(), piece.id()), m.normal) {
+                        continue;
+                    }
+                    if doubt == Doubt::Ahead {
+                        ahead |= 1 << i;
+                        continue;
+                    }
+                    let later = &mut self.later;
+                    let at = d + behind(m, piece);
+                    let later = later.touch(posed(mesh), posed(piece), at, Vec3::ZERO, fall(dt));
+                    let met = later
+                        .iter()
+                        .any(|later| bears_out(m.normal, later, piece, dt));
+                    open |= (!met as u64) << i;
+                }
+                if ahead != 0 {
+                    for (shift, axes) in seen.way(piece, dt) {
+                        let (shape, axes) = (&piece.shape, &axes);
+                        let shape = Posed { shape, axes };
+                        let later = &mut self.later;
+                        let later =
+                            later.touch(posed(mesh), shape, d + shift, Vec3::ZERO, fall(dt));
+                        for (i, m) in found.iter().enumerate().take(64) {
+                            let met = later
+                                .iter()
+                                .any(|later| bears_out(m.normal, later, piece, dt));
+                            ahead &= !((met as u64) << i);
+                        }
+                    }
+                    open |= ahead;
+                }
+                for (i, m) in found.iter().enumerate() {
+                    if i < 64 && open >> i & 1 == 1 {
+                        continue;
+                    }
+                    self.contacts.push(Contact::new(
+                        (ground, body),
+                        (mesh.id(), piece.id()),
+                        m,
+                        arm,
+                        [None, piece.shape.round()],
+                        p.material(),
+                        &self.bodies,
+                        0.2 * piece.shape.inner_radius(),
+                        &self.cache,
+                    ));
+                }
+            }
+            if g.driven() {
+                Contact::limit(&mut self.contacts[first..], LIFT * p.rb.mass, dt);
+            }
+        }
         let mut blocks = Vec::new();
-        for (i, p) in self.proxies.iter().enumerate().filter(|(_, p)| p.awake()) {
-            solid_boxes(voxels, p, &mut blocks);
-            for &(min, size) in &blocks {
-                let half = size.as_vec3() * 0.5;
-                let center = min.as_dvec3() + half.as_dvec3();
-                let d = (p.pos - center).as_vec3();
-                let block = Posed {
-                    shape: Shape::Box(half),
-                    axes: &[Vec3::X, Vec3::Y, Vec3::Z],
-                };
-                let Some(mut m) = collide(block, p.posed(), d, MARGIN + p.travel) else {
+        let awake = self.proxies.iter().enumerate().filter(|(_, p)| p.awake());
+        for (i, p, piece) in
+            awake.flat_map(|(i, p)| self.pieces[p.range()].iter().map(move |x| (i, p, x)))
+        {
+            let at = p.pos + piece.offset.as_dvec3();
+            let margin = MARGIN + p.travel;
+            solid_boxes(voxels, at, piece.size + Vec3::splat(margin), &mut blocks);
+            for &found in &blocks {
+                let Some((m, half, d)) = touch_blocks(voxels, found, at, piece, margin) else {
                     continue;
                 };
-                let (n, limit) = (m.normal, half - Vec3::splat(LIP));
-                m.retain(|c| {
-                    let inward = d - c.pos;
-                    let inward = (inward - n * inward.dot(n)).normalize_or_zero();
-                    let surface = c.pos + inward * LIP;
-                    let inside = surface.max(-limit).min(limit);
-                    [Vec3::X, Vec3::Y, Vec3::Z].into_iter().all(|axis| {
-                        let covered = |side: f32| {
-                            let probe = inside + axis * (2.0 * LIP * side);
-                            voxels.is_solid((center + probe.as_dvec3()).floor())
-                        };
-                        let along = n.dot(axis);
-                        if along.abs() > 0.1 {
-                            // A face covered by another block cannot be touched, nor its edges.
-                            return !covered(along.signum());
-                        }
-                        // Something about to pass flush over an open edge must not trip on it.
-                        let at = c.pos.dot(axis);
-                        c.separation < SLOP || at.abs() < limit.dot(axis) || covered(at.signum())
-                    })
-                });
-                if m.count == 0 {
+                let block = Posed {
+                    shape: &Shape::Box(half),
+                    axes: &UNIT,
+                };
+                let later = |pose: Posed, shift| collide(block, pose, d + shift, fall(dt));
+                if let Some(doubt) = p.doubts(&m, piece.offset - d, piece, dt)
+                    && !pressed(&self.cache, (VOXELS, piece.id()), m.normal)
+                    && p.passes(doubt, &m, piece, dt, later)
+                {
                     continue;
                 }
-                let material = Material {
-                    friction: p.rb.friction,
-                    restitution: p.rb.restitution,
-                };
+                self.bodies[i].deep |= deep(&m, piece);
                 self.contacts.push(Contact::new(
                     (self.proxies.len(), i),
-                    (VOXELS, p.id()),
+                    (VOXELS, piece.id()),
                     &m,
-                    d,
-                    material,
+                    d - piece.offset,
+                    [None, piece.shape.round()],
+                    p.material(),
                     &self.bodies,
-                    0.2 * p.shape.inner_radius(),
-                    &mut self.cache,
+                    0.2 * piece.shape.inner_radius(),
+                    &self.cache,
                 ));
             }
+        }
+        // What presses bodies against a wall must not win.
+        if self.proxies.iter().any(Proxy::driven) {
+            let driven = |i: usize| self.proxies.get(i).is_some_and(Proxy::driven);
+            self.contacts.sort_by_key(|c| !driven(c.a));
         }
     }
 
@@ -535,7 +1002,12 @@ impl Physics {
                 (busy[a], busy[b]) = (true, true);
             }
         }
-        // What rests on a body that a joint moves has to follow it, however slow it is.
+        // What rests on a character that walks or on a body that a joint moves has to follow it,
+        // however slow it is.
+        for c in self.contacts.iter().filter(|c| c.touching) {
+            let walks = |p: &Proxy| p.kind == Kind::Character && p.way.length() > 1e-5;
+            busy[c.b] |= self.proxies.get(c.a).is_some_and(walks);
+        }
         for i in 0..self.proxies.len() {
             busy[find(&mut root, i)] |= busy[i];
         }
@@ -548,21 +1020,52 @@ impl Physics {
                 }
             }
         }
+        let has_zones = world.iter::<Trigger>().next().is_some();
+        let start = |p: &Proxy| (p.pos - p.way.as_dvec3(), p.rot);
+        let starts: Vec<_> = match has_zones {
+            true => self.proxies.iter().map(start).collect(),
+            false => Vec::new(),
+        };
+        self.near.clear();
+        for &(i, j) in &self.pairs {
+            let ways = [(i, j), (j, i)].into_iter();
+            let fixed = |j: u32| self.proxies[j as usize].kind == Kind::Static;
+            self.near.extend(ways.filter(|&(_, j)| fixed(j)));
+        }
+        self.near.sort_unstable();
+        for i in (0..self.proxies.len()).filter(|&i| self.proxies[i].awake()) {
+            self.bodies[i].moved = self.sweep(i, voxels);
+        }
+        self.keep_sides(voxels, dt);
         let mut still = vec![f32::MAX; self.proxies.len()];
         for (i, &grounded) in grounded[..self.proxies.len()].iter().enumerate() {
             if self.proxies[i].awake() {
-                self.integrate(i, voxels);
+                self.integrate(i);
                 // A body that is being pulled into place moves without having a speed.
                 let shift = self.bodies[i].moved.length() / dt;
                 let p = &mut self.proxies[i];
                 p.rb.grounded = grounded;
-                p.rb.still_time = if p.speed().max(shift) < SLEEP_SPEED && !busy[i] {
-                    p.rb.still_time + dt
+                let calm = p.speed().max(shift) < SLEEP_SPEED || p.trembles();
+                if calm && !busy[i] {
+                    p.rb.still_time += dt;
                 } else {
-                    0.0
-                };
+                    (p.rb.still_time, p.rest) = (0.0, (p.pos, p.rot));
+                }
                 let r = find(&mut root, i);
                 still[r] = still[r].min(p.rb.still_time);
+            } else if self.proxies[i].driven() {
+                self.integrate(i);
+            }
+        }
+        for i in 0..self.attached.len() {
+            let mut part = self.attached[i];
+            if let Some(p) = self.proxy(part.body).map(|p| &self.proxies[p])
+                && p.awake()
+            {
+                let mut tr = TransformComponent::from_position(p.origin);
+                tr.rotation = p.rot;
+                part.follow(world, &tr);
+                self.attached[i] = part;
             }
         }
         for i in 0..self.proxies.len() {
@@ -575,11 +1078,11 @@ impl Physics {
                 p.rb.sleeping = true;
                 p.rb.velocity = Vec3::ZERO;
                 p.rb.angular_velocity = Vec3::ZERO;
-                p.reach = p.shape.extents(&p.axes) + Vec3::splat(MARGIN);
+                p.reach = p.size + Vec3::splat(MARGIN);
                 p.voxel_stamp = voxel_stamp(voxels, p);
             }
             if let Some(tr) = world.get_mut::<TransformComponent>(p.entity) {
-                (tr.position, tr.rotation) = (p.pos, p.rot);
+                (tr.position, tr.rotation) = (p.origin, p.rot);
             }
             if let Some(rb) = world.get_mut::<RigidBody>(p.entity) {
                 *rb = p.rb;
@@ -593,71 +1096,272 @@ impl Physics {
                 }
             }
         }
+        if has_zones {
+            self.watch_zones(world, &starts);
+        }
         self.cache.clear();
         for c in &self.contacts {
             self.cache.extend(c.cache(&self.bodies));
         }
         self.cache.sort_by_key(Cached::key);
         std::mem::swap(&mut self.seen, &mut self.proxies);
+        std::mem::swap(&mut self.seen_pieces, &mut self.pieces);
     }
 
-    fn integrate(&mut self, i: usize, voxels: &VoxelWorld) {
-        let body = self.bodies[i];
-        let mut moved = body.moved;
-        // A thin obstacle can be missed when contacts are lost midway, so check the centre.
-        let inner = self.proxies[i].shape.inner_radius();
-        if moved.length() > inner * 0.5 {
-            // Only the way into the surface is cut off. Each pass can meet one more surface.
-            for _ in 0..3 {
-                let Some((t, n)) = self.first_hit(i, moved, voxels) else {
-                    break;
-                };
-                let height = -(moved.normalize_or_zero() * t).dot(n);
-                let excess = -moved.dot(n) - (height - inner).max(0.0);
-                if excess <= 1e-5 {
-                    break;
-                }
-                moved += n * excess;
+    /// Reports to the zones who is there. `starts` are the poses from before the step.
+    fn watch_zones(&self, world: &mut World, starts: &[(DVec3, Quat)]) {
+        let visitors: Vec<bool> = (self.proxies.iter())
+            .map(|p| p.kind != Kind::Static || world.has::<RigidBody>(p.entity))
+            .collect();
+        let pieces = (0..self.proxies.len())
+            .filter(|&i| visitors[i])
+            .flat_map(|i| {
+                let (p, (pos, rot)) = (&self.proxies[i], starts[i]);
+                self.pieces[p.range()].iter().map(move |piece| Moving {
+                    owner: p.entity,
+                    shape: piece.shape.clone(),
+                    axes: piece.axes,
+                    from: pos + rot.rotate_vec3(piece.at).as_dvec3(),
+                    to: p.pos + piece.offset.as_dvec3(),
+                })
+            });
+        let zone = |entity: Entity| {
+            let tr = world.get::<TransformComponent>(entity)?;
+            let (mut shape, _) = Shape::of(world, entity, tr.scale)?;
+            let to = middle(tr, &shape);
+            if let Shape::Mesh { mesh, scale, .. } = shape {
+                shape = Shape::Box(mesh.half * scale.abs());
             }
-            if let Some((t, _)) = self.first_hit(i, moved, voxels) {
-                let length = moved.length().min((t - inner).max(0.0));
-                moved = moved.normalize_or_zero() * length;
+            let owner = self.part(entity).map_or(entity, |a| a.body);
+            // The same place in the body before the step.
+            let from = self.proxy(owner).map_or(to, |i| {
+                let (p, (pos, rot)) = (&self.proxies[i], starts[i]);
+                let at = p.rot.conjugate().rotate_vec3((to - p.pos).as_vec3());
+                pos + rot.rotate_vec3(at).as_dvec3()
+            });
+            Some(Moving {
+                owner: entity,
+                axes: axes_of(tr.rotation),
+                shape,
+                from,
+                to,
+            })
+        };
+        // The zone itself and everything that it hangs on.
+        let carriers = |entity: Entity| {
+            let above = |e: &Entity| Some(world.get::<Parent>(*e)?.entity);
+            let all = std::iter::successors(Some(entity), above);
+            all.take(MAX_DEPTH).collect::<Vec<_>>()
+        };
+        let zones = world.iter::<Trigger>();
+        let zones: Vec<_> = zones.map(|(e, _)| (e, zone(e), carriers(e))).collect();
+        report(world, &zones, pieces);
+    }
+
+    /// How far a body may go in this step without getting behind something that cannot move.
+    fn sweep(&self, i: usize, voxels: &VoxelWorld) -> Vec3 {
+        let (body, p) = (&self.bodies[i], &self.proxies[i]);
+        let mut moved = body.moved;
+        let delta = body.rot * p.rot.conjugate();
+        let met = self.near(i).map(|j| self.proxies[j].travel);
+        let met = met.fold(0.0, f32::max);
+        // A thin obstacle can be missed when contacts are lost midway, so check the centre of
+        // every shape and the ends of capsules, and stop them before they reach the surface. Only
+        // the way into it is cut off. Each pass can meet one more.
+        for pass in 0..4 {
+            let before = moved;
+            for (piece, along) in self.pieces[p.range()].iter().flat_map(spots) {
+                let inner = piece.shape.inner_radius();
+                let offset = piece.offset + piece.axes[1] * along;
+                let shift = moved + delta.rotate_vec3(offset) - offset;
+                if shift.length() + met <= inner * 0.5 && !body.deep {
+                    continue;
+                }
+                let last = pass == 3;
+                let hit = |from: Vec3, way: Vec3, ahead: f32| {
+                    let from = p.pos + from.as_dvec3();
+                    self.first_hit(i, from, way, ahead, piece.size, voxels, last)
+                };
+                let Some((t, n, shift)) = hit(offset, shift, inner) else {
+                    continue;
+                };
+                // The end of a capsule may follow its middle to the other side.
+                if along != 0.0 && hit(offset, piece.offset - offset, 0.0).is_some() {
+                    continue;
+                }
+                if last {
+                    let free = t - inner / shift.length();
+                    moved -= shift * (1.0 - free.max(0.0));
+                    continue;
+                }
+                let down = -shift.dot(n);
+                let excess = down - (down * t - inner).max(0.0);
+                if excess > 1e-5 {
+                    moved += n * excess;
+                }
+            }
+            if moved == before {
+                break;
             }
         }
-        let p = &mut self.proxies[i];
-        p.pos += moved.as_dvec3();
-        p.rot = body.rot;
-        p.axes = axes_of(body.rot);
-        (p.rb.velocity, p.rb.angular_velocity) = (body.v, body.w);
+        moved
     }
 
-    /// First block or static that the centre of a body meets on its way, with its normal.
-    /// Something that already contains the centre is left to the contacts.
-    fn first_hit(&self, i: usize, moved: Vec3, voxels: &VoxelWorld) -> Option<(f32, Vec3)> {
+    /// Stops fast bodies before their centres pass each other. A contact far from the centres
+    /// turns the bodies, but does not keep them apart. Only the way that brings them closer is cut
+    /// off, so that those which have got into each other can still come apart, and never the way
+    /// that a moving static goes behind a body, or else it would run over the body.
+    fn keep_sides(&mut self, voxels: &VoxelWorld, dt: f32) {
+        for _ in 0..4 {
+            let mut done = true;
+            for k in 0..self.pairs.len() {
+                let (i, j) = (self.pairs[k].0 as usize, self.pairs[k].1 as usize);
+                let (a, b) = (&self.proxies[i], &self.proxies[j]);
+                let (body_a, body_b) = (&self.bodies[i], &self.bodies[j]);
+                let way = body_b.moved - body_a.moved;
+                if way.length() < 0.25 * (a.core + b.core) || a.kind != b.kind {
+                    continue;
+                }
+                // After which part of the way two shapes meet, where from A to B, and how much
+                // closer they would come.
+                let mut first = (1.0f32, Vec3::ZERO, 0.0);
+                for pa in &self.pieces[a.range()] {
+                    for pb in &self.pieces[b.range()] {
+                        let near = 0.9 * (pa.shape.inner_radius() + pb.shape.inner_radius());
+                        let d = (b.pos - a.pos).as_vec3() + pb.offset - pa.offset;
+                        let way = way + body_b.rot.rotate_vec3(pb.at)
+                            - pb.offset
+                            - (body_a.rot.rotate_vec3(pa.at) - pa.offset);
+                        let (along, far) = (-d.dot(way), way.length_sq());
+                        let root = along * along - far * (d.length_sq() - near * near);
+                        if along > 0.0 && root > 0.0 {
+                            let free = ((along - root.sqrt()) / far).max(0.0);
+                            if free < first.0 {
+                                let n = (d + way * free).normalize_or_zero();
+                                first = (free, n, -way.dot(n) * (1.0 - free));
+                            }
+                        }
+                    }
+                }
+                let (_, n, closer) = first;
+                let come = |i: usize, n: Vec3| {
+                    let way = self.bodies[i].moved.dot(n);
+                    (way - self.shoved(i, n, dt)).max(0.0)
+                };
+                let (come_a, come_b) = (come(i, n), come(j, -n));
+                if closer > 1e-5 && come_a + come_b > 0.0 {
+                    let share = (closer / (come_a + come_b)).min(1.0);
+                    self.bodies[i].moved -= n * (come_a * share);
+                    self.bodies[j].moved += n * (come_b * share);
+                    for i in [i, j] {
+                        self.bodies[i].moved = self.sweep(i, voxels);
+                    }
+                    done = false;
+                }
+            }
+            if done {
+                break;
+            }
+        }
+    }
+
+    /// How far moving statics near the body `i` go in the direction `n` in this step.
+    fn shoved(&self, i: usize, n: Vec3, dt: f32) -> f32 {
         let p = &self.proxies[i];
+        let statics = self.near(i).map(|j| &self.proxies[j]);
+        let ways = statics.filter(|s| s.driven()).map(|s| {
+            let d = (p.pos - s.pos).as_vec3();
+            (s.rb.velocity + s.rb.angular_velocity.cross(d)).dot(n) * dt
+        });
+        ways.fold(0.0, f32::max)
+    }
+
+    fn integrate(&mut self, i: usize) {
+        let (body, p) = (self.bodies[i], &mut self.proxies[i]);
+        p.pos += body.moved.as_dvec3();
+        p.rot = body.rot;
+        p.origin = p.pos - p.rot.rotate_vec3(p.mass.center).as_dvec3();
+        p.place(&mut self.pieces);
+        p.rb.velocity = body.v;
+        p.rb.angular_velocity = carry(body.w, p.half, p.rot * p.mass.turn, p.mass.inv_inertia);
+    }
+
+    /// Statics that a body can run into.
+    fn near(&self, body: usize) -> impl Iterator<Item = usize> {
+        let start = self.near.partition_point(|n| (n.0 as usize) < body);
+        let near = self.near[start..].iter();
+        near.take_while(move |n| n.0 as usize == body)
+            .map(|n| n.1 as usize)
+    }
+
+    /// First block or static that a point meets on its way or up to `ahead` behind its end: after
+    /// which part of the way, its normal and how the point moves as seen from there. Something that
+    /// already contains the point is left to the contacts. What is joined to the body lets it pass.
+    #[allow(clippy::too_many_arguments)]
+    fn first_hit(
+        &self,
+        body: usize,
+        from: DVec3,
+        moved: Vec3,
+        ahead: f32,
+        size: Vec3,
+        voxels: &VoxelWorld,
+        last: bool,
+    ) -> Option<(f32, Vec3, Vec3)> {
         let dist = moved.length();
-        let ray = Ray::new(p.pos, moved);
-        let mut hit = raycast_voxels(voxels, ray.origin, ray.dir, dist)
-            .filter(|h| h.normal != IVec3::ZERO)
-            .map(|h| (h.distance, h.normal.as_vec3()));
-        // All statics, because a body that was just hit moves further than its pairs cover.
-        let reach = p.reach + Vec3::splat(dist);
-        for o in self.proxies.iter().filter(|o| o.kind == Kind::Static) {
-            let offset = (p.pos - o.pos).as_vec3();
-            let (gap, r) = (offset.abs(), o.reach + reach);
-            if gap.x <= r.x
-                && gap.y <= r.y
-                && gap.z <= r.z
-                && let Some(t) = o
-                    .shape
-                    .raycast(o.pos, o.rot, ray, hit.map_or(dist, |(t, _)| t))
-                && t > 0.0
-            {
-                hit = Some((t, surface_normal(o.shape, &o.axes, offset + ray.dir * t)));
+        let ray = Ray::new(from, moved);
+        let mut hit = raycast_voxels(voxels, ray.origin, ray.dir, dist + ahead)
+            .filter(|_| !voxels.is_solid(from.floor()))
+            .map(|h| (h.distance / dist, h.normal.as_vec3(), moved));
+        // A body that was just hit may go further than its pairs cover.
+        let (b, p) = (&self.bodies[body], &self.proxies[body]);
+        let far = b.moved.length() + b.turned.length() * p.radius > p.travel;
+        let all = 0..self.proxies.len();
+        let reach = size + Vec3::splat(MARGIN + dist);
+        for j in self.near(body).filter(|_| !far).chain(all.filter(|_| far)) {
+            let (o, pair) = (&self.proxies[j], (body.min(j) as u32, body.max(j) as u32));
+            let ignored = o.kind != Kind::Static || o.driven() && last;
+            if ignored || self.joined.binary_search(&pair).is_ok() {
+                continue;
+            }
+            let (gap, r) = ((from - o.pos).as_vec3().abs(), o.reach + reach);
+            if gap.x > r.x || gap.y > r.y || gap.z > r.z {
+                continue;
+            }
+            let (mut pos, mut rot, mut ray, mut moved) = (o.pos, o.rot, ray, moved);
+            if o.driven() {
+                let to = from + moved.as_dvec3();
+                (pos, rot) = (pos + self.bodies[j].moved.as_dvec3(), self.bodies[j].rot);
+                let place = (rot * o.rot.conjugate()).rotate_vec3((from - o.pos).as_vec3());
+                let from = pos + place.as_dvec3();
+                moved = (to - from).as_vec3();
+                ray = Ray::new(from, moved);
+            }
+            let dist = moved.length();
+            for piece in &self.pieces[o.range()] {
+                let limit = hit.map_or(dist + ahead, |h| h.0 * dist);
+                let met = piece.shape.raycast(pos, rot, ray, limit);
+                let met = met.filter(|(t, _)| *t > 0.0);
+                hit = met.map(|(t, n)| (t / dist, n, moved)).or(hit);
             }
         }
         hit
     }
+}
+
+/// One body without a number for its place, speed or mass would take all others along.
+fn usable(tr: &TransformComponent, mut rb: RigidBody) -> bool {
+    tr.position.is_finite() && tr.rotation.length().is_finite() && rb.validate().is_ok()
+}
+
+/// Points of a piece whose ways are followed, as distances from its centre along its Y axis.
+fn spots(piece: &Piece) -> impl Iterator<Item = (&Piece, f32)> {
+    let (count, half) = match piece.shape {
+        Shape::Capsule { half, .. } => (3, half),
+        _ => (1, 0.0),
+    };
+    let along = [0.0, half, -half].into_iter().take(count);
+    along.map(move |along| (piece, along))
 }
 
 fn wake(p: &mut Proxy) {
@@ -678,74 +1382,139 @@ fn find(root: &mut [usize], mut i: usize) -> usize {
     i
 }
 
-fn world_tensor(axes: &[Vec3; 3], diag: Vec3) -> [Vec3; 3] {
-    let scaled = [axes[0] * diag.x, axes[1] * diag.y, axes[2] * diag.z];
-    let column = |pick: fn(&Vec3) -> f32| {
-        scaled[0] * pick(&axes[0]) + scaled[1] * pick(&axes[1]) + scaled[2] * pick(&axes[2])
-    };
-    [column(|a| a.x), column(|a| a.y), column(|a| a.z)]
-}
-
-/// Implicit gyroscopic term: one Newton step in the body frame, which never adds energy.
-fn gyroscopic(w: Vec3, rot: Quat, inv_inertia: Vec3, dt: f32) -> Vec3 {
-    // Only the ratios matter, so scale the largest moment to one.
-    let least = inv_inertia.x.min(inv_inertia.y).min(inv_inertia.z);
-    if least <= 0.0 {
+/// Angular velocity after the principal axes of a free body have turned. Its momentum keeps the
+/// direction. Its energy would creep up or down with every step, so that is kept as it was.
+fn carry(w: Vec3, from: Quat, to: Quat, inv_inertia: Vec3) -> Vec3 {
+    let inv = inv_inertia.to_array();
+    // Only the ratios matter. A round body simply goes on.
+    let least = inv[0].min(inv[1]).min(inv[2]);
+    let round = inv[0] == inv[1] && inv[1] == inv[2];
+    if round || least <= 0.0 || w.length_sq() < 1e-6 {
         return w;
     }
-    let i = inv_inertia.to_array().map(|x| least / x);
-    let l = rot.conjugate().rotate_vec3(w);
-    // f = dt * (w x I w); its Jacobian is I + dt * (skew(w) I - skew(I w)).
-    let f = l.cross(Vec3::new(i[0] * l.x, i[1] * l.y, i[2] * l.z)) * dt;
-    let c0 = Vec3::new(i[0], dt * l.z * (i[0] - i[2]), dt * l.y * (i[1] - i[0]));
-    let c1 = Vec3::new(dt * l.z * (i[2] - i[1]), i[1], dt * l.x * (i[1] - i[0]));
-    let c2 = Vec3::new(dt * l.y * (i[2] - i[1]), dt * l.x * (i[0] - i[2]), i[2]);
-    let det = c0.dot(c1.cross(c2));
-    if det.abs() < 1e-9 {
-        return w;
-    }
-    let step = Vec3::new(
-        f.dot(c1.cross(c2)),
-        c0.dot(f.cross(c2)),
-        c0.dot(c1.cross(f)),
-    ) / det;
-    rot.rotate_vec3(l - step)
+    let [x, y, z] = inv.map(|i| i / least);
+    let before = from.conjugate().rotate_vec3(w);
+    let momentum = Vec3::new(before.x / x, before.y / y, before.z / z);
+    let turned = (to.conjugate() * from).rotate_vec3(momentum);
+    let after = Vec3::new(turned.x * x, turned.y * y, turned.z * z);
+    let energy = before.dot(momentum) / after.dot(turned);
+    to.rotate_vec3(after * energy.sqrt())
 }
 
 /// Changes whenever a chunk near the body is edited.
 fn voxel_stamp(voxels: &VoxelWorld, p: &Proxy) -> u64 {
-    let reach = p.shape.extents(&p.axes) + Vec3::splat(MARGIN);
-    let (lo, ..) = ChunkPos::from_block((p.pos - reach.as_dvec3()).floor());
-    let (hi, ..) = ChunkPos::from_block((p.pos + reach.as_dvec3()).floor());
+    let reach = p.size + Vec3::splat(MARGIN);
+    let lo = (p.pos - reach.as_dvec3()).floor();
+    let hi = (p.pos + reach.as_dvec3()).floor();
     let mut stamp = 0u64;
-    for x in lo.x..=hi.x {
-        for y in lo.y..=hi.y {
-            for z in lo.z..=hi.z {
-                let epoch = voxels.chunk(ChunkPos::new(x, y, z)).map_or(0, |c| c.epoch);
-                stamp = stamp.wrapping_mul(31).wrapping_add(epoch);
-            }
-        }
+    for (_, chunk) in voxels.chunks_between(lo, hi) {
+        stamp = stamp.wrapping_mul(31).wrapping_add(chunk.epoch);
     }
     stamp
 }
 
-/// Solid blocks near the body merged into larger boxes `(min, size)`. Merging removes the inner
+/// Contact of a piece around `at` with blocks merged into a box, half the size of that box and the
+/// way from its middle to the piece. Faces and edges covered by other blocks cannot be touched.
+fn touch_blocks(
+    voxels: &VoxelWorld,
+    (mut min, mut size): (IVec3, IVec3),
+    at: DVec3,
+    piece: &Piece,
+    margin: f32,
+) -> Option<(Manifold, Vec3, Vec3)> {
+    let mut last = None;
+    // With its middle in the ground a body must not come out of it at the bottom.
+    if voxels.is_solid(at.floor()) {
+        let below = IVec3::new(0, 2 * MAX_BURIED as i32, 0);
+        (min, size) = (min - below, size + below);
+    }
+    for _ in 0..MAX_BURIED {
+        let half = size.as_vec3() * 0.5;
+        let center = min.as_dvec3() + half.as_dvec3();
+        let d = (at - center).as_vec3();
+        let block = Posed {
+            shape: &Shape::Box(half),
+            axes: &UNIT,
+        };
+        let mut m = collide(block, posed(piece), d, margin)?;
+        last = Some((half, d));
+        let (n, limit, deep) = (m.normal, half - Vec3::splat(LIP), m.depth() < -LIP);
+        let mut covered = [false; 3];
+        m.retain(|c| {
+            let inward = d - c.pos;
+            let inward = (inward - n * inward.dot(n)).normalize_or_zero();
+            // The contact lies in the middle of the overlap.
+            let surface = c.pos - n * (0.5 * c.separation) + inward * LIP;
+            let inside = surface.max(-limit).min(limit);
+            let mut free = true;
+            for (axis, covered) in UNIT.into_iter().zip(&mut covered) {
+                let along = n.dot(axis);
+                if along.abs() > 0.1 {
+                    let probe = inside + axis * (2.0 * LIP * along.signum());
+                    let solid = voxels.is_solid((center + probe.as_dvec3()).floor());
+                    *covered |= solid;
+                    free &= !solid;
+                }
+            }
+            free
+        });
+        if m.count > 0 {
+            return Some((m, half, d));
+        }
+        if !deep {
+            return None;
+        }
+        // Deep in the ground such an edge can seem to be nearer than the surface. The way out is
+        // found when the box goes on there, as the ground does.
+        let more = |sign: f32| {
+            let more = |k: usize| (covered[k] && sign * n.dot(UNIT[k]) > 0.0) as i32;
+            IVec3::new(more(0), more(1), more(2))
+        };
+        (min, size) = (min - more(-1.0), size + more(-1.0) + more(1.0));
+    }
+    // No way out is near. The body must not fall through the ground, so it slowly goes up.
+    last.map(|(half, d)| (Manifold::single(Vec3::Y, d, -LIP), half, d))
+}
+
+/// Solid blocks within `reach` of a point merged into larger boxes `(min, size)`. Merging removes the inner
 /// edges that bodies would otherwise catch on, and leaves fewer contacts to solve.
-fn solid_boxes(voxels: &VoxelWorld, p: &Proxy, out: &mut Vec<(IVec3, IVec3)>) {
+fn solid_boxes(voxels: &VoxelWorld, at: DVec3, reach: Vec3, out: &mut Vec<(IVec3, IVec3)>) {
     out.clear();
-    let lo = (p.pos - p.reach.as_dvec3()).floor();
-    let hi = (p.pos + p.reach.as_dvec3()).floor();
-    let size = [hi.x - lo.x + 1, hi.y - lo.y + 1, hi.z - lo.z + 1].map(|n| n as usize);
-    let [nx, ny, nz] = size;
+    let lo = (at - reach.as_dvec3()).floor();
+    let hi = (at + reach.as_dvec3()).floor();
+    // Large bodies high above the ground must not look at every block of air.
+    let filled = || voxels.chunks_between(lo, hi).filter(|(_, c)| !c.is_empty());
+    let last = IVec3::splat(CHUNK_SIZE as i32 - 1);
+    let within = |at: ChunkPos| {
+        (
+            at.origin_world().max(lo),
+            (at.origin_world() + last).min(hi),
+        )
+    };
+    let bounds = filled().map(|(at, _)| within(at));
+    let Some((lo, hi)) = bounds.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))) else {
+        return;
+    };
+    let size = hi - lo + IVec3::splat(1);
+    let [nx, ny, nz] = [size.x, size.y, size.z].map(|n| n as usize);
     let index = |x: usize, y: usize, z: usize| (y * nz + z) * nx + x;
     let mut solid = vec![false; nx * ny * nz];
     let mut any = false;
-    for y in 0..ny {
-        for z in 0..nz {
-            for x in 0..nx {
-                let cell = lo + IVec3::new(x as i32, y as i32, z as i32);
-                solid[index(x, y, z)] = voxels.is_solid(cell);
-                any |= solid[index(x, y, z)];
+    for (pos, chunk) in filled() {
+        let ((from, to), origin) = (within(pos), pos.origin_world());
+        for y in from.y..=to.y {
+            for z in from.z..=to.z {
+                for x in from.x..=to.x {
+                    let c = IVec3::new(x, y, z) - origin;
+                    if voxels
+                        .blocks
+                        .is_solid(chunk.get(c.x as usize, c.y as usize, c.z as usize))
+                    {
+                        let c = IVec3::new(x, y, z) - lo;
+                        solid[index(c.x as usize, c.y as usize, c.z as usize)] = true;
+                        any = true;
+                    }
+                }
             }
         }
     }

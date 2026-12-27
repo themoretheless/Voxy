@@ -4,22 +4,25 @@
 use crate::{EditorMode, EditorState};
 use std::collections::HashSet;
 use v2_ecs::{
-    BlockEdit, EditorCommand, Entity, MeshRenderer, Name, Reflect, TransformComponent,
+    BlockEdit, EditorCommand, Entity, MeshRenderer, Name, Parent, Reflect, TransformComponent,
     TypeRegistry, World, capture_entity,
 };
-use v2_math::{Aabb, DVec3, IVec3, Ray, Vec2, Vec3};
+use v2_math::{Aabb, Color, DVec3, IVec3, Quat, Ray, Vec2, Vec3};
 use v2_physics::{
-    BoxCollider, Joint, JointKind, PickHit, RigidBody, SphereCollider, collider_bounds,
-    pick_entity_or_voxel,
+    BoxCollider, CapsuleCollider, CharacterController, Joint, JointKind, MeshCollider, PickHit,
+    RigidBody, SphereCollider, Trigger, collider_bounds, collider_box, moving_body, overlaps,
+    pick_entity_or_voxel, pick_zone,
 };
+use v2_render::Outline;
 use v2_ui::UiTextState;
 use v2_world::{BlockId, raycast_blocks};
 
 const REACH: f32 = 120.0;
 
-/// Objects offered by the "Add" menu. All but the last are built-in mesh names.
-pub(crate) const OBJECT_KINDS: [&str; 6] =
-    ["cube", "sphere", "cylinder", "pyramid", "plane", "empty"];
+/// Objects offered by the "Add" menu. All but the last two are built-in mesh names.
+pub(crate) const OBJECT_KINDS: [&str; 8] = [
+    "cube", "sphere", "cylinder", "capsule", "pyramid", "plane", "trigger", "empty",
+];
 
 /// What the left mouse button does in the viewport.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -30,6 +33,8 @@ pub enum Tool {
     Brush(BlockId),
     /// Ties the selected object to whatever is clicked next.
     Join(JointKind),
+    /// Makes the selected object a part of whatever is clicked next.
+    Attach,
 }
 
 /// One press-drag-release of the brush. The whole drag stays in the block layer it started on,
@@ -105,12 +110,104 @@ fn unique_name(world: &World, wanted: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Bounds of an object together with everything below it.
+pub(crate) fn assembly_bounds(world: &World, entity: Entity) -> Option<Aabb> {
+    let mut all = world.descendants(entity);
+    all.push(entity);
+    let bounds = all.into_iter().filter_map(|e| collider_bounds(world, e));
+    bounds.reduce(|a, b| Aabb::new(a.min.min(b.min), a.max.max(b.max)))
+}
+
+/// Whether an object is solid only as long as it does not move.
+fn is_only_mesh(world: &World, e: Entity) -> bool {
+    let is_shape = world.has::<BoxCollider>(e)
+        || world.has::<SphereCollider>(e)
+        || world.has::<CapsuleCollider>(e);
+    world.has::<MeshCollider>(e) && !is_shape && !world.has::<Trigger>(e)
+}
+
 impl EditorState {
-    /// Applies an undoable change to the edited scene.
+    /// Applies an undoable change to the edited scene. Objects below a parent are moved and
+    /// deleted together with it.
     pub fn apply(&mut self, cmd: EditorCommand) -> Result<Option<Entity>, String> {
-        self.bus
-            .apply(&mut self.edit_runtime, &self.ctx.types, cmd)
-            .map_err(|e| e.to_string())
+        let cmd = self.with_descendants(cmd);
+        let (runtime, types) = (&mut self.edit_runtime, &self.ctx.types);
+        let done = self.bus.apply(runtime, types, cmd);
+        runtime.sync_colliders(&mut self.ctx);
+        done.map_err(|e| e.to_string())
+    }
+
+    fn with_descendants(&self, cmd: EditorCommand) -> EditorCommand {
+        let world = &self.edit_runtime.world;
+        let transform_id = TransformComponent::type_info().id;
+        let (entity, after) = match &cmd {
+            EditorCommand::Despawn { entity } => {
+                let mut all = world.descendants(*entity);
+                if all.is_empty() {
+                    return cmd;
+                }
+                // Undo runs backwards and so brings the parents back first.
+                all.reverse();
+                all.push(*entity);
+                let all = all.into_iter();
+                return EditorCommand::Batch(
+                    all.map(|entity| EditorCommand::Despawn { entity })
+                        .collect(),
+                );
+            }
+            EditorCommand::SetField {
+                entity,
+                component_id,
+                field,
+                new_value,
+                ..
+            } if component_id == transform_id && field != "scale" => {
+                let mut tr = world.get::<TransformComponent>(*entity).copied();
+                let set = tr.as_mut().map(|tr| tr.set_field(field, new_value));
+                (*entity, tr.filter(|_| set == Some(Ok(()))))
+            }
+            EditorCommand::InsertComponent {
+                entity,
+                component_id,
+                value,
+            } if component_id == transform_id => {
+                let mut tr = TransformComponent::default();
+                let set = tr.apply_dynamic(value);
+                (*entity, set.is_ok().then_some(tr))
+            }
+            _ => return cmd,
+        };
+        let (Some(before), Some(after)) = (world.get::<TransformComponent>(entity), after) else {
+            return cmd;
+        };
+        // Children are listed even when nothing moves yet: a drag that starts with this command
+        // is undone through its first step.
+        let moves = (before.position, before.rotation) != (after.position, after.rotation);
+        let mut cmds = vec![cmd];
+        for child in world.descendants(entity) {
+            let Some(mut tr) = world.get::<TransformComponent>(child).copied() else {
+                continue;
+            };
+            if moves {
+                tr.set_local_pose(&after, before.local_pose(&tr));
+            }
+            for (field, new_value) in [
+                ("position", tr.position.to_dynamic()),
+                ("rotation", tr.rotation.to_dynamic()),
+            ] {
+                cmds.push(EditorCommand::SetField {
+                    entity: child,
+                    component_id: transform_id.into(),
+                    field: field.into(),
+                    new_value,
+                    merge_key: None,
+                });
+            }
+        }
+        if cmds.len() == 1 {
+            return cmds.remove(0);
+        }
+        EditorCommand::Batch(cmds)
     }
 
     pub fn undo(&mut self) -> Result<bool, String> {
@@ -131,13 +228,17 @@ impl EditorState {
             self.bus.redo(runtime, types)
         }
         .map_err(|e| e.to_string())?;
+        self.edit_runtime.sync_colliders(&mut self.ctx);
 
         // Select what came back; never keep a selection that is gone.
         let world = &self.edit_runtime.world;
         if self.mode != EditorMode::Edit {
             return Ok(done);
         }
-        if let Some(e) = world.entities().into_iter().find(|e| !before.contains(e)) {
+        let is_new = |e: &Entity| world.is_alive(*e) && !before.contains(e);
+        let below_new = |e: Entity| world.get::<Parent>(e).is_some_and(|p| is_new(&p.entity));
+        let mut back = world.entities().into_iter().filter(is_new);
+        if let Some(e) = back.find(|&e| !below_new(e)) {
             self.select(Some(e));
         } else if self.selected.is_some_and(|e| !world.is_alive(e)) {
             self.select(None);
@@ -150,6 +251,10 @@ impl EditorState {
             self.selected = entity;
             self.text_state = UiTextState::default();
             self.inspector_scroll = 0.0;
+            // These were started for the object that was selected.
+            if matches!(self.tool, Tool::Join(_) | Tool::Attach) {
+                self.tool = Tool::Select;
+            }
         }
     }
 
@@ -158,13 +263,15 @@ impl EditorState {
         if !OBJECT_KINDS.contains(&kind) {
             return Err(format!("unknown object kind `{kind}`"));
         }
-        let cell = self.free_cell_in_view();
-        let mut position = cell.as_dvec3() + DVec3::new(0.5, 0.5, 0.5);
         let mut half_extents = Vec3::splat(0.5);
-        if kind == "plane" {
-            half_extents.y = 0.02;
-            position.y = cell.y as f64 + half_extents.y as f64;
+        match kind {
+            "plane" => half_extents.y = 0.02,
+            "capsule" => half_extents.y = 1.0,
+            "trigger" => half_extents = Vec3::ONE,
+            _ => {}
         }
+        let cell = self.free_cells_in_view((2.0 * half_extents.y).ceil() as i32);
+        let position = cell.as_dvec3() + DVec3::new(0.5, half_extents.y as f64, 0.5);
 
         let mut label = kind.to_string();
         label[..1].make_ascii_uppercase();
@@ -172,63 +279,81 @@ impl EditorState {
         self.spawn_built(|_, world, e| {
             world.insert(e, Name::new(name));
             world.insert(e, TransformComponent::from_position(position));
-            if kind != "empty" {
-                world.insert(
-                    e,
-                    MeshRenderer {
-                        mesh: kind.into(),
+            match kind {
+                "empty" => return Ok(()),
+                "trigger" => drop(world.insert(e, Trigger::default())),
+                mesh => {
+                    let look = MeshRenderer {
+                        mesh: mesh.into(),
                         ..MeshRenderer::default()
-                    },
-                );
-                if kind == "sphere" {
-                    world.insert(e, SphereCollider::default());
-                } else {
+                    };
+                    world.insert(e, look);
+                }
+            }
+            match kind {
+                "sphere" => drop(world.insert(e, SphereCollider::default())),
+                "capsule" => drop(world.insert(e, CapsuleCollider::default())),
+                _ => {
                     let is_static = true;
-                    world.insert(
-                        e,
-                        BoxCollider {
-                            half_extents,
-                            is_static,
-                        },
-                    );
+                    let collider = BoxCollider {
+                        half_extents,
+                        is_static,
+                    };
+                    world.insert(e, collider);
                 }
             }
             Ok(())
         })
     }
 
-    /// Copies the selected object with all its components next to the original.
+    /// Copies the selected object with all its components and everything below it next to the
+    /// original.
     pub fn duplicate_selected(&mut self) -> Result<Option<Entity>, String> {
         let Some(source) = self.editable_selection() else {
             return Ok(None);
         };
+        let types = &self.ctx.types;
+        let mut sources = vec![source];
+        sources.extend(self.edit_runtime.world.descendants(source));
+        let copies = self.edit_runtime.world.reserve(sources.len());
         let world = &self.edit_runtime.world;
-        let snapshot = capture_entity(world, &self.ctx.types, source);
-        let name = world
-            .get::<Name>(source)
-            .map(|n| unique_name(world, &n.value));
-        let width = collider_bounds(world, source).map_or(1.0, |b| b.max.x - b.min.x);
+        let bounds = assembly_bounds(world, source);
+        let width = bounds.map_or(1.0, |b| b.max.x - b.min.x);
         let step = DVec3::new(width.max(1.0) as f64, 0.0, 0.0);
-        let joint = world.get::<Joint>(source);
-        let joint = joint.map(|j| j.shifted(world, step));
-        self.spawn_built(|types, world, e| {
-            for (id, value) in &snapshot.components {
-                world
-                    .insert_reflected(types, e, id, value)
-                    .map_err(|err| err.to_string())?;
+        let copy_of = |e: Entity| Some(copies[sources.iter().position(|&s| s == e)?]);
+
+        let mut cmds = Vec::new();
+        for (&from, &entity) in sources.iter().zip(&copies) {
+            // Built in a scratch world, because the references to other copies have to change.
+            let mut scratch = World::new();
+            let e = scratch.spawn();
+            for (id, value) in &capture_entity(world, types, from).components {
+                let built = scratch.insert_reflected(types, e, id, value);
+                built.map_err(|err| err.to_string())?;
             }
-            if let Some(name) = name {
-                world.insert(e, Name::new(name));
+            if let Some(name) = scratch.get_mut::<Name>(e).filter(|_| from == source) {
+                name.value = unique_name(world, &name.value);
             }
-            if let Some(tr) = world.get_mut::<TransformComponent>(e) {
+            if let Some(tr) = scratch.get_mut::<TransformComponent>(e) {
                 tr.position += step;
             }
-            if let Some(joint) = joint {
-                world.insert(e, joint);
+            if let Some(joint) = scratch.get_mut::<Joint>(e)
+                && (joint.to_world || copy_of(joint.target).is_none())
+            {
+                *joint = joint.shifted(world, step);
             }
-            Ok(())
-        })
-        .map(Some)
+            for info in types.all_infos() {
+                if let Some(ops) = types.ops(info.id) {
+                    (ops.visit_entities)(&mut scratch, e, &mut |r| *r = copy_of(*r).unwrap_or(*r));
+                }
+            }
+            let snapshot = capture_entity(&scratch, types, e);
+            cmds.push(EditorCommand::Respawn { entity, snapshot });
+        }
+        self.apply(EditorCommand::Batch(cmds))?;
+        self.select(Some(copies[0]));
+        self.tool = Tool::Select;
+        Ok(Some(copies[0]))
     }
 
     pub fn delete_selected(&mut self) -> Result<bool, String> {
@@ -262,30 +387,31 @@ impl EditorState {
         Ok(entity)
     }
 
-    fn free_cell_in_view(&self) -> IVec3 {
+    /// Lowest of `height` free cells on top of each other in the middle of the view.
+    fn free_cells_in_view(&self, height: i32) -> IVec3 {
         let (world, voxels) = (&self.edit_runtime.world, &self.edit_runtime.voxels);
         let ray = self
             .camera
             .screen_ray(Vec2::new(0.5, 0.5), Vec2::new(1.0, 1.0));
         let mut cell = match pick_entity_or_voxel(world, voxels, ray, REACH) {
             Some(PickHit::Voxel(hit)) => hit.block + hit.normal,
-            Some(PickHit::Entity { distance, .. }) => {
-                (ray.origin + (ray.dir * (distance - 0.01)).as_dvec3()).floor()
+            Some(PickHit::Entity {
+                distance, normal, ..
+            }) => {
+                // The first cell that is wholly in front of a wall or on top of a floor.
+                (ray.origin + (ray.dir * distance + normal * 0.99).as_dvec3()).floor()
             }
             None => self.camera.target.floor(),
         };
         let occupied = |cell: IVec3| {
-            voxels.is_solid(cell)
-                || world.iter::<TransformComponent>().any(|(e, _)| {
-                    collider_bounds(world, e).is_some_and(|b| {
-                        // Shrunk a little so that merely touching neighbours do not count.
-                        Aabb::from_center_half(b.center(), b.half_extents() * 0.98)
-                            .intersects(unit_box(cell))
-                    })
-                })
+            // Shrunk a little so that merely touching neighbours do not count.
+            let (center, half) = (unit_box(cell).center().as_dvec3(), Vec3::splat(0.49));
+            // Zones are there to have things in them.
+            let fills = |e| !world.has::<Trigger>(e) && overlaps(world, e, center, half);
+            voxels.is_solid(cell) || world.iter::<TransformComponent>().any(|(e, _)| fills(e))
         };
         for _ in 0..64 {
-            if !occupied(cell) {
+            if !(0..height).any(|i| occupied(cell + IVec3::new(0, i, 0))) {
                 break;
             }
             cell.y += 1;
@@ -297,7 +423,7 @@ impl EditorState {
         match self.tool {
             Tool::Brush(_) if self.shift => Some(BlockId::AIR),
             Tool::Brush(block) => Some(block),
-            Tool::Select | Tool::Join(_) => None,
+            Tool::Select | Tool::Join(_) | Tool::Attach => None,
         }
     }
 
@@ -311,9 +437,13 @@ impl EditorState {
         axis: Vec3,
     ) -> Result<(), String> {
         let world = &self.edit_runtime.world;
-        let movable = |e: Entity| world.has::<RigidBody>(e);
-        if !movable(owner) && !target.is_some_and(movable) {
-            return Err("one of the joined objects needs a RigidBody".into());
+        let body = moving_body(world, owner);
+        let other = target.and_then(|t| moving_body(world, t));
+        if body.is_none() && other.is_none() {
+            return Err("one of the joined objects needs a RigidBody that is not static".into());
+        }
+        if body == other {
+            return Err("both objects belong to the same RigidBody".into());
         }
         let joint = Joint::connect(world, owner, target, kind, pivot, axis)
             .ok_or("an object can only be joined to another object with a transform")?;
@@ -326,6 +456,57 @@ impl EditorState {
         Ok(())
     }
 
+    /// Selects the object under the pointer or, when there is none, a zone in front of the terrain.
+    pub(crate) fn select_under(&mut self, ray: Ray) {
+        let (world, voxels) = (&self.edit_runtime.world, &self.edit_runtime.voxels);
+        let found = match pick_entity_or_voxel(world, voxels, ray, REACH) {
+            Some(PickHit::Entity { entity, .. }) => Some(entity),
+            Some(PickHit::Voxel(hit)) => pick_zone(world, ray, hit.distance),
+            None => pick_zone(world, ray, REACH),
+        };
+        if found.is_some() {
+            self.select(found);
+        }
+    }
+
+    /// Frames in the edited scene: every zone, the selection and the cell under the brush.
+    pub(crate) fn outlines(&self, pointer: Option<Ray>) -> Vec<Outline> {
+        let world = &self.edit_runtime.world;
+        let (marked, zone) = (Color::hex(0x3FB9B0), Color::hex(0xD29922));
+        let zones = world.iter::<Trigger>().filter_map(|(e, _)| {
+            let (center, rotation, half) = collider_box(world, e)?;
+            Some(Outline {
+                center,
+                rotation,
+                half,
+                color: if self.selected == Some(e) {
+                    marked
+                } else {
+                    zone
+                },
+            })
+        });
+        let mark = match (self.tool, self.selected) {
+            (Tool::Brush(_), _) => pointer.and_then(|ray| self.brush_preview(ray)),
+            // The frame goes around everything that moves with the object.
+            (_, Some(e)) => assembly_bounds(world, e).or_else(|| {
+                let tr = world.get::<TransformComponent>(e)?;
+                Some(Aabb::from_center_half(
+                    tr.position.as_vec3(),
+                    tr.scale * 0.6,
+                ))
+            }),
+            (_, None) => None,
+        };
+        let mark = mark.map(|b| Outline {
+            center: b.center().as_dvec3(),
+            rotation: Quat::IDENTITY,
+            half: b.half_extents(),
+            color: marked,
+        });
+        zones.chain(mark).collect()
+    }
+
     /// Joins the selection to the object or block under the pointer.
     pub(crate) fn join_under(&mut self, ray: Ray, kind: JointKind) -> Result<(), String> {
         let (world, voxels) = (&self.edit_runtime.world, &self.edit_runtime.voxels);
@@ -334,12 +515,65 @@ impl EditorState {
             return Ok(());
         };
         let (target, distance) = match pick_entity_or_voxel(world, voxels, ray, REACH) {
-            Some(PickHit::Entity { entity, distance }) => (Some(entity), distance),
+            Some(PickHit::Entity {
+                entity, distance, ..
+            }) => (Some(entity), distance),
             Some(PickHit::Voxel(hit)) => (None, hit.distance),
             None => return Ok(()),
         };
         let pivot = ray.origin + (ray.dir * distance).as_dvec3();
         self.join(owner, target, kind, pivot, Vec3::Y)?;
+        self.tool = Tool::Select;
+        Ok(())
+    }
+
+    /// Makes `entity` a part of the rigid body that `to` is or belongs to. It stays where it is.
+    pub fn attach(&mut self, entity: Entity, to: Entity) -> Result<(), String> {
+        let world = &self.edit_runtime.world;
+        if entity == to || world.descendants(entity).contains(&to) {
+            return Err("an object cannot become a part of itself".into());
+        }
+        if !world.has::<TransformComponent>(entity) {
+            return Err("a part needs a transform".into());
+        }
+        if world.has::<CharacterController>(entity) {
+            return Err("a character cannot be a part".into());
+        }
+        if moving_body(world, to).is_none() {
+            return Err("parts need an object with a RigidBody that is not static".into());
+        }
+        let mut parts = world.descendants(entity);
+        parts.push(entity);
+        if parts.into_iter().any(|e| is_only_mesh(world, e)) {
+            return Err("a MeshCollider cannot move: give the part another collider".into());
+        }
+        let mut cmds = vec![EditorCommand::InsertComponent {
+            entity,
+            component_id: Parent::type_info().id.into(),
+            value: Parent { entity: to }.to_dynamic(),
+        }];
+        // With a body of its own it would keep moving separately.
+        if world.has::<RigidBody>(entity) {
+            cmds.push(EditorCommand::RemoveComponent {
+                entity,
+                component_id: RigidBody::type_info().id.into(),
+            });
+        }
+        self.apply(EditorCommand::Batch(cmds))?;
+        self.last_status = "Part attached".into();
+        Ok(())
+    }
+
+    /// Attaches the selection to the object under the pointer.
+    pub(crate) fn attach_under(&mut self, ray: Ray) -> Result<(), String> {
+        let (world, voxels) = (&self.edit_runtime.world, &self.edit_runtime.voxels);
+        if let Some(entity) = self.editable_selection() {
+            match pick_entity_or_voxel(world, voxels, ray, REACH) {
+                Some(PickHit::Entity { entity: to, .. }) => self.attach(entity, to)?,
+                Some(PickHit::Voxel(_)) => return Err("a block cannot have parts".into()),
+                None => return Ok(()),
+            }
+        }
         self.tool = Tool::Select;
         Ok(())
     }
