@@ -2,18 +2,31 @@
   "mcpServers": {
     "voxy-engine": {
       "command": "target/release/voxy_mcp",
-      "args": ["examples/img2voxy-airpods-pro-3-final/project.voxy"]
+      "args": [
+        "examples/img2voxy-airpods-pro-3-final/project.voxy"
+      ]
     },
     "voxy-codemode": {
       "command": "target/release/voxy_mcp",
-      "args": ["--codemode", "examples/img2voxy-airpods-pro-3-final/project.voxy"]
+      "args": [
+        "--codemode",
+        "examples/img2voxy-airpods-pro-3-final/project.voxy"
+      ]
     },
     "voxy-scene": {
       "command": "target/release/examples/scene_mcp",
-      "args": ["examples/img2voxy-airpods-pro-3-final/project.voxy"]
+      "args": [
+        "examples/img2voxy-airpods-pro-3-final/project.voxy"
+      ]
     },
     "voxy-street": {
       "command": "target/release/examples/street_mcp"
+    },
+    "voxy-scene-design": {
+      "command": "target/debug/examples/scene_design_mcp.exe",
+      "args": [
+        "assets/scenes/design.scene.json"
+      ]
     }
   }
 }
